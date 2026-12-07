@@ -5,7 +5,7 @@ Crée automatiquement .venv à côté du script et y installe yt-dlp.
 FFmpeg doit être installé séparément et accessible dans le PATH.
 
 Usage :
-    python3 ytmovie.py [URL] [-o DOSSIER]
+    python3 ytmovie.py [URL] [-o DOSSIER] [--cookies-from-browser NAVIGATEUR | --cookies FICHIER]
 """
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 import platform
+import shutil
 import subprocess
 import sys
 import venv
@@ -59,7 +60,7 @@ def pip_install(py: Path) -> None:
     if REQUIREMENTS.exists():
         cmd = [str(py), "-m", "pip", "install", "-r", str(REQUIREMENTS)]
     else:
-        cmd = [str(py), "-m", "pip", "install", "yt-dlp[default]"]
+        cmd = [str(py), "-m", "pip", "install", "yt-dlp[default]", "curl_cffi"]
     if subprocess.run(cmd).returncode:
         raise SystemExit("Installation de yt-dlp impossible. "
                          "Vérifie ta connexion puis réessaie.")
@@ -96,8 +97,29 @@ def ensure_yt_dlp() -> None:
     os.execv(str(py), argv)
 
 
+# Options communes à tous les appels de yt-dlp (moteur JS, cookies), remplies dans main().
+COMMON_ARGS: list[str] = []
+JS_RUNTIMES = ("deno", "node", "bun", "quickjs")
+
+
+def js_runtime_args() -> list[str]:
+    """Active le premier moteur JavaScript trouvé (deno, node, bun, quickjs).
+
+    YouTube en a besoin pour déchiffrer certains formats ; sans lui, yt-dlp
+    peut ne voir que des formats de qualité réduite.
+    """
+    for name in JS_RUNTIMES:
+        path = shutil.which(name)
+        if path:
+            return ["--js-runtimes", f"{name}:{path}"]
+    print("\nAttention : aucun moteur JavaScript (deno, node, bun, quickjs) trouvé.\n"
+          "YouTube peut alors proposer moins de formats (qualité réduite).\n"
+          "Installe Node.js ou Deno, puis relance le programme.")
+    return []
+
+
 def run_ytdlp(args: list[str], capture: bool = False) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, "-m", "yt_dlp", *args],
+    return subprocess.run([sys.executable, "-m", "yt_dlp", *COMMON_ARGS, *args],
                           text=True, encoding="utf-8", errors="replace",
                           capture_output=capture)
 
@@ -264,6 +286,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("url", nargs="?", help="URL de la vidéo (sinon demandée au lancement)")
     parser.add_argument("-o", "--output", type=Path,
                         help="dossier de destination (défaut : selon le système, ou $YTMOVIE_DIR)")
+    auth = parser.add_mutually_exclusive_group()
+    auth.add_argument("--cookies-from-browser", metavar="NAVIGATEUR",
+                      help="lit les cookies d'un navigateur (firefox, chrome, chromium, brave, edge…) ; "
+                           "utile si YouTube demande de confirmer que vous n'êtes pas un robot")
+    auth.add_argument("--cookies", type=Path, metavar="FICHIER",
+                      help="fichier de cookies au format Netscape (cookies.txt)")
     return parser.parse_args()
 
 
@@ -273,6 +301,14 @@ def main() -> None:
     args_cli = parse_args()
     ensure_yt_dlp()
     require_ffmpeg()
+
+    COMMON_ARGS.extend(js_runtime_args())
+    if args_cli.cookies_from_browser:
+        COMMON_ARGS.extend(["--cookies-from-browser", args_cli.cookies_from_browser])
+    elif args_cli.cookies:
+        if not args_cli.cookies.is_file():
+            raise SystemExit(f"Fichier de cookies introuvable : {args_cli.cookies}")
+        COMMON_ARGS.extend(["--cookies", str(args_cli.cookies)])
 
     download_dir = (args_cli.output.expanduser() if args_cli.output
                     else default_download_dir())
@@ -299,7 +335,8 @@ def main() -> None:
            "--merge-output-format", "mp4",
            "-o", str(download_dir / "%(title)s [%(id)s].%(ext)s"),
            "--sleep-requests", "2", "--sleep-subtitles", "5",
-           "--retries", "10", "--fragment-retries", "10", "--newline",
+           "--retries", "10", "--fragment-retries", "10",
+           *([] if sys.stdout.isatty() else ["--newline"]),  # une seule ligne de progression en terminal
            *subtitle_args, url]
     print("\nTéléchargement en cours…\n")
     if run_ytdlp(cmd).returncode:

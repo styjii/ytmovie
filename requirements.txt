@@ -1,4 +1,6 @@
 # Dépendances Python du projet
 # Le script crée automatiquement .venv et installe ces paquets au premier lancement.
-# L'extra [default] ajoute les composants recommandés par yt-dlp pour YouTube.
+# [default] : composants recommandés par yt-dlp pour YouTube (dont yt-dlp-ejs).
+# curl_cffi : imitation de navigateur, évite l'avertissement « no impersonate target ».
 yt-dlp[default]>=2025.1.0
+curl_cffi

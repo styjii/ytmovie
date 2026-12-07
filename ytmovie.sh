@@ -3,6 +3,8 @@
 #
 # Usage :
 #   ./ytmovie.sh [URL] [-o DOSSIER]   lance le téléchargeur
+#   ./ytmovie.sh URL --cookies-from-browser firefox   utilise les cookies du navigateur
+#   ./ytmovie.sh URL --cookies cookies.txt            utilise un fichier de cookies
 #   ./ytmovie.sh --update             met à jour yt-dlp dans .venv
 #   ./ytmovie.sh --reset              supprime .venv (recréé au prochain lancement)
 #   ./ytmovie.sh --help               affiche cette aide
@@ -25,7 +27,7 @@ VENV_DIR="$SCRIPT_DIR/.venv"
 
 die() { printf 'Erreur : %s\n' "$*" >&2; exit 1; }
 
-usage() { sed -n '2,11p' "${BASH_SOURCE[0]:-$0}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,13p' "${BASH_SOURCE[0]:-$0}" | sed 's/^# \{0,1\}//'; }
 
 [ -f "$MAIN" ] || die "ytmovie.py introuvable dans $SCRIPT_DIR"
 
@@ -69,7 +71,7 @@ if [ "${1:-}" = "--update" ]; then
         "$PYTHON" -m venv "$VENV_DIR"
     fi
     "$VENV_DIR/bin/python" -m pip install --upgrade pip
-    "$VENV_DIR/bin/python" -m pip install --upgrade "yt-dlp[default]"
+    "$VENV_DIR/bin/python" -m pip install --upgrade "yt-dlp[default]" curl_cffi
     exit 0
 fi
 

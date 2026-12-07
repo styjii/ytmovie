@@ -49,6 +49,8 @@ Au premier lancement, le programme crée `.venv` et y installe `yt-dlp` tout seu
 - Sous-titres : aucun, manuels, automatiques, ou les deux, dans une ou plusieurs langues.
 - Conversion des sous-titres en SRT avec FFmpeg.
 - Priorité à MP4 + H.264 + AAC, avec replis successifs si ce format n'existe pas.
+- Détection automatique du moteur JavaScript (Node.js, Deno, Bun, QuickJS).
+- Options `--cookies-from-browser` et `--cookies` pour contourner la vérification anti-robot.
 - Une seule vidéo à la fois, même si l'URL appartient à une playlist (`--no-playlist`).
 - Nouvelles tentatives automatiques en cas d'erreur réseau.
 - Noms de fichiers compatibles Windows.
@@ -61,9 +63,10 @@ Au premier lancement, le programme crée `.venv` et y installe `yt-dlp` tout seu
 |---|---|---|
 | Python | 3.10 ou supérieur, avec le module `venv` | Exécute le programme |
 | FFmpeg | toute version récente | Fusion audio/vidéo, conversion des sous-titres |
+| Moteur JavaScript (Node.js, Deno, Bun ou QuickJS) | Node.js 20 ou supérieur recommandé | Permet à `yt-dlp` de déchiffrer les formats YouTube ; sans lui, certaines qualités sont absentes |
 | Connexion Internet | | Téléchargement et installation de `yt-dlp` |
 
-`yt-dlp` n'est pas à installer : il est géré dans `.venv`. `pipx` n'est pas nécessaire.
+`yt-dlp` n'est pas à installer : il est géré dans `.venv`. `pipx` n'est pas nécessaire. Le programme détecte automatiquement `deno`, `node`, `bun` ou `quickjs` dans le `PATH` et affiche un avertissement si aucun n'est trouvé.
 
 ### Installer Python et FFmpeg
 
@@ -71,18 +74,22 @@ Au premier lancement, le programme crée `.venv` et y installe `yt-dlp` tout seu
 
 ```bash
 sudo apt update
-sudo apt install python3 python3-venv ffmpeg
+sudo apt install python3 python3-venv ffmpeg nodejs
 ```
+
+Node.js peut aussi venir de nvm ou de Deno : seule compte sa présence dans le `PATH` du terminal qui lance le programme.
 
 **Windows**
 
 1. Installer Python 3.10 ou supérieur depuis python.org, en cochant l'option « Add Python to PATH ».
 2. Installer FFmpeg (par exemple `winget install Gyan.FFmpeg`) ou télécharger une distribution et ajouter son dossier `bin` au `PATH`.
-3. Ouvrir un **nouveau** PowerShell et vérifier :
+3. Installer Node.js (par exemple `winget install OpenJS.NodeJS.LTS`).
+4. Ouvrir un **nouveau** PowerShell et vérifier :
 
 ```powershell
 py --version
 ffmpeg -version
+node --version
 ```
 
 ## Installation
@@ -117,6 +124,8 @@ alias ytmovie="$HOME/ytmovie_multiplatform/ytmovie.sh"
 ./ytmovie.sh                          # mode interactif, l'URL est demandée
 ./ytmovie.sh "https://youtu.be/XXXX"  # URL passée directement
 ./ytmovie.sh "URL" -o ~/Videos/Cours  # dossier de destination personnalisé
+./ytmovie.sh "URL" --cookies-from-browser firefox   # cookies du navigateur (voir Dépannage)
+./ytmovie.sh "URL" --cookies cookies.txt            # fichier de cookies Netscape
 ./ytmovie.sh --update                 # met à jour yt-dlp
 ./ytmovie.sh --reset                  # supprime .venv (recréé au prochain lancement)
 ./ytmovie.sh --help                   # aide
@@ -127,8 +136,8 @@ Le script est écrit en bash et fonctionne aussi depuis zsh : `./ytmovie.sh` uti
 ### Python directement (toutes plateformes)
 
 ```bash
-python3 ytmovie.py [URL] [-o DOSSIER]    # Linux
-py ytmovie.py [URL] [-o DOSSIER]         # Windows
+python3 ytmovie.py [URL] [-o DOSSIER] [--cookies-from-browser NAVIGATEUR | --cookies FICHIER]   # Linux
+py ytmovie.py [URL] [-o DOSSIER] [--cookies-from-browser NAVIGATEUR | --cookies FICHIER]        # Windows
 ```
 
 ### Étapes interactives
@@ -225,7 +234,7 @@ Si `/mnt/ext0` existe mais n'est pas accessible en écriture, le programme se ra
 ytmovie_multiplatform/
 ├── ytmovie.py        # Programme principal
 ├── ytmovie.sh        # Lanceur bash/zsh avec vérifications
-├── requirements.txt  # Dépendance Python (yt-dlp)
+├── requirements.txt  # Dépendances Python (yt-dlp, curl_cffi)
 ├── README.md         # Documentation
 ├── .gitignore        # Exclut .venv et les fichiers temporaires
 └── .venv/            # Créé automatiquement, à ne pas partager
@@ -266,8 +275,29 @@ touch /mnt/ext0/Movies/test-write && rm /mnt/ext0/Movies/test-write
 
 Sinon, choisir un autre dossier avec `-o` ou `YTMOVIE_DIR`.
 
-**Erreurs YouTube (HTTP 403, « Sign in to confirm you're not a bot », signature, JavaScript)**
-Mettre d'abord `yt-dlp` à jour (`./ytmovie.sh --update`). YouTube peut aussi exiger un moteur JavaScript externe (par exemple Deno ou Node.js) ; en cas de message en ce sens, consulter la documentation de `yt-dlp` pour l'installer.
+**`Sign in to confirm you're not a bot`**
+YouTube demande de prouver que la requête vient d'un humain. Dans l'ordre :
+
+1. mettre `yt-dlp` à jour : `./ytmovie.sh --update` ;
+2. passer les cookies d'un navigateur où vous êtes connecté à YouTube :
+
+```bash
+./ytmovie.sh "URL" --cookies-from-browser firefox
+```
+
+   Navigateurs reconnus : `firefox`, `chrome`, `chromium`, `brave`, `edge`, `opera`, `vivaldi`, `safari`, `whale`. Alternative : exporter un fichier `cookies.txt` et utiliser `--cookies cookies.txt` ;
+3. changer de réseau ou réessayer plus tard.
+
+Les cookies donnent accès à votre session YouTube : ne partagez jamais `cookies.txt` et ne l'ajoutez pas à Git (il est déjà dans `.gitignore`).
+
+**`No supported JavaScript runtime could be found` ou résolution plus basse que demandée**
+Aucun moteur JavaScript n'est accessible. Installez Node.js ou Deno, puis vérifiez que `node --version` (ou `deno --version`) fonctionne dans le terminal qui lance le programme. Avec nvm, le `PATH` doit être chargé dans ce terminal.
+
+**`no impersonate target is available`**
+Avertissement sans gravité. `curl_cffi` le supprime ; il est installé avec `./ytmovie.sh --update`.
+
+**Autres erreurs YouTube (HTTP 403, signature)**
+Mettre d'abord `yt-dlp` à jour (`./ytmovie.sh --update`), puis vérifier le moteur JavaScript ci-dessus.
 
 **Une résolution ou une langue n'est pas proposée**
 YouTube ne fournit pas toujours toutes les pistes pour chaque vidéo. Le programme applique alors le repli le plus proche. Les métadonnées de langue peuvent aussi être absentes ou inexactes.
