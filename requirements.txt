@@ -1,0 +1,4 @@
+# Dépendances Python du projet
+# Le script crée automatiquement .venv et installe ces paquets au premier lancement.
+# L'extra [default] ajoute les composants recommandés par yt-dlp pour YouTube.
+yt-dlp[default]>=2025.1.0
