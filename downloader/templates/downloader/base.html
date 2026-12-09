@@ -1,0 +1,17 @@
+{% load static %}<!doctype html>
+<html lang="fr" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <meta name="color-scheme" content="dark light">
+  <title>{% block title %}YTMovie{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="{% static 'downloader/img/favicon.svg' %}">
+  <link rel="preload" href="{% static 'downloader/fonts/archivo-variable.woff2' %}" as="font" type="font/woff2" crossorigin>
+  <script src="{% static 'downloader/js/theme-init.js' %}"></script>
+  <link rel="stylesheet" href="{% static 'downloader/css/app.css' %}">
+</head>
+<body>
+  {% block body %}{% endblock %}
+</body>
+</html>

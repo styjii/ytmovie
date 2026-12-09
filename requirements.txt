@@ -1,6 +1,14 @@
-# Dépendances Python du projet
-# Le script crée automatiquement .venv et installe ces paquets au premier lancement.
+# Dépendances Python du projet (application Django et CLI YTMovie).
+# FFmpeg et Node.js (ou Deno) sont des logiciels externes : ils ne se
+# installent pas avec pip, voir le README.
+
+# --- Application web ---
+Django>=6.1.4,<6.2
+django-environ>=0.12        # lecture du fichier .env
+whitenoise>=6.9             # fichiers statiques même avec DJANGO_DEBUG=False
+
+# --- Téléchargement (core/ytmovie.py) ---
 # [default] : composants recommandés par yt-dlp pour YouTube (dont yt-dlp-ejs).
+yt-dlp[default]>=2025.11.12
 # curl_cffi : imitation de navigateur, évite l'avertissement « no impersonate target ».
-yt-dlp[default]>=2025.1.0
 curl_cffi

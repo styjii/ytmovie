@@ -1,24 +1,28 @@
-# ytmovie
+# YTMovie
 
-Téléchargeur YouTube en ligne de commande, interactif et multiplateforme (Windows, Linux, Xubuntu). Il produit des fichiers **MP4 en H.264 + AAC**, lisibles presque partout, avec choix de la résolution, de la langue audio et des sous-titres convertis en **SRT**.
+Téléchargeur YouTube multiplateforme (Windows, Linux, Xubuntu) avec deux interfaces qui partagent le même code de téléchargement :
 
-![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
-![yt-dlp](https://img.shields.io/badge/yt--dlp-g%C3%A9r%C3%A9%20dans%20.venv-111111)
+- une **application web Django** : on colle une URL, la vidéo est analysée, on choisit résolution, format, langue audio et sous-titres, on confirme, puis on suit la progression réelle ;
+- la **ligne de commande interactive** d'origine (`core/ytmovie.py`), inchangée dans son fonctionnement.
+
+![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)
+![Django](https://img.shields.io/badge/Django-6.1-0C4B33?logo=django&logoColor=white)
+![yt-dlp](https://img.shields.io/badge/yt--dlp-extract__info-111111)
 ![FFmpeg](https://img.shields.io/badge/FFmpeg-requis-007808)
-![Plateformes](https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20Xubuntu-2ea44f)
-![Licence](https://img.shields.io/badge/Licence-usage%20personnel-lightgrey)
 
 ## Sommaire
 
 - [Démarrage rapide](#démarrage-rapide)
-- [Fonctionnalités](#fonctionnalités)
-- [Prérequis](#prérequis)
+- [Prérequis système](#prérequis-système)
 - [Installation](#installation)
-- [Utilisation](#utilisation)
-- [Exemple de session](#exemple-de-session)
-- [Configuration](#configuration)
-- [Fonctionnement](#fonctionnement)
-- [Structure du projet](#structure-du-projet)
+- [Configuration (.env)](#configuration-env)
+- [Lancer l'application](#lancer-lapplication)
+- [Utilisation de l'interface web](#utilisation-de-linterface-web)
+- [Architecture](#architecture)
+- [API JSON](#api-json)
+- [Sécurité](#sécurité)
+- [Tests](#tests)
+- [Ligne de commande (CLI)](#ligne-de-commande-cli)
 - [Mise à jour](#mise-à-jour)
 - [Dépannage](#dépannage)
 - [Utilisation responsable](#utilisation-responsable)
@@ -28,282 +32,227 @@ Téléchargeur YouTube en ligne de commande, interactif et multiplateforme (Wind
 **Linux / Xubuntu**
 
 ```bash
-sudo apt update && sudo apt install -y python3 python3-venv ffmpeg
-cd ytmovie_multiplatform
-./ytmovie.sh
+sudo apt update && sudo apt install -y python3 python3-venv ffmpeg nodejs
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env            # puis renseigner DJANGO_SECRET_KEY
+python manage.py migrate
+python manage.py runserver
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-cd ytmovie_multiplatform
-py .\ytmovie.py
+winget install Gyan.FFmpeg OpenJS.NodeJS.LTS      # puis ouvrir un nouveau PowerShell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+copy .env.example .env                            # puis renseigner DJANGO_SECRET_KEY
+py manage.py migrate
+py manage.py runserver
 ```
 
-Au premier lancement, le programme crée `.venv` et y installe `yt-dlp` tout seul. Aucune installation manuelle de dépendance Python n'est nécessaire.
+Ouvrir ensuite <http://127.0.0.1:8000/>.
 
-## Fonctionnalités
-
-- Résolution maximale au choix : 360p, 480p, 720p, 1080p, 1440p ou 2160p.
-- Détection des langues audio annoncées par YouTube, français proposé en premier.
-- Sous-titres : aucun, manuels, automatiques, ou les deux, dans une ou plusieurs langues.
-- Conversion des sous-titres en SRT avec FFmpeg.
-- Priorité à MP4 + H.264 + AAC, avec replis successifs si ce format n'existe pas.
-- Détection automatique du moteur JavaScript (Node.js, Deno, Bun, QuickJS).
-- Options `--cookies-from-browser` et `--cookies` pour contourner la vérification anti-robot.
-- Une seule vidéo à la fois, même si l'URL appartient à une playlist (`--no-playlist`).
-- Nouvelles tentatives automatiques en cas d'erreur réseau.
-- Noms de fichiers compatibles Windows.
-- Environnement virtuel `.venv` créé et réparé automatiquement.
-- Lanceur `ytmovie.sh` qui vérifie Python, `venv` et FFmpeg avant de démarrer.
-
-## Prérequis
+## Prérequis système
 
 | Outil | Version | Rôle |
 |---|---|---|
-| Python | 3.10 ou supérieur, avec le module `venv` | Exécute le programme |
-| FFmpeg | toute version récente | Fusion audio/vidéo, conversion des sous-titres |
-| Moteur JavaScript (Node.js, Deno, Bun ou QuickJS) | Node.js 20 ou supérieur recommandé | Permet à `yt-dlp` de déchiffrer les formats YouTube ; sans lui, certaines qualités sont absentes |
-| Connexion Internet | | Téléchargement et installation de `yt-dlp` |
+| Python | 3.12 ou supérieur (exigé par Django 6.1) ; la CLI seule fonctionne dès 3.10 | Exécute l'application |
+| FFmpeg | toute version récente | Fusion audio/vidéo, conversion des sous-titres en SRT |
+| Node.js ou Deno (Bun, QuickJS acceptés) | Node.js 20+ recommandé | Permet à yt-dlp de déchiffrer les formats YouTube ; sans lui, des qualités manquent |
+| Connexion Internet | | Accès à YouTube |
 
-`yt-dlp` n'est pas à installer : il est géré dans `.venv`. `pipx` n'est pas nécessaire. Le programme détecte automatiquement `deno`, `node`, `bun` ou `quickjs` dans le `PATH` et affiche un avertissement si aucun n'est trouvé.
-
-### Installer Python et FFmpeg
-
-**Xubuntu / Ubuntu / Debian**
-
-```bash
-sudo apt update
-sudo apt install python3 python3-venv ffmpeg nodejs
-```
-
-Node.js peut aussi venir de nvm ou de Deno : seule compte sa présence dans le `PATH` du terminal qui lance le programme.
-
-**Windows**
-
-1. Installer Python 3.10 ou supérieur depuis python.org, en cochant l'option « Add Python to PATH ».
-2. Installer FFmpeg (par exemple `winget install Gyan.FFmpeg`) ou télécharger une distribution et ajouter son dossier `bin` au `PATH`.
-3. Installer Node.js (par exemple `winget install OpenJS.NodeJS.LTS`).
-4. Ouvrir un **nouveau** PowerShell et vérifier :
-
-```powershell
-py --version
-ffmpeg -version
-node --version
-```
+FFmpeg et le moteur JavaScript sont des logiciels externes : ils ne sont **pas** dans `requirements.txt`. L'application les détecte, affiche leur état sous le champ d'URL, et `python manage.py check` signale ce qui manque. Sans FFmpeg, les téléchargements sont refusés avec un message explicite.
 
 ## Installation
 
-1. Extraire l'archive, par exemple dans `~/ytmovie_multiplatform` ou `C:\Tools\ytmovie`.
-2. Sous Linux, rendre le lanceur exécutable si nécessaire :
+1. Extraire l'archive et ouvrir un terminal dans le dossier du projet.
+2. Créer et activer un environnement virtuel (voir [Démarrage rapide](#démarrage-rapide)).
+3. Installer les dépendances : `pip install -r requirements.txt`.
+4. Créer le fichier de configuration : copier `.env.example` vers `.env` (voir ci-dessous).
+5. Créer la base de données locale : `python manage.py migrate`.
+
+## Configuration (.env)
+
+Tous les paramètres sensibles ou propres à la machine sont dans `.env` (ignoré par Git). `.env.example` en donne le modèle, sans aucune donnée sensible. Les variables déjà définies dans l'environnement du système restent prioritaires.
+
+| Variable | Rôle | Défaut |
+|---|---|---|
+| `DJANGO_SECRET_KEY` | Clé secrète Django. Obligatoire quand `DJANGO_DEBUG=False`. | aucune |
+| `DJANGO_DEBUG` | `True` en développement local, `False` sinon | `False` |
+| `DJANGO_ALLOWED_HOSTS` | Hôtes autorisés, séparés par des virgules | `localhost,127.0.0.1,[::1]` |
+| `DJANGO_CSRF_TRUSTED_ORIGINS` | Origines autorisées pour les POST derrière un proxy ou en HTTPS | vide |
+| `YTMOVIE_DIR` | Dossier des vidéos et sous-titres (un chemin relatif part de la racine du projet) | dossier système, voir ci-dessous |
+| `YTMOVIE_COOKIES_FILE` | Fichier `cookies.txt` (format Netscape) pour la vérification anti-robot | vide |
+| `YTMOVIE_COOKIES_FROM_BROWSER` | Navigateur dont lire les cookies (`firefox`, `chrome`, `brave`, `edge`...). Incompatible avec `YTMOVIE_COOKIES_FILE`. | vide |
+| `YTMOVIE_MAX_CONCURRENT_DOWNLOADS` | Téléchargements simultanés autorisés | `2` |
+
+Générer une clé secrète :
 
 ```bash
-chmod +x ytmovie.sh
+python -c "from django.core.management.utils import get_random_secret_key as k; print(k())"
 ```
 
-3. Lancer le programme (voir ci-dessous). Le premier démarrage est plus long, car `.venv` est créé et `yt-dlp` téléchargé.
+Dossier de téléchargement par défaut (même règle que la CLI) :
 
-### Lancer depuis n'importe quel dossier (facultatif)
-
-Le lanceur retrouve son dossier même s'il est appelé par un lien symbolique ou un alias.
-
-```bash
-# Lien symbolique
-mkdir -p ~/.local/bin
-ln -s "$PWD/ytmovie.sh" ~/.local/bin/ytmovie
-
-# Ou alias (bash : ~/.bashrc, zsh : ~/.zshrc)
-alias ytmovie="$HOME/ytmovie_multiplatform/ytmovie.sh"
-```
-
-## Utilisation
-
-### Lanceur bash / zsh (Linux, Xubuntu, macOS)
-
-```bash
-./ytmovie.sh                          # mode interactif, l'URL est demandée
-./ytmovie.sh "https://youtu.be/XXXX"  # URL passée directement
-./ytmovie.sh "URL" -o ~/Videos/Cours  # dossier de destination personnalisé
-./ytmovie.sh "URL" --cookies-from-browser firefox   # cookies du navigateur (voir Dépannage)
-./ytmovie.sh "URL" --cookies cookies.txt            # fichier de cookies Netscape
-./ytmovie.sh --update                 # met à jour yt-dlp
-./ytmovie.sh --reset                  # supprime .venv (recréé au prochain lancement)
-./ytmovie.sh --help                   # aide
-```
-
-Le script est écrit en bash et fonctionne aussi depuis zsh : `./ytmovie.sh` utilise la ligne `#!/usr/bin/env bash`, quel que soit le shell de la session.
-
-### Python directement (toutes plateformes)
-
-```bash
-python3 ytmovie.py [URL] [-o DOSSIER] [--cookies-from-browser NAVIGATEUR | --cookies FICHIER]   # Linux
-py ytmovie.py [URL] [-o DOSSIER] [--cookies-from-browser NAVIGATEUR | --cookies FICHIER]        # Windows
-```
-
-### Étapes interactives
-
-1. Coller l'URL de la vidéo (ignoré si elle est passée en argument).
-2. Choisir la résolution maximale (480p par défaut).
-3. Choisir la langue audio, si YouTube en annonce plusieurs.
-4. Choisir le type de sous-titres puis leurs langues.
-5. Confirmer le téléchargement.
-
-`Entrée` valide le choix par défaut. Pour les listes de langues : numéros séparés par des virgules (`1,3`), `A` pour toutes, `N` ou `Entrée` pour aucune.
-
-## Exemple de session
-
-```text
-==========================================================
- YouTube Downloader — MP4 compatible
-==========================================================
-
-Analyse de la vidéo et des langues…
-
-Titre : Exemple de vidéo
-
-Résolution maximale
-  1. 360
-  2. 480 (défaut)
-  3. 720
-  4. 1080
-  5. 1440
-  6. 2160
-Choix : 3
-
-Type de sous-titres
-  1. Aucun
-  2. Manuels (défaut)
-  3. Automatiques
-  4. Manuels et automatiques
-Choix : 2
-
-Sous-titres manuels
-  1. fr
-  2. en
-  A. Toutes
-  N. Aucune
-Sélection (ex. 1,2 / A / N) : 1
-
-Destination : /home/utilisateur/Videos/YouTube
-Lancer le téléchargement ? [O/n] :
-```
-
-Les fichiers sont nommés `Titre de la vidéo [ID].mp4`, et les sous-titres SRT sont enregistrés à côté.
-
-## Configuration
-
-### Dossier de destination
-
-Ordre de priorité :
-
-1. l'option `-o` / `--output` ;
-2. la variable d'environnement `YTMOVIE_DIR` ;
-3. le dossier par défaut du système :
-
-| Système | Dossier par défaut |
+| Système | Dossier |
 |---|---|
 | Windows | `%USERPROFILE%\Downloads\Video` |
 | Linux avec `/mnt/ext0` monté et accessible en écriture | `/mnt/ext0/Movies` |
 | Autre Linux | `~/Videos/YouTube` |
 
+Les cookies donnent accès à votre session YouTube : ils ne sont jamais affichés dans l'interface, ni renvoyés par l'API, ni inclus dans les messages d'erreur.
+
+## Lancer l'application
+
 ```bash
-export YTMOVIE_DIR="$HOME/Videos/Cours"   # bash / zsh
-$env:YTMOVIE_DIR = "D:\Videos"            # PowerShell
+python manage.py runserver                  # local : http://127.0.0.1:8000/
+python manage.py runserver 0.0.0.0:8000     # réseau local (ajouter l'adresse du serveur à DJANGO_ALLOWED_HOSTS)
 ```
 
-Si `/mnt/ext0` existe mais n'est pas accessible en écriture, le programme se rabat sur `~/Videos/YouTube`.
+`python manage.py check` vérifie la configuration et les prérequis (FFmpeg, moteur JavaScript, dossier de destination, cookies).
 
-## Fonctionnement
+Les fichiers statiques sont servis par WhiteNoise, y compris avec `DJANGO_DEBUG=False` et sans `collectstatic`.
 
-1. `ytmovie.sh` (facultatif) contrôle Python, `venv` et FFmpeg, puis lance `ytmovie.py`.
-2. `ytmovie.py` crée `.venv` s'il n'existe pas et y installe `requirements.txt`.
-3. Il se relance avec le Python de `.venv`.
-4. Il interroge YouTube pour lister formats, langues et sous-titres.
-5. Après vos choix, il appelle `yt-dlp` avec ce sélecteur de formats, du plus au moins souhaité :
-   1. vidéo MP4/H.264 + audio de la langue choisie en M4A/AAC ;
-   2. vidéo MP4/H.264 + audio M4A/AAC ;
-   3. vidéo MP4/H.264 + meilleur audio ;
-   4. vidéo H.264 + meilleur audio ;
-   5. fichier unique MP4/H.264 ;
-   6. replis sans contrainte de codec (meilleure vidéo + meilleur audio, ou meilleur fichier unique), toujours dans la limite de résolution choisie.
-6. FFmpeg fusionne les pistes en MP4 et convertit les sous-titres en SRT.
+**Un seul processus serveur.** Les téléchargements s'exécutent dans des threads du serveur ; la progression est enregistrée en base, donc rechargement de page et fermeture d'onglet sont sans effet. Si le serveur est arrêté pendant un téléchargement, celui-ci est marqué « interrompu » au redémarrage et peut être relancé (les fichiers partiels `.part` sont réutilisés). Pour un déploiement durable, utiliser un seul worker avec plusieurs threads (par exemple `gunicorn --workers 1 --threads 8 config.wsgi`).
 
-## Structure du projet
+## Utilisation de l'interface web
+
+1. **URL.** Coller l'adresse d'une vidéo YouTube (`watch`, `youtu.be`, `shorts`, `live`, `embed`). L'URL est validée côté serveur ; playlists, chaînes et directs sont refusés avec un message clair.
+2. **Analyse.** Un indicateur de chargement s'affiche pendant la lecture des métadonnées par yt-dlp (`extract_info`, sans téléchargement). Sont présentés : miniature, titre, durée, chaîne, date, codecs, langues audio et sous-titres.
+3. **Choix.** Seules les options réellement disponibles sont proposées :
+   - **Format et codec** : MP4 (H.264 + AAC), WebM (VP9 + Opus), MKV (AV1 + Opus) ou Automatique ; un codec absent de la vidéo n'apparaît pas.
+   - **Résolution maximale** : liste des résolutions existantes pour le format choisi, avec une taille estimée. 480p par défaut, comme la CLI.
+   - **Langue audio** : français présélectionné s'il existe, sinon piste par défaut de YouTube.
+   - **Sous-titres** : aucun, manuels, automatiques ou les deux, avec recherche et sélection par langue.
+4. **Confirmation.** Une fenêtre récapitule les choix et le dossier de destination ; rien ne démarre avant le clic sur « Confirmer le téléchargement ».
+5. **Téléchargement.** Barre de progression en bande de film (pourcentage réel, volume, vitesse, temps restant), annulation possible, nouvelle tentative en cas d'échec réseau, lien vers chaque fichier terminé. Une même vidéo ne peut pas être lancée deux fois en parallèle.
+6. **Historique.** Les téléchargements récents restent accessibles sous le formulaire.
+
+Trois thèmes sont disponibles en haut à droite : **Dark**, **Light** et **Nord** (le choix est mémorisé ; sans choix, le thème suit le système). L'interface s'adapte aux écrans mobiles et respecte la préférence « réduire les animations ».
+
+## Architecture
 
 ```text
 ytmovie_multiplatform/
-├── ytmovie.py        # Programme principal
-├── ytmovie.sh        # Lanceur bash/zsh avec vérifications
-├── requirements.txt  # Dépendances Python (yt-dlp, curl_cffi)
-├── README.md         # Documentation
-├── .gitignore        # Exclut .venv et les fichiers temporaires
-└── .venv/            # Créé automatiquement, à ne pas partager
+├── manage.py
+├── requirements.txt
+├── .env.example              # modèle de configuration (sans secret)
+├── config/                   # réglages Django (lecture de .env), URLs, WSGI/ASGI
+├── core/
+│   ├── ytmovie.py            # logique de téléchargement partagée + CLI
+│   ├── ytmovie.sh            # lanceur bash de la CLI
+│   └── test_ytmovie.py       # non-régression de la CLI
+└── downloader/               # application Django
+    ├── validators.py         # validation et normalisation des URL YouTube
+    ├── errors.py             # erreurs classées, messages nettoyés des secrets
+    ├── models.py             # VideoAnalysis (analyse) et DownloadJob (téléchargement)
+    ├── views.py, urls.py     # page, API JSON, accès aux fichiers
+    ├── checks.py             # vérifications `manage.py check`
+    ├── services/
+    │   ├── ytdlp.py          # passerelle yt-dlp (options, journal silencieux)
+    │   ├── analysis.py       # extract_info et description des options disponibles
+    │   ├── options.py        # validation du choix de l'utilisateur
+    │   ├── runner.py         # téléchargements en arrière-plan, progression, annulation
+    │   ├── files.py          # fichiers produits, accès sécurisé
+    │   └── system.py         # état de FFmpeg, du moteur JS, du dossier
+    ├── templates/, static/   # interface (CSS à trois thèmes, JavaScript sans dépendance)
+    └── tests/                # tests de l'application
 ```
+
+**Aucune logique de téléchargement n'est dupliquée.** `core/ytmovie.py` expose des fonctions pures (`format_selector`, `download_arguments`, `build_subtitle_args`, `audio_languages`, `subtitle_languages`, `common_args`, `check_destination`...). La CLI les utilise pour lancer yt-dlp en sous-processus ; Django construit **la même ligne d'arguments**, la convertit avec `yt_dlp.parse_options` et l'exécute avec l'API Python pour obtenir des hooks de progression. Analyse (`/api/analyze/`) et téléchargement (`/api/downloads/`) sont deux étapes distinctes.
+
+## API JSON
+
+| Méthode et chemin | Rôle |
+|---|---|
+| `GET /api/status/` | Prérequis du serveur (FFmpeg, moteur JS, dossier) |
+| `POST /api/analyze/` `{"url"}` | Valide l'URL, lit les métadonnées, renvoie les options disponibles et un `analysis_id` |
+| `POST /api/downloads/` `{"analysis_id", "profile", "resolution", "audio_language", "subtitles": {"manual": [], "automatic": []}}` | Après confirmation : valide les options contre l'analyse puis lance le téléchargement (201) ; si la vidéo est déjà en cours, renvoie la tâche existante (200) |
+| `GET /api/downloads/` | Téléchargements récents |
+| `GET /api/downloads/<id>/` | État, progression, erreur, fichiers |
+| `POST /api/downloads/<id>/cancel/` | Annule |
+| `POST /api/downloads/<id>/retry/` | Relance une tâche échouée ou annulée |
+| `GET /downloads/<id>/files/<n>/` | Télécharge un fichier terminé |
+
+Les erreurs ont la forme `{"error": {"code", "message", "retryable"}}`. Les requêtes POST exigent le jeton CSRF (en-tête `X-CSRFToken`).
+
+## Sécurité
+
+- **URL** : hôtes YouTube uniquement, schéma http(s), sans identifiants ni port personnalisé ; l'identifiant de la vidéo est extrait puis une URL canonique est reconstruite, seule transmise à yt-dlp. Cela écarte `file://`, les adresses internes et les paramètres de playlist.
+- **Options** : toute option (format, résolution, langue, sous-titre) absente de l'analyse de la vidéo est refusée côté serveur.
+- **Endpoints** : méthodes HTTP restreintes, protection CSRF avec réponses JSON, taille des requêtes limitée, analyses simultanées plafonnées, téléchargements simultanés plafonnés.
+- **Fichiers** : le chemin servi vient de la base, jamais de la requête, et doit rester dans `YTMOVIE_DIR`.
+- **Secrets** : clé, cookies et chemins privés ne sont jamais renvoyés ; les messages d'erreur de yt-dlp sont nettoyés.
+- **Navigateur** : Content Security Policy stricte (ressources locales et miniatures YouTube), aucun contenu externe, textes affichés sans HTML interprété.
+- **Pas d'authentification** : l'outil est prévu pour un usage personnel. Si le serveur est exposé à d'autres personnes, le placer derrière un proxy avec authentification ; ne pas laisser `DJANGO_DEBUG=True`.
+
+yt-dlp est lancé avec `--ignore-config` : un `yt-dlp.conf` personnel n'est pas appliqué à l'application web (la CLI, elle, le prend en compte).
+
+## Tests
+
+```bash
+python manage.py test
+```
+
+Les tests n'ont besoin ni d'Internet ni de YouTube : l'analyse est testée sur des fiches vidéo réalistes, et le téléchargement réel par yt-dlp est testé contre un petit serveur HTTP local (progression, erreur réseau, annulation, reprise, parcours complet URL, analyse, choix, confirmation, téléchargement, accès au fichier). Les tests de `core/` vérifient que la ligne de commande de la CLI est identique à celle d'origine.
+
+```bash
+python manage.py check                       # configuration et prérequis
+python manage.py makemigrations --check      # migrations à jour
+```
+
+## Ligne de commande (CLI)
+
+La CLI interactive est conservée. Elle produit des **MP4 en H.264 + AAC** avec choix de la résolution, de la langue audio et des sous-titres SRT. Elle utilise son propre environnement `core/.venv`, créé et réparé automatiquement au premier lancement (aucun `pip install` manuel nécessaire).
+
+```bash
+./core/ytmovie.sh                          # mode interactif, l'URL est demandée
+./core/ytmovie.sh "https://youtu.be/XXXX"  # URL passée directement
+./core/ytmovie.sh "URL" -o ~/Videos/Cours  # dossier de destination
+./core/ytmovie.sh "URL" --cookies-from-browser firefox
+./core/ytmovie.sh "URL" --cookies cookies.txt
+./core/ytmovie.sh --update                 # met à jour yt-dlp
+./core/ytmovie.sh --reset                  # supprime core/.venv
+```
+
+Sous Windows : `py core\ytmovie.py [URL] [-o DOSSIER]`.
+
+Le dossier de destination suit l'ordre : option `-o`, variable d'environnement `YTMOVIE_DIR`, dossier par défaut du système. Le sélecteur de formats essaie, dans l'ordre : MP4/H.264 avec audio AAC de la langue choisie, puis sans préférence de langue, puis tout audio, puis des replis sans contrainte de codec, toujours dans la limite de résolution.
 
 ## Mise à jour
 
-YouTube change régulièrement : garder `yt-dlp` à jour règle la plupart des erreurs de téléchargement.
+YouTube change régulièrement : garder yt-dlp à jour règle la plupart des erreurs.
 
 ```bash
-./ytmovie.sh --update                                      # Linux
-.\.venv\Scripts\python.exe -m pip install --upgrade yt-dlp # Windows
+pip install -U "yt-dlp[default]"        # application web (dans l'environnement activé)
+./core/ytmovie.sh --update              # CLI (core/.venv)
 ```
 
-Pour repartir d'un environnement propre : `./ytmovie.sh --reset` (ou supprimer le dossier `.venv`), puis relancer.
+Redémarrer ensuite le serveur Django.
 
 ## Dépannage
 
-**`FFmpeg est requis` / `FFmpeg est introuvable`**
-FFmpeg n'est pas installé ou n'est pas dans le `PATH`. Voir [Installer Python et FFmpeg](#installer-python-et-ffmpeg). Sous Windows, rouvrir PowerShell après modification du `PATH`.
+**Bandeau « FFmpeg introuvable »** : installer FFmpeg et vérifier `ffmpeg -version` dans le terminal qui lance le serveur. Sous Windows, rouvrir PowerShell après modification du `PATH`.
 
-**Erreur à la création de `.venv`**
-Le module `venv` manque. Sous Xubuntu / Ubuntu : `sudo apt install python3-venv`. Si une création précédente a échoué à moitié, exécuter `./ytmovie.sh --reset`.
+**« Aucun moteur JavaScript » ou qualités manquantes** : installer Node.js ou Deno et vérifier `node --version` dans le même terminal (avec nvm, le `PATH` doit y être chargé).
 
-**Installation de `yt-dlp` impossible**
-Vérifier la connexion Internet, puis `./ytmovie.sh --reset` et relancer.
+**`Sign in to confirm you're not a bot`** : mettre yt-dlp à jour, puis renseigner `YTMOVIE_COOKIES_FROM_BROWSER=firefox` (ou `YTMOVIE_COOKIES_FILE`) dans `.env` et redémarrer le serveur. Des cookies expirés produisent la même erreur : les réexporter.
 
-**`Permission denied` en lançant `./ytmovie.sh`**
-Le bit d'exécution a été perdu à l'extraction : `chmod +x ytmovie.sh`. Alternative : `bash ytmovie.sh`.
+**`DJANGO_SECRET_KEY est absent`** : créer `.env` à partir de `.env.example` et renseigner la clé.
 
-**Destination inaccessible (par exemple `/mnt/ext0/Movies`)**
-Vérifier que le volume est monté et accessible en écriture :
+**`Invalid HTTP_HOST header`** : ajouter l'adresse utilisée à `DJANGO_ALLOWED_HOSTS`.
 
-```bash
-ls -ld /mnt/ext0
-touch /mnt/ext0/Movies/test-write && rm /mnt/ext0/Movies/test-write
-```
+**Erreur 403 (CSRF) en HTTPS ou derrière un proxy** : renseigner `DJANGO_CSRF_TRUSTED_ORIGINS` avec l'origine complète (`https://mon-serveur`).
 
-Sinon, choisir un autre dossier avec `-o` ou `YTMOVIE_DIR`.
+**Destination inaccessible** : vérifier que le dossier existe, que le volume est monté et qu'il est accessible en écriture, ou choisir un autre `YTMOVIE_DIR`.
 
-**`Sign in to confirm you're not a bot`**
-YouTube demande de prouver que la requête vient d'un humain. Dans l'ordre :
+**Téléchargement « interrompu »** : le serveur a été arrêté pendant le téléchargement. Utiliser « Réessayer » : les fichiers partiels sont repris.
 
-1. mettre `yt-dlp` à jour : `./ytmovie.sh --update` ;
-2. passer les cookies d'un navigateur où vous êtes connecté à YouTube :
+**Une résolution ou une langue n'est pas proposée** : l'interface ne montre que ce que YouTube fournit pour cette vidéo, avec le moteur JavaScript disponible.
 
-```bash
-./ytmovie.sh "URL" --cookies-from-browser firefox
-```
-
-   Navigateurs reconnus : `firefox`, `chrome`, `chromium`, `brave`, `edge`, `opera`, `vivaldi`, `safari`, `whale`. Alternative : exporter un fichier `cookies.txt` et utiliser `--cookies cookies.txt` ;
-3. changer de réseau ou réessayer plus tard.
-
-Les cookies donnent accès à votre session YouTube : ne partagez jamais `cookies.txt` et ne l'ajoutez pas à Git (il est déjà dans `.gitignore`).
-
-**`No supported JavaScript runtime could be found` ou résolution plus basse que demandée**
-Aucun moteur JavaScript n'est accessible. Installez Node.js ou Deno, puis vérifiez que `node --version` (ou `deno --version`) fonctionne dans le terminal qui lance le programme. Avec nvm, le `PATH` doit être chargé dans ce terminal.
-
-**`no impersonate target is available`**
-Avertissement sans gravité. `curl_cffi` le supprime ; il est installé avec `./ytmovie.sh --update`.
-
-**Autres erreurs YouTube (HTTP 403, signature)**
-Mettre d'abord `yt-dlp` à jour (`./ytmovie.sh --update`), puis vérifier le moteur JavaScript ci-dessus.
-
-**Une résolution ou une langue n'est pas proposée**
-YouTube ne fournit pas toujours toutes les pistes pour chaque vidéo. Le programme applique alors le repli le plus proche. Les métadonnées de langue peuvent aussi être absentes ou inexactes.
-
-**Le MP4 ne se lit pas sur un ancien lecteur**
-Les codecs H.264 et AAC sont privilégiés, mais pas garantis si YouTube ne les propose pas pour la vidéo. L'extension `.mp4` seule ne garantit pas la compatibilité.
+**Le MP4 ne se lit pas sur un ancien lecteur** : choisir MP4 (H.264 + AAC), le plus compatible ; WebM et MKV demandent des lecteurs récents.
 
 ## Utilisation responsable
 
@@ -311,4 +260,4 @@ Ne télécharger que des contenus que vous avez le droit de télécharger. Respe
 
 ---
 
-Construit sur [yt-dlp](https://github.com/yt-dlp/yt-dlp) et [FFmpeg](https://ffmpeg.org/).
+Construit sur [yt-dlp](https://github.com/yt-dlp/yt-dlp), [FFmpeg](https://ffmpeg.org/) et [Django](https://www.djangoproject.com/). Police Archivo (licence SIL OFL, voir `downloader/static/downloader/fonts/OFL-Archivo.txt`).

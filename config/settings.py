@@ -1,0 +1,214 @@
+"""
+Réglages Django du projet YTMovie.
+
+Tout ce qui est sensible ou propre à la machine (clé secrète, hôtes, dossier de
+téléchargement, cookies) vient du fichier `.env` : voir `.env.example`.
+"""
+
+import warnings
+from pathlib import Path
+
+import environ
+from django.core.exceptions import ImproperlyConfigured
+from django.utils.csp import CSP
+
+from core.ytmovie import default_download_dir
+
+# Build paths inside the project like this: BASE_DIR / 'subdir'.
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+env = environ.Env()
+# Lit .env s'il existe ; les variables déjà définies dans l'environnement sont prioritaires.
+environ.Env.read_env(BASE_DIR / ".env")
+
+
+def _absolute(value: str) -> Path:
+    """Chemin absolu ; un chemin relatif part de la racine du projet."""
+    path = Path(value).expanduser()
+    return path if path.is_absolute() else BASE_DIR / path
+
+
+# --------------------------------------------------------------------------
+# Sécurité
+# --------------------------------------------------------------------------
+# SECURITY WARNING: don't run with debug turned on in production!
+DEBUG = env.bool("DJANGO_DEBUG", default=False)
+
+# SECURITY WARNING: keep the secret key used in production secret!
+SECRET_KEY = env.str("DJANGO_SECRET_KEY", default="")
+if not SECRET_KEY:
+    if not DEBUG:
+        raise ImproperlyConfigured(
+            "DJANGO_SECRET_KEY est absent. Copiez .env.example vers .env puis "
+            "renseignez une clé secrète (voir les instructions dans .env.example)."
+        )
+    warnings.warn(
+        "DJANGO_SECRET_KEY absent : clé de développement utilisée (DJANGO_DEBUG=True).",
+        stacklevel=1,
+    )
+    SECRET_KEY = "django-insecure-cle-de-developpement-a-ne-pas-utiliser-en-production"
+
+ALLOWED_HOSTS = env.list("DJANGO_ALLOWED_HOSTS", default=["localhost", "127.0.0.1", "[::1]"])
+
+# Origines autorisées pour les requêtes POST (CSRF) derrière un proxy ou en HTTPS,
+# par exemple : https://ytmovie.example.org
+CSRF_TRUSTED_ORIGINS = env.list("DJANGO_CSRF_TRUSTED_ORIGINS", default=[])
+# Le jeton CSRF est lu dans la page (balise meta), jamais depuis JavaScript via le cookie.
+CSRF_COOKIE_HTTPONLY = True
+CSRF_FAILURE_VIEW = "downloader.views.csrf_failure"
+
+
+# --------------------------------------------------------------------------
+# YTMovie
+# --------------------------------------------------------------------------
+# Dossier des vidéos et sous-titres. Même règle que la CLI : YTMOVIE_DIR, sinon
+# le dossier par défaut du système (core.ytmovie.default_download_dir).
+_download_dir = env.str("YTMOVIE_DIR", default="").strip()
+YTMOVIE_DIR = _absolute(_download_dir) if _download_dir else default_download_dir()
+
+# Cookies pour la vérification anti-robot de YouTube (au choix, jamais les deux).
+# Ces valeurs ne sont jamais affichées dans l'interface ni renvoyées par l'API.
+_cookies_file = env.str("YTMOVIE_COOKIES_FILE", default="").strip()
+YTMOVIE_COOKIES_FILE = _absolute(_cookies_file) if _cookies_file else None
+YTMOVIE_COOKIES_FROM_BROWSER = env.str("YTMOVIE_COOKIES_FROM_BROWSER", default="").strip()
+
+# Nombre maximal de téléchargements simultanés (les analyses ne comptent pas).
+YTMOVIE_MAX_CONCURRENT_DOWNLOADS = max(1, env.int("YTMOVIE_MAX_CONCURRENT_DOWNLOADS", default=2))
+
+
+# Application definition
+
+INSTALLED_APPS = [
+    "django.contrib.admin",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
+    "downloader",
+]
+
+MIDDLEWARE = [
+    "django.middleware.security.SecurityMiddleware",
+    # Sert les fichiers statiques même avec DJANGO_DEBUG=False (sans serveur web dédié).
+    "whitenoise.middleware.WhiteNoiseMiddleware",
+    "django.middleware.csp.ContentSecurityPolicyMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+]
+
+ROOT_URLCONF = "config.urls"
+
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
+            ],
+        },
+    },
+]
+
+WSGI_APPLICATION = "config.wsgi.application"
+
+
+# Database
+# https://docs.djangoproject.com/en/6.1/ref/settings/#databases
+
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.sqlite3",
+        "NAME": BASE_DIR / "db.sqlite3",
+        # Les téléchargements écrivent leur progression depuis des threads :
+        # on laisse SQLite patienter plutôt que d'échouer sur un verrou.
+        "OPTIONS": {"timeout": 20, "transaction_mode": "IMMEDIATE"},
+        # Base de test dans un fichier (et non en mémoire partagée) : les tests
+        # lancent de vrais threads de téléchargement.
+        "TEST": {"NAME": BASE_DIR / "test_db.sqlite3"},
+    }
+}
+
+
+# Password validation
+# https://docs.djangoproject.com/en/6.1/ref/settings/#auth-password-validators
+
+AUTH_PASSWORD_VALIDATORS = [
+    {
+        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
+    },
+    {
+        "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
+    },
+    {
+        "NAME": "django.contrib.auth.password_validation.CommonPasswordValidator",
+    },
+    {
+        "NAME": "django.contrib.auth.password_validation.NumericPasswordValidator",
+    },
+]
+
+
+# Internationalization
+# https://docs.djangoproject.com/en/6.1/topics/i18n/
+
+LANGUAGE_CODE = "fr"
+
+TIME_ZONE = "UTC"
+
+USE_I18N = True
+
+USE_TZ = True
+
+
+# Static files (CSS, JavaScript, Images)
+# https://docs.djangoproject.com/en/6.1/howto/static-files/
+
+STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
+try:  # WhiteNoise signale un avertissement si le dossier n'existe pas encore
+    STATIC_ROOT.mkdir(exist_ok=True)
+except OSError:
+    pass
+# Sans « collectstatic », WhiteNoise sert directement les fichiers des applications.
+WHITENOISE_USE_FINDERS = True
+
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+
+# Content Security Policy : seules nos propres ressources et les miniatures YouTube.
+_YOUTUBE_IMAGES = [
+    "https://i.ytimg.com",
+    "https://*.ytimg.com",
+    "https://*.ggpht.com",
+]
+SECURE_CSP = {
+    "default-src": [CSP.SELF],
+    "script-src": [CSP.SELF],
+    "style-src": [CSP.SELF],
+    "img-src": [CSP.SELF, "data:", *_YOUTUBE_IMAGES],
+    "font-src": [CSP.SELF],
+    "connect-src": [CSP.SELF],
+    "base-uri": [CSP.SELF],
+    "form-action": [CSP.SELF],
+    "frame-ancestors": [CSP.NONE],
+    "object-src": [CSP.NONE],
+}
+
+
+# Email
+# https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
+
+MAILERS = {
+    "default": {
+        "BACKEND": "django.core.mail.backends.console.EmailBackend",
+    },
+}

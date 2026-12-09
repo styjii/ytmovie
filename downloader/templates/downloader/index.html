@@ -1,0 +1,155 @@
+{% extends "downloader/base.html" %}
+{% load static %}
+
+{% block title %}YTMovie : télécharger une vidéo YouTube{% endblock %}
+
+{% block body %}
+<a class="skip-link" href="#url">Aller au formulaire</a>
+
+<header class="topbar">
+  <a class="brand" href="{% url 'downloader:index' %}" aria-label="YTMovie, accueil">
+    <svg class="brand__mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="6" width="28" height="20" rx="3" fill="currentColor"/><g class="brand__holes"><rect x="4.5" y="8" width="3" height="3" rx=".8"/><rect x="4.5" y="14.5" width="3" height="3" rx=".8"/><rect x="4.5" y="21" width="3" height="3" rx=".8"/><rect x="24.5" y="8" width="3" height="3" rx=".8"/><rect x="24.5" y="14.5" width="3" height="3" rx=".8"/><rect x="24.5" y="21" width="3" height="3" rx=".8"/><path d="M13 11.5v9l7.5-4.5z"/></g></svg>
+    <span class="brand__name">YTMovie</span>
+  </a>
+
+  <div class="theme-switch" role="radiogroup" aria-label="Thème de l'interface" id="theme-switch">
+    <button type="button" role="radio" aria-checked="false" data-theme-choice="dark"><span class="swatch swatch--dark" aria-hidden="true"></span>Dark</button>
+    <button type="button" role="radio" aria-checked="false" data-theme-choice="light"><span class="swatch swatch--light" aria-hidden="true"></span>Light</button>
+    <button type="button" role="radio" aria-checked="false" data-theme-choice="nord"><span class="swatch swatch--nord" aria-hidden="true"></span>Nord</button>
+  </div>
+</header>
+
+<main class="page" id="main">
+  <section class="intro" aria-labelledby="intro-title">
+    <h1 id="intro-title">Quelle vidéo voulez-vous enregistrer ?</h1>
+    <p class="intro__lead">Collez le lien : on analyse la vidéo, vous choisissez la qualité, la langue et les sous-titres, puis vous confirmez.</p>
+
+    <form class="url-form" id="url-form" novalidate>
+      <label class="sr-only" for="url">Adresse de la vidéo YouTube</label>
+      <input id="url" name="url" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"
+             placeholder="https://www.youtube.com/watch?v=..." aria-describedby="url-hint url-error" required>
+      <button class="btn btn--primary" type="submit" id="analyze-btn">
+        <span class="btn__label">Analyser le lien</span>
+        <span class="spinner" aria-hidden="true"></span>
+      </button>
+    </form>
+    <p class="field-error" id="url-error" role="alert" hidden></p>
+    <p class="hint" id="url-hint">Une vidéo à la fois. Les playlists et les directs ne sont pas pris en charge.</p>
+
+    <ul class="status-list" id="status-list" aria-label="État du serveur" hidden></ul>
+  </section>
+
+  <div class="notice notice--warn" id="system-notice" role="status" hidden></div>
+
+  <section class="stage" id="analysis-loading" aria-live="polite" hidden>
+    <div class="skeleton">
+      <div class="skeleton__thumb"></div>
+      <div class="skeleton__lines"><i></i><i></i><i></i></div>
+    </div>
+    <p class="loading-text"><span class="spinner spinner--inline" aria-hidden="true"></span><span id="loading-text">Lecture des informations de la vidéo...</span></p>
+  </section>
+
+  <section class="stage" id="analysis" aria-labelledby="video-title" hidden>
+    <article class="video-head">
+      <div class="video-head__thumb">
+        <img id="video-thumb" alt="" referrerpolicy="no-referrer" width="480" height="270">
+        <span class="video-head__duration" id="video-duration"></span>
+      </div>
+      <div class="video-head__body">
+        <h2 id="video-title"></h2>
+        <dl class="video-meta" id="video-meta"></dl>
+        <ul class="chips" id="video-chips" aria-label="Formats disponibles"></ul>
+      </div>
+    </article>
+
+    <form class="options" id="options-form" novalidate>
+      <fieldset class="opt opt--format">
+        <legend>Format et codec</legend>
+        <div class="choice-grid" id="profile-choices"></div>
+      </fieldset>
+
+      <fieldset class="opt opt--resolution">
+        <legend>Résolution maximale</legend>
+        <div class="segmented" id="resolution-choices" role="radiogroup" aria-label="Résolution maximale"></div>
+        <p class="hint" id="resolution-hint"></p>
+      </fieldset>
+
+      <fieldset class="opt opt--audio" id="audio-block">
+        <legend>Langue audio</legend>
+        <select id="audio-language" aria-label="Langue audio"></select>
+        <p class="hint" id="audio-hint"></p>
+      </fieldset>
+
+      <fieldset class="opt opt--subs" id="subs-block">
+        <legend>Sous-titres</legend>
+        <div class="segmented" id="subs-mode" role="radiogroup" aria-label="Type de sous-titres"></div>
+        <div class="subs-panels" id="subs-panels"></div>
+      </fieldset>
+
+      <div class="confirm-bar">
+        <div class="confirm-bar__summary" id="summary" aria-live="polite"></div>
+        <div class="confirm-bar__actions">
+          <button type="button" class="btn btn--ghost" id="reset-btn">Changer de vidéo</button>
+          <button type="submit" class="btn btn--primary" id="review-btn">Vérifier et télécharger</button>
+        </div>
+      </div>
+    </form>
+  </section>
+
+  <section class="stage" id="job" aria-labelledby="job-title" hidden>
+    <header class="job-head">
+      <img id="job-thumb" alt="" referrerpolicy="no-referrer" width="160" height="90">
+      <div>
+        <h2 id="job-title"></h2>
+        <p class="job-sub" id="job-sub"></p>
+      </div>
+    </header>
+
+    <div class="reel" id="reel" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Progression du téléchargement">
+      <div class="reel__fill" id="reel-fill"></div>
+    </div>
+    <div class="job-stats" id="job-stats" aria-live="polite">
+      <span id="job-phase"></span>
+      <span id="job-percent"></span>
+      <span id="job-bytes"></span>
+      <span id="job-speed"></span>
+      <span id="job-eta"></span>
+    </div>
+
+    <div class="notice notice--error" id="job-error" role="alert" hidden></div>
+    <ul class="file-list" id="job-files" hidden></ul>
+
+    <div class="job-actions">
+      <button type="button" class="btn btn--danger" id="cancel-btn" hidden>Annuler</button>
+      <button type="button" class="btn btn--primary" id="retry-btn" hidden>Réessayer</button>
+      <button type="button" class="btn btn--ghost" id="new-btn" hidden>Télécharger une autre vidéo</button>
+    </div>
+  </section>
+
+  <section class="recent" id="recent" aria-labelledby="recent-title" hidden>
+    <h2 id="recent-title">Téléchargements récents</h2>
+    <ul class="recent-list" id="recent-list"></ul>
+  </section>
+</main>
+
+<footer class="footer">
+  <p>Téléchargez uniquement des contenus que vous avez le droit d'enregistrer.</p>
+</footer>
+
+<dialog class="dialog" id="confirm-dialog" aria-labelledby="confirm-title">
+  <form method="dialog" class="dialog__body">
+    <h2 id="confirm-title">Confirmer le téléchargement</h2>
+    <p class="dialog__video" id="confirm-video"></p>
+    <dl class="recap" id="confirm-recap"></dl>
+    <p class="hint" id="confirm-dest"></p>
+    <div class="dialog__actions">
+      <button type="submit" value="cancel" class="btn btn--ghost" id="confirm-cancel">Modifier</button>
+      <button type="submit" value="ok" class="btn btn--primary" id="confirm-ok">Confirmer le téléchargement</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
+
+<script type="module" src="{% static 'downloader/js/main.js' %}"></script>
+{% endblock %}
