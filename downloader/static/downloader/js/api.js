@@ -1,9 +1,10 @@
 export class ApiError extends Error {
-  constructor(message, code, status, retryable = false) {
+  constructor(message, code, status, retryable = false, detail = "") {
     super(message);
     this.code = code;
     this.status = status;
     this.retryable = retryable;
+    this.detail = detail; // texte technique d'origine (yt-dlp, système de fichiers…)
   }
 }
 
@@ -23,13 +24,27 @@ export async function request(path, { method = "GET", body } = {}) {
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch (e) {
-    throw new ApiError("Le serveur ne répond pas. Vérifiez qu'il est démarré.", "unreachable", 0, true);
+    throw new ApiError(
+      "Le serveur ne répond pas. Vérifiez qu'il est démarré et que la connexion fonctionne.",
+      "unreachable", 0, true, `${e?.name || "Erreur"}: ${e?.message || e}`,
+    );
   }
   let data = null;
-  try { data = await response.json(); } catch (e) { /* réponse non JSON */ }
+  let parseError = "";
+  try { data = await response.json(); } catch (e) { parseError = `${e?.name}: ${e?.message}`; }
   if (!response.ok) {
     const err = data?.error;
-    throw new ApiError(err?.message || `Erreur ${response.status}.`, err?.code || "http_error", response.status, Boolean(err?.retryable));
+    if (err) {
+      throw new ApiError(err.message || `Erreur ${response.status}.`, err.code || "http_error", response.status, Boolean(err.retryable), err.detail || "");
+    }
+    // Réponse sans message exploitable (page HTML d'un proxy, erreur du serveur web…).
+    throw new ApiError(
+      `Le serveur a répondu par une erreur ${response.status}${response.statusText ? ` (${response.statusText})` : ""} sans message exploitable.`,
+      "http_error", response.status, response.status >= 500, parseError ? `Réponse non JSON : ${parseError}` : "",
+    );
+  }
+  if (data === null) {
+    throw new ApiError("Réponse illisible du serveur (JSON attendu).", "bad_response", response.status, true, parseError);
   }
   return data;
 }
@@ -37,9 +52,11 @@ export async function request(path, { method = "GET", body } = {}) {
 export const api = {
   status: () => request("/api/status/"),
   analyze: (url) => request("/api/analyze/", { method: "POST", body: { url } }),
+  checkFilename: (payload) => request("/api/filename/", { method: "POST", body: payload }),
   startDownload: (payload) => request("/api/downloads/", { method: "POST", body: payload }),
   listDownloads: () => request("/api/downloads/"),
   getDownload: (id) => request(`/api/downloads/${id}/`),
   cancelDownload: (id) => request(`/api/downloads/${id}/cancel/`, { method: "POST", body: {} }),
-  retryDownload: (id) => request(`/api/downloads/${id}/retry/`, { method: "POST", body: {} }),
+  retryDownload: (id, body = {}) => request(`/api/downloads/${id}/retry/`, { method: "POST", body }),
+  checkFile: (id, index) => request(`/api/downloads/${id}/files/${index}/check/`),
 };

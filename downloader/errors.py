@@ -10,10 +10,15 @@ from django.conf import settings
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 LEVEL_RE = re.compile(r"^(?:ERROR|WARNING):\s*", re.IGNORECASE)
 MAX_MESSAGE_LENGTH = 500
+MAX_DETAIL_LENGTH = 2000
 
 
 class AppError(Exception):
-    """Erreur destinée à l'utilisateur, avec un code stable et un statut HTTP."""
+    """Erreur destinée à l'utilisateur, avec un code stable et un statut HTTP.
+
+    `message` est la phrase lisible ; `detail` garde le texte technique d'origine
+    (yt-dlp, système de fichiers…), nettoyé des secrets, pour qu'aucune cause ne se perde.
+    """
 
     def __init__(
         self,
@@ -21,24 +26,27 @@ class AppError(Exception):
         message: str,
         status: int = 400,
         retryable: bool = False,
+        detail: str = "",
     ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.status = status
         self.retryable = retryable
+        self.detail = detail
 
     def payload(self) -> dict:
-        return {
-            "error": {
-                "code": self.code,
-                "message": self.message,
-                "retryable": self.retryable,
-            }
+        error = {
+            "code": self.code,
+            "message": self.message,
+            "retryable": self.retryable,
         }
+        if self.detail:
+            error["detail"] = self.detail
+        return {"error": error}
 
 
-def clean_message(text: object) -> str:
+def clean_message(text: object, limit: int = MAX_MESSAGE_LENGTH) -> str:
     """Nettoie un message venu de yt-dlp : sans codes ANSI, chemins ni secrets."""
     value = LEVEL_RE.sub("", ANSI_RE.sub("", str(text)).strip())
     secrets = [
@@ -50,9 +58,15 @@ def clean_message(text: object) -> str:
             value = value.replace(secret, "[masqué]")
     value = value.replace(str(Path.home()), "~")
     value = " ".join(value.split())
-    if len(value) > MAX_MESSAGE_LENGTH:
-        value = value[: MAX_MESSAGE_LENGTH - 1].rstrip() + "…"
+    if len(value) > limit:
+        value = value[: limit - 1].rstrip() + "…"
     return value
+
+
+def describe_exception(exc: BaseException) -> str:
+    """« TypeDErreur: message » nettoyé : la cause technique complète, pour l'affichage détaillé."""
+    text = clean_message(exc, MAX_DETAIL_LENGTH)
+    return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
 
 
 def _cookies_configured() -> bool:
@@ -64,6 +78,29 @@ def _cookies_configured() -> bool:
 
 # (motif, code, message, réessayable, statut HTTP quand l'erreur survient à l'analyse)
 _RULES: list[tuple[re.Pattern[str], str, str, bool, int]] = [
+    (
+        re.compile(
+            r"errno 36|file name too long|filename too long|name too long|enametoolong|"
+            r"winerror 206|path too long",
+            re.I,
+        ),
+        "filename_too_long",
+        "Le nom du fichier est trop long pour le système de fichiers du serveur. "
+        "Raccourcissez-le puis relancez le téléchargement.",
+        True,
+        422,
+    ),
+    (
+        re.compile(
+            r"\[errno (?:22|84)\]|illegal byte sequence|winerror 123",
+            re.I,
+        ),
+        "filename_invalid",
+        "Le système de fichiers du serveur refuse ce nom (caractères non pris en charge). "
+        "Modifiez le nom du fichier puis relancez le téléchargement.",
+        True,
+        422,
+    ),
     (
         re.compile(r"not a bot|confirm you.re not|captcha", re.I),
         "bot_check",
@@ -188,6 +225,10 @@ _RULES: list[tuple[re.Pattern[str], str, str, bool, int]] = [
 def classify_error(raw: object) -> AppError:
     """Transforme une erreur brute (yt-dlp, système) en AppError exploitable."""
     text = clean_message(raw)
+    if isinstance(raw, BaseException):
+        detail = describe_exception(raw)
+    else:
+        detail = clean_message(raw, MAX_DETAIL_LENGTH)
     for pattern, code, message, retryable, status in _RULES:
         if pattern.search(text):
             if code == "bot_check":
@@ -203,11 +244,20 @@ def classify_error(raw: object) -> AppError:
                         "des cookies (YTMOVIE_COOKIES_FILE ou YTMOVIE_COOKIES_FROM_BROWSER dans "
                         ".env), redémarrez le serveur puis réessayez."
                     )
-            return AppError(code, message, status=status, retryable=retryable)
-    detail = f" Détail : {text}" if text else ""
+            return AppError(code, message, status=status, retryable=retryable, detail=detail)
+    summary = f" Détail : {text}" if text else ""
     return AppError(
         "download_failed",
-        f"L'opération a échoué.{detail}",
+        f"L'opération a échoué.{summary}",
         status=502,
         retryable=True,
+        detail=detail,
     )
+
+
+def classify_exception(exc: BaseException) -> AppError:
+    """Comme `classify_error`, pour une exception : le texte de yt-dlp (`msg`) sert à classer,
+    et le détail garde le type d'erreur et son texte complet."""
+    error = classify_error(getattr(exc, "msg", None) or exc)
+    error.detail = describe_exception(exc)
+    return error

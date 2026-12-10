@@ -1,5 +1,6 @@
 import { api, ApiError } from "./api.js";
-import { $, clear, h, toast } from "./dom.js";
+import { $, clear, describeError, fillError, h, toast } from "./dom.js";
+import { fit, measure, unitLabel } from "./filename.js";
 import { formatBytes, formatDate, formatDuration, formatEta, formatViews, languageName } from "./format.js";
 import { initTheme } from "./theme.js";
 
@@ -23,7 +24,10 @@ const SUB_MODES = [
 const state = {
   analysis: null, profile: null, resolution: null, audio: "", subsMode: "none",
   manual: new Set(), auto: new Set(), job: null, poll: null, system: null,
+  nameLimit: null, nameUnit: "bytes", checkedName: null,
 };
+// Erreurs qui concernent le nom du fichier : affichées sous le champ, qui reprend le focus.
+const NAME_ERRORS = new Set(["invalid_filename", "file_exists", "filename_too_long", "filename_invalid"]);
 
 const el = {
   urlForm: $("#url-form"), url: $("#url"), urlError: $("#url-error"), analyzeBtn: $("#analyze-btn"),
@@ -41,6 +45,11 @@ const el = {
   files: $("#job-files"), cancelBtn: $("#cancel-btn"), retryBtn: $("#retry-btn"), newBtn: $("#new-btn"),
   recent: $("#recent"), recentList: $("#recent-list"),
   dialog: $("#confirm-dialog"), confirmVideo: $("#confirm-video"), recap: $("#confirm-recap"), confirmDest: $("#confirm-dest"),
+  confirmNotes: $("#confirm-notes"),
+  name: $("#file-name"), nameExt: $("#name-ext"), nameCount: $("#name-count"), nameNotes: $("#name-notes"),
+  nameError: $("#name-error"), nameReset: $("#name-reset"), formError: $("#form-error"),
+  jobAlert: $("#job-alert"), jobWarnings: $("#job-warnings"), rename: $("#job-rename"), renameInput: $("#rename-input"),
+  renameCount: $("#rename-count"), renameBtn: $("#rename-btn"),
 };
 
 const show = (node, visible = true) => { node.hidden = !visible; };
@@ -60,7 +69,12 @@ const setBusy = (btn, busy) => { btn.setAttribute("aria-busy", String(busy)); bt
 async function loadSystem() {
   try {
     state.system = await api.status();
-  } catch (e) { return; }
+  } catch (error) {
+    clear(el.notice);
+    fillError(el.notice, { ...describeError(error), message: `Impossible de lire l'état du serveur : ${error.message}` });
+    show(el.notice, true);
+    return;
+  }
   const s = state.system;
   clear(el.statusList);
   const items = [
@@ -79,10 +93,11 @@ async function loadSystem() {
 }
 
 // ---------------------------------------------------------------- analyse
-function showUrlError(message) {
-  el.urlError.textContent = message || "";
-  show(el.urlError, Boolean(message));
-  el.url.setAttribute("aria-invalid", message ? "true" : "false");
+function showUrlError(error) {
+  if (error) fillError(el.urlError, typeof error === "string" ? { message: error } : error);
+  else clear(el.urlError);
+  show(el.urlError, Boolean(error));
+  el.url.setAttribute("aria-invalid", error ? "true" : "false");
 }
 
 async function analyze(event) {
@@ -103,7 +118,7 @@ async function analyze(event) {
     el.analysis.scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (error) {
     show(el.loading, false);
-    showUrlError(error instanceof ApiError ? error.message : "Erreur inattendue pendant l'analyse.");
+    showUrlError(describeError(error, "Erreur inattendue pendant l'analyse."));
   } finally {
     clearTimeout(timer);
     el.loadingText.textContent = "Lecture des informations de la vidéo...";
@@ -136,6 +151,7 @@ function renderAnalysis(data) {
   state.auto = new Set();
   state.subsMode = state.manual.size ? "manual" : "none";
   buildProfiles(); buildResolutions(); buildAudio(); buildSubs(); updateSummary();
+  initName(data.filename);
 }
 
 // ---------------------------------------------------------------- options
@@ -143,7 +159,7 @@ function buildProfiles() {
   clear(el.profiles);
   state.analysis.profiles.forEach((p) => {
     const input = h("input", { type: "radio", name: "profile", value: p.key, checked: p.key === state.profile,
-      onchange: () => { state.profile = p.key; buildResolutions(); updateSummary(); } });
+      onchange: () => { state.profile = p.key; buildResolutions(); updateSummary(); updateNameExt(); } });
     el.profiles.append(h("label", { class: "choice" }, input,
       h("span", { class: "choice__title", text: p.label }),
       h("span", { class: "choice__note", text: `${PROFILE_NOTES[p.key] || ""}${PROFILE_NOTES[p.key] ? ". " : ""}Jusqu'à ${p.resolutions[p.resolutions.length - 1].label}` })));
@@ -243,6 +259,7 @@ function describe() {
   const prof = profileOf(), res = resolutionOf(), subs = selectedSubs();
   const nSubs = subs.manual.length + subs.automatic.length;
   return {
+    name: `${state.checkedName ?? el.name.value}${profileExtension() === ".ext" ? " (extension automatique)" : profileExtension()}`,
     format: prof.label,
     resolution: `${res.label} maximum`,
     audio: state.analysis.audio_languages.length > 1 ? (state.audio ? langLabel(state.audio) : "Automatique") : (state.analysis.audio_languages[0] ? langLabel(state.analysis.audio_languages[0]) : "Automatique"),
@@ -258,14 +275,106 @@ function updateSummary() {
     d.nSubs ? `${d.nSubs} sous-titre(s)` : "sans sous-titres", d.size ? `, environ ${formatBytes(d.size)}` : "");
 }
 
+// ---------------------------------------------------------------- nom du fichier
+const profileExtension = () => (profileOf().container ? `.${profileOf().container}` : ".ext");
+
+function updateNameExt() {
+  const container = profileOf().container;
+  el.nameExt.textContent = profileExtension();
+  el.nameExt.title = container
+    ? `Extension ajoutée automatiquement : .${container}`
+    : "Extension choisie par yt-dlp selon le format retenu (.mp4, .mkv ou .webm)";
+}
+
+function updateNameCount() {
+  const limit = state.nameLimit;
+  const used = measure(el.name.value, state.nameUnit);
+  el.nameCount.textContent = limit ? `${used} / ${limit} ${unitLabel(state.nameUnit)}. ` : "";
+  el.nameCount.dataset.near = String(Boolean(limit) && used >= limit * 0.9);
+}
+
+function listNotes(list, notes) {
+  clear(list);
+  notes.forEach((note) => list.append(h("li", { text: typeof note === "string" ? note : note.message })));
+  show(list, notes.length > 0);
+}
+
+function clearNameFeedback() {
+  listNotes(el.nameNotes, []);
+  clear(el.nameError); show(el.nameError, false);
+  el.name.setAttribute("aria-invalid", "false");
+}
+
+function showNameError(error) {
+  fillError(el.nameError, error);
+  show(el.nameError, true);
+  el.name.setAttribute("aria-invalid", "true");
+  el.name.focus();
+}
+
+function initName(info) {
+  state.nameLimit = info?.limit ?? null;
+  state.nameUnit = info?.unit ?? "bytes";
+  state.checkedName = null;
+  el.name.value = info?.suggested ?? "";
+  clearNameFeedback(); hideFormError(); updateNameCount(); updateNameExt();
+}
+
+// Limite la longueur au fil de la frappe (comme un maxlength, mais en octets) et le dit.
+function onNameInput() {
+  state.checkedName = null;
+  hideFormError(); clear(el.nameError); show(el.nameError, false); el.name.setAttribute("aria-invalid", "false");
+  const fitted = fit(el.name.value, state.nameLimit, state.nameUnit);
+  if (fitted !== el.name.value) {
+    const caret = Math.min(el.name.selectionStart ?? fitted.length, fitted.length);
+    el.name.value = fitted;
+    el.name.setSelectionRange(caret, caret);
+    listNotes(el.nameNotes, [`Longueur maximale atteinte : ${state.nameLimit} ${unitLabel(state.nameUnit)}, la limite du système de fichiers du serveur. Le nom a été raccourci.`]);
+  } else {
+    listNotes(el.nameNotes, []);
+  }
+  updateNameCount();
+}
+
+function resetName() {
+  initName(state.analysis.filename);
+  el.name.focus();
+}
+
+function showFormError(error) {
+  fillError(el.formError, error);
+  show(el.formError, true);
+  el.formError.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+function hideFormError() { clear(el.formError); show(el.formError, false); }
+
 // ---------------------------------------------------------------- confirmation
-function openConfirm(event) {
+async function openConfirm(event) {
   event.preventDefault();
-  if (state.system && !state.system.ffmpeg) { toast("FFmpeg est introuvable sur le serveur : installez-le d'abord.", "error"); return; }
+  hideFormError();
+  if (state.system && !state.system.ffmpeg) { showFormError({ message: "FFmpeg est introuvable sur le serveur : installez-le d'abord.", code: "ffmpeg_missing" }); return; }
+  // Le serveur dit quel nom sera réellement utilisé (nettoyé, raccourci) et si le fichier existe déjà.
+  setBusy(el.reviewBtn, true);
+  let check;
+  try {
+    check = await api.checkFilename({ analysis_id: state.analysis.analysis_id, filename: el.name.value });
+  } catch (error) {
+    if (error.code === "analysis_expired") { show(el.analysis, false); showUrlError(describeError(error)); el.url.focus(); }
+    else if (NAME_ERRORS.has(error.code)) showNameError(describeError(error));
+    else showFormError(describeError(error, "Impossible de vérifier le nom du fichier."));
+    return;
+  } finally {
+    setBusy(el.reviewBtn, false);
+  }
+  state.checkedName = check.filename;
+  el.name.value = check.filename;
+  clearNameFeedback(); updateNameCount();
+  listNotes(el.nameNotes, check.notes);
   const d = describe();
   el.confirmVideo.textContent = state.analysis.video.title;
+  listNotes(el.confirmNotes, check.notes);
   clear(el.recap);
-  [["Format", d.format], ["Résolution", d.resolution], ["Langue audio", d.audio], ["Sous-titres", d.subtitles], ["Taille estimée", d.size ? `environ ${formatBytes(d.size)}` : "inconnue"]]
+  [["Nom du fichier", d.name], ["Format", d.format], ["Résolution", d.resolution], ["Langue audio", d.audio], ["Sous-titres", d.subtitles], ["Taille estimée", d.size ? `environ ${formatBytes(d.size)}` : "inconnue"]]
     .forEach(([k, v]) => el.recap.append(h("dt", { text: k }), h("dd", { text: v })));
   el.confirmDest.textContent = state.system ? `Les fichiers seront enregistrés dans : ${state.system.download_dir}` : "";
   el.dialog.showModal();
@@ -277,13 +386,16 @@ async function startDownload() {
     const subs = selectedSubs();
     const data = await api.startDownload({
       analysis_id: state.analysis.analysis_id, profile: state.profile, resolution: state.resolution,
-      audio_language: state.audio || null, subtitles: subs,
+      audio_language: state.audio || null, subtitles: subs, filename: state.checkedName ?? el.name.value,
     });
     if (data.already_running) toast("Cette vidéo est déjà en cours de téléchargement : voici sa progression.", "info");
+    (data.filename_notes || []).forEach((note) => toast(note.message, "info", 10000));
     openJob(data.job);
   } catch (error) {
-    toast(error.message, "error", 9000);
-    if (error.code === "analysis_expired") { show(el.analysis, false); showUrlError(error.message); el.url.focus(); }
+    if (error.code === "analysis_expired") { show(el.analysis, false); showUrlError(describeError(error)); el.url.focus(); }
+    else if (NAME_ERRORS.has(error.code)) showNameError(describeError(error));
+    else showFormError(describeError(error, "Le téléchargement n'a pas pu démarrer."));
+    toast(error.message || "Le téléchargement n'a pas pu démarrer.", "error");
   } finally {
     setBusy(el.reviewBtn, false);
   }
@@ -293,6 +405,7 @@ async function startDownload() {
 function openJob(job) {
   stopPolling();
   state.job = job;
+  hideJobAlert(); pollFailures = 0;
   show(el.analysis, false); show(el.loading, false); show(el.job, true);
   renderJob(job);
   el.job.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -318,13 +431,19 @@ function renderJob(job) {
   el.speed.textContent = job.active && job.speed ? `${formatBytes(job.speed)}/s` : "";
   el.eta.textContent = job.active && job.eta != null ? `reste ${formatEta(job.eta)}` : "";
 
+  if (job.error) fillError(el.jobError, job.error); else clear(el.jobError);
   show(el.jobError, Boolean(job.error));
-  el.jobError.textContent = job.error ? job.error.message : "";
+  renderRename(job);
+  renderWarnings(job);
 
   clear(el.files);
-  job.files.forEach((f) => el.files.append(h("li", {},
-    h("div", {}, h("span", { class: "file-list__name", text: f.name }), h("div", { class: "file-list__meta", text: `${f.kind === "subtitle" ? "Sous-titres" : "Vidéo"}, ${formatBytes(f.size)}` })),
-    h("a", { href: f.url, text: "Télécharger le fichier", download: f.name }))));
+  job.files.forEach((f) => {
+    const problem = h("p", { class: "file-list__error", role: "alert", hidden: true });
+    const link = h("a", { href: f.url, text: "Télécharger le fichier", download: f.name, onclick: (event) => { event.preventDefault(); fetchFile(job, f, problem); } });
+    el.files.append(h("li", {},
+      h("div", {}, h("span", { class: "file-list__name", text: f.name }), h("div", { class: "file-list__meta", text: `${f.kind === "subtitle" ? "Sous-titres" : "Vidéo"}, ${formatBytes(f.size)}` }), problem),
+      link));
+  });
   show(el.files, job.status === "done" && job.files.length > 0);
   if (job.status === "done" && state.system) {
     el.jobSub.textContent = `${sub ? sub + ". " : ""}Enregistré dans ${state.system.download_dir}`;
@@ -334,6 +453,65 @@ function renderJob(job) {
   show(el.retryBtn, !job.active && (job.status === "failed" || job.status === "cancelled"));
   show(el.newBtn, !job.active);
 }
+
+// Avant de lancer le transfert, on vérifie que le fichier est lisible : un fichier supprimé ou
+// illisible donnerait sinon un échec muet dans le gestionnaire de téléchargements du navigateur.
+async function fetchFile(job, file, problem) {
+  problem.hidden = true;
+  try {
+    await api.checkFile(job.id, file.index);
+  } catch (error) {
+    problem.textContent = error.detail ? `${error.message} (${error.detail})` : error.message;
+    problem.hidden = false;
+    toast(error.message, "error");
+    return;
+  }
+  const link = h("a", { href: file.url, download: file.name });
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
+
+// Échec causé par le nom du fichier : on propose d'en saisir un autre sans tout recommencer.
+function renderRename(job) {
+  const nameFailure = job.status === "failed" && job.error && NAME_ERRORS.has(job.error.code);
+  show(el.rename, Boolean(nameFailure));
+  if (!nameFailure) return;
+  if (el.rename.dataset.job !== job.id) {
+    el.rename.dataset.job = job.id;
+    el.renameInput.value = job.filename?.stem || "";
+  }
+  state.nameLimit = job.filename?.limit ?? null;
+  state.nameUnit = job.filename?.unit ?? "bytes";
+  updateRenameCount();
+}
+
+function updateRenameCount() {
+  const used = measure(el.renameInput.value, state.nameUnit);
+  el.renameCount.textContent = state.nameLimit ? `${used} / ${state.nameLimit} ${unitLabel(state.nameUnit)}` : "";
+}
+
+function renderWarnings(job) {
+  const list = job.warnings || [];
+  show(el.jobWarnings, list.length > 0);
+  if (!list.length) { clear(el.jobWarnings); return; }
+  const missing = list.filter((w) => w.startsWith("Sous-titres demandés"));
+  const others = list.filter((w) => !missing.includes(w));
+  clear(el.jobWarnings);
+  missing.forEach((w) => el.jobWarnings.append(h("p", { class: "error-box__message", text: w })));
+  if (!missing.length) el.jobWarnings.append(h("p", { class: "error-box__message", text: "Le téléchargement est terminé, mais yt-dlp a signalé des problèmes." }));
+  if (others.length) {
+    el.jobWarnings.append(h("details", { class: "error-box__more", open: !missing.length },
+      h("summary", { text: `Messages de yt-dlp (${others.length})` }),
+      h("pre", { class: "error-box__detail", text: others.join("\n") })));
+  }
+}
+
+function showJobAlert(error) {
+  fillError(el.jobAlert, describeError(error));
+  show(el.jobAlert, true);
+}
+function hideJobAlert() { clear(el.jobAlert); show(el.jobAlert, false); }
 
 function schedulePoll() {
   stopPolling();
@@ -347,6 +525,7 @@ async function pollJob() {
   if (!current) return;
   try {
     const { job } = await api.getDownload(current.id);
+    if (pollFailures) hideJobAlert();
     pollFailures = 0;
     if (!state.job || state.job.id !== job.id) return;
     state.job = job;
@@ -354,32 +533,69 @@ async function pollJob() {
     if (job.active) schedulePoll();
     else { loadRecent(); if (job.status === "done") toast("Téléchargement terminé.", "success"); }
   } catch (error) {
-    if (error.status === 404) { return; }
-    if (++pollFailures === 3) toast("Connexion au serveur perdue, nouvelle tentative...", "error");
+    if (!state.job || state.job.id !== current.id) return;
+    if (error.status === 404) {
+      showJobAlert({ ...describeError(error), message: "Ce téléchargement n'existe plus sur le serveur : le suivi est arrêté." });
+      toast("Ce téléchargement n'existe plus sur le serveur : le suivi est arrêté.", "error");
+      return;
+    }
+    pollFailures += 1;
+    showJobAlert({ ...describeError(error), message: `${error.message} Nouvelle tentative en cours (échec n° ${pollFailures}).` });
+    if (pollFailures === 3) toast("Connexion au serveur perdue : le suivi reprendra dès qu'elle revient.", "error");
     schedulePoll();
   }
 }
 
 async function job_action(fn) {
+  hideJobAlert();
   try {
     const { job } = await fn(state.job.id);
     state.job = job; renderJob(job);
     if (job.active) schedulePoll();
-  } catch (error) { toast(error.message, "error", 9000); }
+  } catch (error) {
+    showJobAlert(error);
+    toast(error.message, "error");
+  }
+}
+
+async function renameAndRetry(event) {
+  event.preventDefault();
+  hideJobAlert();
+  setBusy(el.renameBtn, true);
+  try {
+    const { job, filename_notes: notes } = await api.retryDownload(state.job.id, { filename: el.renameInput.value });
+    (notes || []).forEach((note) => toast(note.message, "info", 10000));
+    state.job = job; el.rename.dataset.job = ""; renderJob(job);
+    if (job.active) schedulePoll();
+  } catch (error) {
+    showJobAlert(error);
+    toast(error.message, "error");
+  } finally {
+    setBusy(el.renameBtn, false);
+  }
 }
 
 function resetAll() {
   stopPolling();
   state.job = null; state.analysis = null;
+  hideJobAlert(); pollFailures = 0;
   show(el.job, false); show(el.analysis, false); show(el.loading, false);
   el.url.value = ""; showUrlError("");
   el.url.focus(); window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 // ---------------------------------------------------------------- récents
+let recentFailed = false;
 async function loadRecent(resume = false) {
   let jobs;
-  try { ({ jobs } = await api.listDownloads()); } catch (e) { return; }
+  try {
+    ({ jobs } = await api.listDownloads());
+    recentFailed = false;
+  } catch (error) {
+    if (!recentFailed) toast(`Impossible de charger l'historique des téléchargements : ${error.message}`, "error");
+    recentFailed = true;
+    return;
+  }
   clear(el.recentList);
   show(el.recent, jobs.length > 0);
   jobs.forEach((job) => {
@@ -396,7 +612,26 @@ async function loadRecent(resume = false) {
 }
 
 // ---------------------------------------------------------------- démarrage
+// Filet de sécurité : une erreur JavaScript imprévue ne doit jamais passer inaperçue.
+function reportClientError(error) {
+  console.error(error);
+  toast(`Erreur inattendue dans l'interface : ${error?.message || error}. Rechargez la page si le problème persiste.`, "error");
+}
+window.addEventListener("error", (event) => {
+  if (event.target instanceof HTMLImageElement) return; // miniatures : gérées plus haut
+  if (event.error) reportClientError(event.error);
+});
+window.addEventListener("unhandledrejection", (event) => reportClientError(event.reason));
+
 initTheme();
+el.name.addEventListener("input", onNameInput);
+el.nameReset.addEventListener("click", resetName);
+el.renameInput.addEventListener("input", () => {
+  const fitted = fit(el.renameInput.value, state.nameLimit, state.nameUnit);
+  if (fitted !== el.renameInput.value) el.renameInput.value = fitted;
+  updateRenameCount();
+});
+el.rename.addEventListener("submit", renameAndRetry);
 el.urlForm.addEventListener("submit", analyze);
 el.url.addEventListener("input", () => showUrlError(""));
 el.options.addEventListener("submit", openConfirm);

@@ -125,3 +125,50 @@ class EnvironmentTests(TestCase):
     def test_download_dir_follows_ytmovie_dir(self):
         with mock.patch.dict("os.environ", {"YTMOVIE_DIR": "~/Cours"}):
             self.assertEqual(ytmovie.default_download_dir(), Path("~/Cours").expanduser())
+
+
+class FilenameTests(TestCase):
+    def test_default_template_is_unchanged_but_percent_in_dir_is_escaped(self):
+        cmd = ytmovie.download_arguments("u", Path("/tmp/100%"), 480, None, [])
+        self.assertEqual(cmd[cmd.index("-o") + 1], "/tmp/100%%/%(title)s [%(id)s].%(ext)s")
+
+    def test_chosen_name_keeps_the_extension_placeholder_and_escapes_percent(self):
+        cmd = ytmovie.download_arguments("u", Path("/tmp/dl"), 480, None, [], filename="50% %(title)s")
+        self.assertEqual(cmd[cmd.index("-o") + 1], "/tmp/dl/50%% %%(title)s.%(ext)s")
+        opts = yt_dlp.parse_options(["--ignore-config", *cmd]).ydl_opts
+        ydl = yt_dlp.YoutubeDL({"outtmpl": opts["outtmpl"], "quiet": True})
+        self.assertEqual(ydl.prepare_filename({"id": "x", "title": "T", "ext": "mp4"}), "/tmp/dl/50% %(title)s.mp4")
+
+    def test_normalize_reports_every_change(self):
+        result = ytmovie.normalize_stem('A/B: "C"?.mp4', 100)
+        self.assertEqual((result.stem, result.changes), ("A-B - 'C'", ("characters", "extension")))
+        self.assertEqual(ytmovie.normalize_stem("Mon film", 100).changes, ())
+        self.assertEqual(ytmovie.normalize_stem("CON", 100).stem, "_CON")
+        self.assertEqual(ytmovie.normalize_stem("..cache..", 100).stem, "cache")
+
+    def test_empty_or_non_text_names_raise(self):
+        for bad in ("", "  ", "...", "///x"[:0], "\x00", None, 3):
+            with self.assertRaises(ytmovie.FilenameError, msg=repr(bad)):
+                ytmovie.normalize_stem(bad, 100)
+
+    def test_truncation_counts_bytes_and_never_splits_a_character(self):
+        for text in ("é" * 300, "名" * 300, "😀" * 300, "a" * 300):
+            result = ytmovie.normalize_stem(text, 207)
+            self.assertLessEqual(len(result.stem.encode("utf-8")), 207)
+            self.assertIn("truncated", result.changes)
+            result.stem.encode("utf-8")  # jamais de demi-caractère
+        self.assertEqual(ytmovie.fit_stem("abc def.x", 8), "abc def")  # pas de point ni d'espace final
+
+    def test_suggestion_keeps_the_id_and_fits(self):
+        stem = ytmovie.suggest_stem("T" * 900, "dQw4w9WgXcQ", 143 - ytmovie.NAME_OVERHEAD)
+        self.assertTrue(stem.endswith(" [dQw4w9WgXcQ]"))
+        self.assertLessEqual(len(stem.encode()), 143 - ytmovie.NAME_OVERHEAD)
+        self.assertEqual(ytmovie.suggest_stem("Court", "dQw4w9WgXcQ", 200), "Court [dQw4w9WgXcQ]")
+
+    def test_limit_follows_the_filesystem(self):
+        with mock.patch("os.pathconf", return_value=143):  # eCryptfs
+            self.assertEqual(ytmovie.stem_limit(Path("/tmp")), 143 - ytmovie.NAME_OVERHEAD)
+        with mock.patch("os.pathconf", side_effect=OSError):
+            self.assertEqual(ytmovie.stem_limit(Path("/tmp")), 255 - ytmovie.NAME_OVERHEAD)
+        with mock.patch("os.pathconf", return_value=50), self.assertRaises(ytmovie.FilenameError):
+            ytmovie.stem_limit(Path("/tmp"))

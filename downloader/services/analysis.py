@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from core import ytmovie
 
-from ..errors import AppError, classify_error, clean_message
+from ..errors import AppError, classify_exception, clean_message
 from ..validators import ParsedVideoUrl
 from .ytdlp import build_ydl_opts
 
@@ -53,10 +53,8 @@ def extract_video_info(url: str) -> dict[str, Any]:
             return ydl.sanitize_info(info)
     except AppError:
         raise
-    except yt_dlp.utils.YoutubeDLError as exc:
-        raise classify_error(getattr(exc, "msg", None) or exc) from None
-    except Exception as exc:  # réseau, plantage d'un extracteur…
-        raise classify_error(exc) from None
+    except Exception as exc:  # yt-dlp, réseau, plantage d'un extracteur…
+        raise classify_exception(exc) from None
 
 
 def _int(value: Any) -> int | None:

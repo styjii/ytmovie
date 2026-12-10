@@ -18,12 +18,19 @@ class CollectingLogger:
     """Logger yt-dlp qui ne parle pas sur la console et garde les derniers messages."""
 
     def __init__(self, keep: int = 30) -> None:
-        self.lines: list[str] = []
+        self.lines: list[str] = []  # avertissements et erreurs, nettoyés, du plus ancien au plus récent
+        self.errors: list[str] = []  # sous-ensemble : ce que yt-dlp a signalé comme erreur
         self._keep = keep
 
-    def _add(self, msg: object) -> None:
-        self.lines.append(clean_message(msg))
+    def _add(self, msg: object, error: bool = False) -> None:
+        line = clean_message(msg)
+        if not line:
+            return
+        self.lines.append(line)
         del self.lines[: -self._keep]
+        if error:
+            self.errors.append(line)
+            del self.errors[: -self._keep]
 
     def debug(self, msg: object) -> None:  # yt-dlp envoie aussi l'info ici
         pass
@@ -35,7 +42,7 @@ class CollectingLogger:
         self._add(msg)
 
     def error(self, msg: object) -> None:
-        self._add(msg)
+        self._add(msg, error=True)
 
 
 def build_ydl_opts(args: list[str]) -> tuple[dict, CollectingLogger]:

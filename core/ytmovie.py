@@ -14,9 +14,11 @@ import argparse
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
+import unicodedata
 import venv
 from dataclasses import dataclass
 from pathlib import Path
@@ -407,6 +409,145 @@ def check_destination(path: Path) -> None:
         raise YTMovieError(f"Destination inaccessible ({path}) : {exc}")
 
 
+# --------------------------------------------------------------------------
+# Nom du fichier
+# --------------------------------------------------------------------------
+# Un système de fichiers limite la longueur d'un *nom* (pas du chemin) : 255 octets
+# UTF-8 sur ext4, btrfs, xfs, APFS ; 143 sur eCryptfs (dossier personnel chiffré) ;
+# 255 unités UTF-16 sur NTFS. Dépasser la limite donne « [Errno 36] File name too long ».
+DEFAULT_NAME_MAX = 255
+WINDOWS_PATH_MAX = 259  # MAX_PATH moins le caractère nul final
+# Place gardée derrière le nom choisi. yt-dlp y ajoute des suffixes temporaires, par ex.
+# « .f251-1.webm.part-Frag12345 » (jusqu'à 39 caractères) ou « .zh-Hans-orig.vtt.part » ;
+# 48 laisse de la marge, y compris pour un code de langue de 32 caractères.
+NAME_OVERHEAD = 48
+MIN_STEM = 12  # en dessous, aucun nom lisible ne tient : la destination est inutilisable
+# Extensions que yt-dlp ajoute lui-même : inutile (et trompeur) de les taper dans le nom.
+KNOWN_EXTENSIONS = frozenset(
+    {"mp4", "mkv", "webm", "m4a", "mp3", "opus", "ogg", "flv", "mov", "avi", "3gp",
+     "srt", "vtt", "ass", "lrc", "ttml", "json3", "part", "ytdl", "temp"}
+)
+WINDOWS_RESERVED = frozenset(
+    {"CON", "PRN", "AUX", "NUL", *(f"COM{n}" for n in range(1, 10)), *(f"LPT{n}" for n in range(1, 10))}
+)
+_REPLACEMENTS = {"/": "-", "\\": "-", ":": " -", '"': "'", "<": "(", ">": ")", "|": "-", "?": "", "*": ""}
+_BIDI_CONTROLS = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+_TRIM = " ."  # interdits en fin de nom sous Windows, et un point initial cache le fichier
+_CUT_TRIM = " .\u200d\ufe0f"  # après une coupe : aussi les reliquats d'une séquence d'emoji
+
+
+class FilenameError(YTMovieError):
+    """Nom de fichier ou longueur de destination inutilisable (message destiné à l'utilisateur)."""
+
+
+@dataclass(frozen=True)
+class NameCheck:
+    """Résultat de `normalize_stem` : le nom retenu et ce qui a dû être modifié."""
+
+    stem: str
+    changes: tuple[str, ...] = ()  # « characters », « extension », « truncated »
+
+
+def measure(text: str) -> int:
+    """Longueur d'un nom telle que le système de fichiers la compte (octets UTF-8, ou unités
+    UTF-16 sous Windows)."""
+    if os.name == "nt":
+        return len(text.encode("utf-16-le", errors="surrogatepass")) // 2
+    return len(text.encode("utf-8", errors="surrogatepass"))
+
+
+def name_unit() -> str:
+    return "utf16" if os.name == "nt" else "bytes"
+
+
+def fs_name_max(directory: Path) -> int:
+    """Longueur maximale d'un nom de fichier dans ce dossier (ou son plus proche parent existant)."""
+    probe = next((p for p in (directory, *directory.parents) if p.exists()), directory)
+    try:
+        value = os.pathconf(probe, "PC_NAME_MAX")  # absent sous Windows
+    except (AttributeError, ValueError, OSError):
+        return DEFAULT_NAME_MAX
+    return value if isinstance(value, int) and value > 0 else DEFAULT_NAME_MAX
+
+
+def stem_limit(directory: Path) -> int:
+    """Longueur maximale du nom choisi (sans extension) pour ce dossier de destination."""
+    limit = fs_name_max(directory)
+    if os.name == "nt":  # Windows limite aussi le chemin complet
+        limit = min(limit, WINDOWS_PATH_MAX - len(str(directory)) - 1)
+    limit -= NAME_OVERHEAD
+    if limit < MIN_STEM:
+        raise FilenameError(
+            f"Le dossier de destination ({directory}) a un chemin trop long : il ne reste pas "
+            "assez de place pour le nom du fichier. Choisissez un dossier moins profond "
+            "(YTMOVIE_DIR)."
+        )
+    return limit
+
+
+def clean_stem(text: object) -> str:
+    """Rend un texte utilisable comme nom de fichier sur tous les systèmes (sans le raccourcir)."""
+    value = unicodedata.normalize("NFC", str(text))
+    value = "".join(_REPLACEMENTS.get(ch, ch) for ch in value)
+    value = re.sub(r"\s+", " ", value)
+    value = "".join(
+        ch
+        for ch in value
+        if unicodedata.category(ch) not in ("Cc", "Cs") and ch not in _BIDI_CONTROLS
+    )
+    value = value.strip(_TRIM)
+    if value.split(".")[0].upper() in WINDOWS_RESERVED:  # « CON », « NUL.txt »…
+        value = f"_{value}"
+    return value
+
+
+def fit_stem(text: str, limit: int) -> str:
+    """Coupe le nom pour qu'il tienne dans `limit`, sans jamais couper un caractère en deux."""
+    if measure(text) <= limit:
+        return text
+    kept: list[str] = []
+    used = 0
+    for ch in text:
+        width = measure(ch)
+        if used + width > limit:
+            break
+        kept.append(ch)
+        used += width
+    return "".join(kept).rstrip(_CUT_TRIM)
+
+
+def normalize_stem(raw: object, limit: int) -> NameCheck:
+    """Valide le nom saisi par l'utilisateur. Lève FilenameError s'il est inutilisable ;
+    sinon renvoie le nom à utiliser et la liste de ce qui a été modifié (jamais en silence)."""
+    if not isinstance(raw, str):
+        raise FilenameError("Le nom du fichier doit être un texte.")
+    changes: list[str] = []
+    stem = clean_stem(raw)
+    if stem != re.sub(r"\s+", " ", unicodedata.normalize("NFC", raw)).strip():
+        changes.append("characters")
+    while "." in stem and stem.rsplit(".", 1)[1].lower() in KNOWN_EXTENSIONS:
+        stem = stem.rsplit(".", 1)[0].rstrip(_TRIM)
+        if "extension" not in changes:
+            changes.append("extension")
+    if not stem:
+        raise FilenameError(
+            "Le nom du fichier est vide ou ne contient que des caractères non autorisés."
+        )
+    fitted = fit_stem(stem, limit)
+    if fitted != stem:
+        changes.append("truncated")
+    if not fitted:
+        raise FilenameError("Le nom du fichier est vide après raccourcissement.")
+    return NameCheck(fitted, tuple(changes))
+
+
+def suggest_stem(title: str, video_id: str, limit: int) -> str:
+    """Nom proposé : « Titre [ID] » comme la CLI, avec le titre raccourci pour tenir dans la limite."""
+    suffix = f" [{video_id}]"
+    title = fit_stem(clean_stem(title) or "video", max(1, limit - measure(suffix)))
+    return f"{title or 'video'}{suffix}"
+
+
 def download_arguments(
     url: str,
     download_dir: Path,
@@ -415,9 +556,20 @@ def download_arguments(
     subtitle_args: list[str],
     profile: str = DEFAULT_PROFILE,
     newline: bool = False,
+    filename: str | None = None,
 ) -> list[str]:
-    """Arguments yt-dlp du téléchargement, partagés par la CLI et l'application Django."""
+    """Arguments yt-dlp du téléchargement, partagés par la CLI et l'application Django.
+
+    `filename` : nom choisi, sans extension (déjà validé par `normalize_stem`). Sans lui,
+    le modèle historique « Titre [ID].ext » de la CLI est conservé tel quel.
+    """
     prof = PROFILES[profile]
+    template = OUTPUT_TEMPLATE
+    if filename is not None:
+        # « % » est spécial dans un modèle yt-dlp : on le double ; l'extension reste celle du format.
+        template = filename.replace("%", "%%") + ".%(ext)s"
+    # Le dossier aussi peut contenir un « % » (ex. « Vidéos 100% »).
+    output = str(Path(str(download_dir).replace("%", "%%")) / template)
     return [
         "--no-playlist",
         "--windows-filenames",
@@ -425,7 +577,7 @@ def download_arguments(
         format_selector(quality, audio_lang, profile),
         *(["--merge-output-format", prof.container] if prof.container else []),
         "-o",
-        str(download_dir / OUTPUT_TEMPLATE),
+        output,
         "--sleep-requests",
         "2",
         "--sleep-subtitles",

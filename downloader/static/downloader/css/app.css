@@ -242,6 +242,28 @@ select:focus { outline: none; border-color: var(--accent); }
 .toast[data-kind="error"] { border-left-color: var(--danger); } .toast[data-kind="success"] { border-left-color: var(--success); }
 .footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 0 1.25rem 2rem; }
 
+/* ---------- Nom du fichier et erreurs ---------- */
+.opt--name, .opt--wide { grid-column: 1 / -1; }
+.name-field { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.name-field input { flex: 1 1 16rem; min-width: 0; padding: .7rem .9rem; background: var(--surface); border: 1.5px solid var(--border); border-radius: 10px; }
+.name-field input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+.name-field input[aria-invalid="true"] { border-color: var(--danger); }
+.name-field__ext { font-family: ui-monospace, monospace; font-weight: 700; color: var(--muted); padding: .35rem .6rem; border: 1px dashed var(--border); border-radius: 8px; user-select: none; }
+.name-meta { margin: 0; }
+#name-count[data-near="true"] { color: var(--warn); font-weight: 600; }
+.name-notes { list-style: disc; margin: 0; padding-left: 1.2rem; color: var(--warn); font-size: .92rem; }
+.rename { display: grid; gap: .5rem; }
+.rename label { font-weight: 600; }
+.error-box__message { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
+.error-box__more { margin-top: .5rem; font-size: .9rem; }
+.error-box__more summary { cursor: pointer; color: var(--muted); }
+.error-box__meta { margin: .4rem 0 0; color: var(--muted); font-size: .85rem; }
+.error-box__detail { margin: .4rem 0 0; padding: .6rem .8rem; max-height: 12rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .82rem; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; }
+.file-list__error { margin: .3rem 0 0; color: var(--danger); font-size: .9rem; overflow-wrap: anywhere; }
+.toast { display: flex; align-items: flex-start; gap: .6rem; }
+.toast__text { flex: 1; overflow-wrap: anywhere; }
+.toast__close { border: 0; background: transparent; color: inherit; font-size: 1.3rem; line-height: 1; cursor: pointer; padding: 0 .2rem; }
+
 /* ---------- Adaptation mobile ---------- */
 @media (max-width: 720px) {
   .options { grid-template-columns: minmax(0, 1fr); }

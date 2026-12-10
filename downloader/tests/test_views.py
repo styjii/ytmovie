@@ -77,12 +77,15 @@ class ApiTests(TestCase):
         response = post(self.client, "/api/analyze/", {"url": URL})
         self.assertEqual((response.status_code, response.json()["error"]["code"]), (403, "private"))
 
-    def test_unexpected_error_does_not_leak_details(self, _status):
-        self.extract.side_effect = RuntimeError("secret /home/user/cookies.txt")
-        with self.assertLogs("ytmovie", level="ERROR"):
+    def test_unexpected_error_is_reported_with_its_cause_but_without_secrets(self, _status):
+        self.extract.side_effect = RuntimeError("boom /home/moi/cookies-yt.txt")
+        with override_settings(YTMOVIE_COOKIES_FILE=Path("/home/moi/cookies-yt.txt")), \
+                self.assertLogs("ytmovie", level="ERROR"):
             response = post(self.client, "/api/analyze/", {"url": URL})
-        self.assertEqual(response.status_code, 500)
-        self.assertNotIn("cookies", response.content.decode())
+        error = response.json()["error"]
+        self.assertEqual((response.status_code, error["code"]), (500, "internal_error"))
+        self.assertIn("RuntimeError: boom", error["detail"])  # la cause arrive au navigateur
+        self.assertNotIn("cookies-yt", response.content.decode())  # mais pas les chemins secrets
 
     def test_bad_requests(self, _status):
         self.assertEqual(self.client.get("/api/analyze/").status_code, 405)

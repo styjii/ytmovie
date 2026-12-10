@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 from ..errors import AppError
+from . import naming
 
 MAX_SUBTITLE_CODES = 400
 
@@ -18,9 +19,13 @@ class DownloadOptions:
     audio_language: str | None
     manual_subtitles: tuple[str, ...] = ()
     auto_subtitles: tuple[str, ...] = ()
+    filename: str | None = None  # nom choisi, sans extension ; None : « Titre [ID] » de la CLI
+    # Modifications apportées au nom (pour en informer l'utilisateur) ; non conservées en base.
+    filename_notes: tuple[dict[str, str], ...] = ()
 
     def to_json(self) -> dict[str, Any]:
         data = asdict(self)
+        data.pop("filename_notes")
         data["manual_subtitles"] = list(self.manual_subtitles)
         data["auto_subtitles"] = list(self.auto_subtitles)
         return data
@@ -34,6 +39,7 @@ class DownloadOptions:
             audio_language=data.get("audio_language"),
             manual_subtitles=tuple(data.get("manual_subtitles") or ()),
             auto_subtitles=tuple(data.get("auto_subtitles") or ()),
+            filename=data.get("filename") or None,
         )
 
 
@@ -53,6 +59,14 @@ def _subtitle_codes(value: object, allowed: set[str], kind: str) -> tuple[str, .
         if code not in codes:
             codes.append(code)
     return tuple(codes)
+
+
+def parse_filename(analysis: dict[str, Any], raw: object) -> tuple[str, list[dict[str, str]]]:
+    """Nom du fichier demandé ; sans choix de l'utilisateur, le nom proposé (« Titre [ID] »)."""
+    if raw is None:
+        video = analysis["video"]
+        raw = naming.name_info(video)["suggested"]
+    return naming.normalize(raw)
 
 
 def parse_download_request(analysis: dict[str, Any], payload: dict[str, Any]) -> DownloadOptions:
@@ -83,6 +97,7 @@ def parse_download_request(analysis: dict[str, Any], payload: dict[str, Any]) ->
         raise _invalid("Les options de sous-titres sont invalides.")
     manual_allowed = {e["code"] for e in analysis["subtitles"]["manual"]}
     auto_allowed = {e["code"] for e in analysis["subtitles"]["automatic"]}
+    filename, notes = parse_filename(analysis, payload.get("filename"))
     return DownloadOptions(
         profile=profile_key,
         resolution=chosen["value"],
@@ -90,4 +105,6 @@ def parse_download_request(analysis: dict[str, Any], payload: dict[str, Any]) ->
         audio_language=audio,
         manual_subtitles=_subtitle_codes(subtitles.get("manual"), manual_allowed, "manuels"),
         auto_subtitles=_subtitle_codes(subtitles.get("automatic"), auto_allowed, "automatiques"),
+        filename=filename,
+        filename_notes=tuple(notes),
     )

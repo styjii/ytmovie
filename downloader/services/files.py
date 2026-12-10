@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from pathlib import Path
 from typing import Any
 
 from django.conf import settings
+
+log = logging.getLogger("ytmovie")
 
 SUBTITLE_EXTENSIONS = {".srt", ".vtt", ".ass", ".lrc", ".ttml", ".srv1", ".srv2", ".srv3", ".json3"}
 PARTIAL_SUFFIXES = (".part", ".ytdl", ".temp")
@@ -32,12 +35,16 @@ def _entry(path: Path, root: Path) -> dict[str, Any] | None:
             "size": resolved.stat().st_size,
             "kind": _kind(resolved),
         }
-    except OSError:
+    except OSError as exc:
+        log.warning("Fichier ignoré (%s) : %s", path, exc)
         return None
 
 
-def collect_files(info: dict[str, Any], video_id: str, since: float) -> list[dict[str, Any]]:
-    """Vidéo et sous-titres produits : d'après la réponse de yt-dlp, sinon par recherche."""
+def collect_files(
+    info: dict[str, Any], video_id: str, since: float, stem: str | None = None
+) -> list[dict[str, Any]]:
+    """Vidéo et sous-titres produits : d'après la réponse de yt-dlp, sinon par recherche
+    (fichiers « Nom.* » si l'utilisateur a choisi un nom, sinon « Titre [ID].* »)."""
     root = download_root()
     paths: list[Path] = []
 
@@ -58,17 +65,21 @@ def collect_files(info: dict[str, Any], video_id: str, since: float) -> list[dic
         if entry:
             entries[entry["name"]] = entry
 
-    if not entries:  # repli : fichiers « Titre [ID].* » récents dans le dossier
-        marker = f"[{video_id}]"
+    if not entries:  # repli : fichiers récents du dossier qui portent le nom du téléchargement
+        marker = f"{stem}." if stem else f"[{video_id}]"
         try:
-            candidates = [p for p in root.iterdir() if marker in p.name]
-        except OSError:
+            candidates = [
+                p for p in root.iterdir() if (p.name.startswith(marker) if stem else marker in p.name)
+            ]
+        except OSError as exc:
+            log.warning("Dossier de destination illisible (%s) : %s", root, exc)
             candidates = []
         for path in candidates:
             try:
                 if path.stat().st_mtime < since - 5:
                     continue
-            except OSError:
+            except OSError as exc:
+                log.warning("Fichier illisible (%s) : %s", path, exc)
                 continue
             entry = _entry(path, root)
             if entry:

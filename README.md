@@ -126,9 +126,12 @@ Les fichiers statiques sont servis par WhiteNoise, y compris avec `DJANGO_DEBUG=
    - **Résolution maximale** : liste des résolutions existantes pour le format choisi, avec une taille estimée. 480p par défaut, comme la CLI.
    - **Langue audio** : français présélectionné s'il existe, sinon piste par défaut de YouTube.
    - **Sous-titres** : aucun, manuels, automatiques ou les deux, avec recherche et sélection par langue.
-4. **Confirmation.** Une fenêtre récapitule les choix et le dossier de destination ; rien ne démarre avant le clic sur « Confirmer le téléchargement ».
-5. **Téléchargement.** Barre de progression en bande de film (pourcentage réel, volume, vitesse, temps restant), annulation possible, nouvelle tentative en cas d'échec réseau, lien vers chaque fichier terminé. Une même vidéo ne peut pas être lancée deux fois en parallèle.
-6. **Historique.** Les téléchargements récents restent accessibles sous le formulaire.
+4. **Nom du fichier.** Le champ « Nom du fichier » propose `Titre [ID]` (comme la CLI) ; il se modifie librement, l'extension (`.mp4`, `.mkv`, `.webm`) reste fixe et est ajoutée automatiquement. La longueur est limitée **en octets** selon le système de fichiers du serveur (255 sur ext4, 143 sur un dossier chiffré eCryptfs, moins une marge pour les fichiers temporaires de yt-dlp) : le compteur l'indique et la saisie est coupée à la limite. Avant la confirmation, le serveur renvoie le nom réellement retenu et signale tout ajustement (caractères interdits remplacés, extension retirée, nom raccourci) ; un nom déjà présent dans le dossier est refusé plutôt que d'écraser ou de réutiliser le fichier d'une autre vidéo.
+5. **Confirmation.** Une fenêtre récapitule les choix et le dossier de destination ; rien ne démarre avant le clic sur « Confirmer le téléchargement ».
+6. **Téléchargement.** Barre de progression en bande de film (pourcentage réel, volume, vitesse, temps restant), annulation possible, nouvelle tentative en cas d'échec réseau, lien vers chaque fichier terminé. Une même vidéo ne peut pas être lancée deux fois en parallèle.
+7. **Historique.** Les téléchargements récents restent accessibles sous le formulaire.
+
+**Erreurs.** Aucune erreur n'est masquée : chaque message d'erreur (yt-dlp, serveur, réseau, système de fichiers) s'affiche dans l'interface avec une phrase lisible et, repliés sous « Détails techniques », son code et le texte technique d'origine. Les messages d'erreur restent affichés jusqu'à leur fermeture. Un téléchargement terminé mais incomplet (par exemple des sous-titres refusés par YouTube, que yt-dlp ne traite que comme un avertissement) affiche un bandeau d'avertissement. Si l'échec vient du nom du fichier (`Errno 36`, nom refusé), un champ « Renommer et réessayer » apparaît.
 
 Trois thèmes sont disponibles en haut à droite : **Dark**, **Light** et **Nord** (le choix est mémorisé ; sans choix, le thème suit le système). L'interface s'adapte aux écrans mobiles et respecte la préférence « réduire les animations ».
 
@@ -169,14 +172,16 @@ ytmovie_multiplatform/
 |---|---|
 | `GET /api/status/` | Prérequis du serveur (FFmpeg, moteur JS, dossier) |
 | `POST /api/analyze/` `{"url"}` | Valide l'URL, lit les métadonnées, renvoie les options disponibles et un `analysis_id` |
-| `POST /api/downloads/` `{"analysis_id", "profile", "resolution", "audio_language", "subtitles": {"manual": [], "automatic": []}}` | Après confirmation : valide les options contre l'analyse puis lance le téléchargement (201) ; si la vidéo est déjà en cours, renvoie la tâche existante (200) |
+| `POST /api/filename/` `{"analysis_id", "filename"}` | Valide le nom choisi : renvoie `{"filename", "notes"}` (nom retenu et modifications) ou une erreur (`invalid_filename`, `file_exists`) |
+| `POST /api/downloads/` `{"analysis_id", "profile", "resolution", "audio_language", "subtitles": {"manual": [], "automatic": []}, "filename"}` | Après confirmation : valide les options contre l'analyse puis lance le téléchargement (201) ; si la vidéo est déjà en cours, renvoie la tâche existante (200) |
 | `GET /api/downloads/` | Téléchargements récents |
 | `GET /api/downloads/<id>/` | État, progression, erreur, fichiers |
 | `POST /api/downloads/<id>/cancel/` | Annule |
-| `POST /api/downloads/<id>/retry/` | Relance une tâche échouée ou annulée |
+| `POST /api/downloads/<id>/retry/` `{"filename"?}` | Relance une tâche échouée ou annulée, éventuellement sous un autre nom |
+| `GET /api/downloads/<id>/files/<n>/check/` | Vérifie qu'un fichier terminé est lisible avant le transfert (erreur explicite sinon) |
 | `GET /downloads/<id>/files/<n>/` | Télécharge un fichier terminé |
 
-Les erreurs ont la forme `{"error": {"code", "message", "retryable"}}`. Les requêtes POST exigent le jeton CSRF (en-tête `X-CSRFToken`).
+Les erreurs ont la forme `{"error": {"code", "message", "retryable", "detail"?}}` ; `detail` contient le texte technique d'origine (nettoyé des secrets : cookies, clé secrète, dossier personnel). Les requêtes POST exigent le jeton CSRF (en-tête `X-CSRFToken`).
 
 ## Sécurité
 
@@ -245,6 +250,8 @@ Redémarrer ensuite le serveur Django.
 **`Invalid HTTP_HOST header`** : ajouter l'adresse utilisée à `DJANGO_ALLOWED_HOSTS`.
 
 **Erreur 403 (CSRF) en HTTPS ou derrière un proxy** : renseigner `DJANGO_CSRF_TRUSTED_ORIGINS` avec l'origine complète (`https://mon-serveur`).
+
+**`[Errno 36] File name too long`** : le nom dépasse la limite du système de fichiers du serveur. L'application la détecte et raccourcit le nom ; si l'erreur survient quand même, utiliser « Renommer et réessayer ». Dans la CLI, le modèle historique `Titre [ID]` n'est pas raccourci : passer par l'interface web pour les titres très longs.
 
 **Destination inaccessible** : vérifier que le dossier existe, que le volume est monté et qu'il est accessible en écriture, ou choisir un autre `YTMOVIE_DIR`.
 

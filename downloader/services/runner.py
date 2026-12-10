@@ -13,6 +13,7 @@ threads) : c'est le cas d'usage d'un outil personnel.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from typing import Any
@@ -23,7 +24,7 @@ from django.utils import timezone
 
 from core import ytmovie
 
-from ..errors import AppError, classify_error, clean_message
+from ..errors import AppError, classify_error, classify_exception, clean_message, describe_exception
 from ..models import DownloadJob, VideoAnalysis
 from .files import collect_files
 from .options import DownloadOptions
@@ -34,6 +35,7 @@ log = logging.getLogger("ytmovie")
 _lock = threading.RLock()
 _active: dict[str, threading.Event] = {}  # id de la tâche -> demande d'annulation
 
+MAX_WARNINGS = 20
 PROGRESS_THROTTLE_SECONDS = 0.5
 SUBTITLE_EXT = {"vtt", "srt", "ass", "lrc", "ttml", "srv1", "srv2", "srv3", "json3", "sbv"}
 Status = DownloadJob.Status
@@ -160,8 +162,35 @@ def _fail(job_id: Any, error: AppError) -> None:
         eta=None,
         error_code=error.code,
         error_message=error.message,
+        error_detail=error.detail,
         retryable=error.retryable,
     )
+
+
+def missing_subtitles(options: DownloadOptions, files: list[dict[str, Any]]) -> list[str]:
+    """Langues de sous-titres demandées pour lesquelles aucun fichier n'a été produit."""
+    names = [f["name"] for f in files if f["kind"] == "subtitle"]
+    requested = dict.fromkeys([*options.manual_subtitles, *options.auto_subtitles])
+    return [
+        code
+        for code in requested
+        if not any(re.search(rf"\.{re.escape(code)}\.[^.]+$", name) for name in names)
+    ]
+
+
+def result_warnings(logger: Any, options: DownloadOptions, files: list[dict[str, Any]]) -> list[str]:
+    """Tout ce qui s'est mal passé sans faire échouer le téléchargement. yt-dlp traite par
+    exemple un sous-titre introuvable comme un simple avertissement : on le transmet quand même."""
+    warnings: list[str] = []
+    missing = missing_subtitles(options, files)
+    if missing:
+        warnings.append(
+            "Sous-titres demandés mais non enregistrés : "
+            f"{', '.join(missing)}. Voir les messages de yt-dlp ci-dessous pour la cause."
+        )
+    for line in dict.fromkeys(logger.lines):
+        warnings.append(f"Erreur signalée par yt-dlp : {line}" if line in logger.errors else line)
+    return warnings[:MAX_WARNINGS]
 
 
 def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
@@ -179,6 +208,8 @@ def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
             finished_at=None,
             error_code="",
             error_message="",
+            error_detail="",
+            warnings=[],
             retryable=False,
         )
         download_dir = settings.YTMOVIE_DIR
@@ -192,6 +223,7 @@ def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
                 list(options.manual_subtitles), list(options.auto_subtitles)
             ),
             profile=options.profile,
+            filename=options.filename,
         )
         opts, logger = build_ydl_opts(args)
         tracker = ProgressTracker(job_id, cancel)
@@ -199,7 +231,7 @@ def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
         opts["postprocessor_hooks"] = [tracker.postprocessor_hook]
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.sanitize_info(ydl.extract_info(job.url, download=True))
-        files = collect_files(info or {}, job.video_id, started)
+        files = collect_files(info or {}, job.video_id, started, options.filename)
         if not files:
             if logger.lines:  # yt-dlp a signalé la cause sans lever d'exception
                 raise classify_error(" ".join(logger.lines[-3:]))
@@ -208,6 +240,7 @@ def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
                 "Le téléchargement s'est terminé sans produire de fichier.",
                 status=500,
                 retryable=True,
+                detail="yt-dlp n'a signalé ni fichier ni erreur.",
             )
         total = sum(f["size"] for f in files if f["kind"] == "video") or None
         _finish(
@@ -220,18 +253,22 @@ def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
             speed=None,
             eta=None,
             files=files,
+            warnings=result_warnings(logger, options, files),
         )
     except yt_dlp.utils.DownloadCancelled:
         _finish(job_id, status=Status.CANCELLED, phase="", speed=None, eta=None, retryable=True)
     except AppError as exc:
         _fail(job_id, exc)
     except ytmovie.YTMovieError as exc:
-        _fail(job_id, AppError("destination_error", clean_message(exc), 500, True))
+        _fail(
+            job_id,
+            AppError("destination_error", clean_message(exc), 500, True, describe_exception(exc)),
+        )
     except yt_dlp.utils.YoutubeDLError as exc:
-        _fail(job_id, classify_error(getattr(exc, "msg", None) or exc))
+        _fail(job_id, classify_exception(exc))
     except (Exception, SystemExit) as exc:
         log.exception("Échec inattendu du téléchargement %s", job_id)
-        _fail(job_id, classify_error(exc))
+        _fail(job_id, classify_exception(exc))
     return DownloadJob.objects.get(pk=job_id)
 
 
@@ -243,7 +280,9 @@ def _worker(job_id: Any, cancel: threading.Event) -> None:
         try:
             _fail(job_id, AppError("internal_error", "Erreur interne pendant le téléchargement.", 500, True))
         except Exception:
-            pass
+            # Le dernier recours a échoué (base verrouillée ?) : la tâche sera signalée
+            # « interrompue » à la prochaine lecture, et la cause reste dans les journaux.
+            log.exception("Impossible d'enregistrer l'échec du téléchargement %s", job_id)
     finally:
         with _lock:
             _active.pop(str(job_id), None)
@@ -298,6 +337,19 @@ def _check_capacity(running: list[DownloadJob]) -> None:
         )
 
 
+def _check_name_unused(running: list[DownloadJob], filename: str | None, own: Any = None) -> None:
+    """Deux téléchargements en cours ne doivent jamais écrire dans le même fichier."""
+    if filename and any(
+        (j.options or {}).get("filename") == filename and j.pk != own for j in running
+    ):
+        raise AppError(
+            "file_exists",
+            "Un téléchargement en cours utilise déjà ce nom de fichier. "
+            "Choisissez un autre nom ou attendez qu'il se termine.",
+            409,
+        )
+
+
 def create_job(analysis: VideoAnalysis, options: DownloadOptions) -> tuple[DownloadJob, bool]:
     """Crée et lance un téléchargement. Renvoie (tâche, créée) ; si la même vidéo est déjà
     en cours de téléchargement, renvoie cette tâche et False (aucun doublon)."""
@@ -307,6 +359,7 @@ def create_job(analysis: VideoAnalysis, options: DownloadOptions) -> tuple[Downl
         for job in running:
             if job.video_id == analysis.video_id:
                 return job, False
+        _check_name_unused(running, options.filename)
         _check_capacity(running)
         job = DownloadJob.objects.create(
             video_id=analysis.video_id,
@@ -321,8 +374,10 @@ def create_job(analysis: VideoAnalysis, options: DownloadOptions) -> tuple[Downl
     return job, True
 
 
-def retry_job(job: DownloadJob) -> DownloadJob:
-    """Relance une tâche en échec ou annulée ; yt-dlp reprend les fichiers partiels."""
+def retry_job(job: DownloadJob, filename: str | None = None) -> DownloadJob:
+    """Relance une tâche en échec ou annulée ; yt-dlp reprend les fichiers partiels.
+
+    `filename` : nouveau nom (déjà validé) quand l'échec venait du nom du fichier."""
     with _lock:
         job.refresh_from_db()
         if job.status not in (Status.FAILED, Status.CANCELLED):
@@ -332,8 +387,13 @@ def retry_job(job: DownloadJob) -> DownloadJob:
             raise AppError(
                 "already_running", "Cette vidéo est déjà en cours de téléchargement.", 409
             )
+        _check_name_unused(running, filename, own=job.pk)
         _check_capacity(running)
+        options = dict(job.options or {})
+        if filename:
+            options["filename"] = filename
         DownloadJob.objects.filter(pk=job.pk).update(
+            options=options,
             status=Status.PENDING,
             phase="starting",
             progress=0,
@@ -343,6 +403,8 @@ def retry_job(job: DownloadJob) -> DownloadJob:
             eta=None,
             error_code="",
             error_message="",
+            error_detail="",
+            warnings=[],
             retryable=False,
             files=[],
             attempts=job.attempts + 1,

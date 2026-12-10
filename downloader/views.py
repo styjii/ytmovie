@@ -23,12 +23,12 @@ from django.views.decorators.http import require_GET
 
 from core import ytmovie
 
-from .errors import AppError
+from .errors import AppError, describe_exception
 from .models import DownloadJob, VideoAnalysis
 from .services import analysis as analysis_service
-from .services import runner
+from .services import naming, runner
 from .services.files import resolve_download_file
-from .services.options import DownloadOptions, parse_download_request
+from .services.options import DownloadOptions, parse_download_request, parse_filename
 from .services.system import system_status
 from .validators import parse_youtube_url
 
@@ -72,18 +72,19 @@ def api(*methods: str):
                         {"error": {"code": "not_found", "message": "Élément introuvable.", "retryable": False}},
                         status=404,
                     )
-                except Exception:
+                except Exception as exc:
                     log.exception("Erreur inattendue dans %s", view.__name__)
-                    response = JsonResponse(
-                        {
-                            "error": {
-                                "code": "internal_error",
-                                "message": "Erreur interne. Consultez les journaux du serveur.",
-                                "retryable": False,
-                            }
-                        },
-                        status=500,
+                    # Jamais d'erreur muette : le type et le message (nettoyé des secrets) sont
+                    # transmis à l'interface, en plus du détail complet dans les journaux.
+                    error = AppError(
+                        "internal_error",
+                        "Erreur interne du serveur. La cause technique est indiquée dans les "
+                        "détails et dans les journaux du serveur.",
+                        500,
+                        False,
+                        describe_exception(exc),
                     )
+                    response = JsonResponse(error.payload(), status=500)
             response["Cache-Control"] = "no-store"
             return response
 
@@ -124,6 +125,18 @@ def csrf_failure(request: HttpRequest, reason: str = "") -> HttpResponse:
     return default_csrf_failure(request, reason)
 
 
+def job_filename(job: DownloadJob) -> dict:
+    """Nom du fichier de la tâche (sans extension) et limite de longueur, pour pouvoir le corriger."""
+    try:
+        limit = naming.name_limit()
+    except AppError:
+        return {"stem": (job.options or {}).get("filename"), "limit": None, "unit": ytmovie.name_unit()}
+    stem = (job.options or {}).get("filename") or ytmovie.suggest_stem(
+        job.title or "video", job.video_id, limit
+    )
+    return {"stem": stem, "limit": limit, "unit": ytmovie.name_unit()}
+
+
 def job_payload(job: DownloadJob) -> dict:
     options = job.options or {}
     files = [
@@ -141,6 +154,7 @@ def job_payload(job: DownloadJob) -> dict:
         error = {
             "code": job.error_code,
             "message": job.error_message,
+            "detail": job.error_detail,
             "retryable": job.retryable,
         }
     return {
@@ -167,7 +181,9 @@ def job_payload(job: DownloadJob) -> dict:
             "manual_subtitles": options.get("manual_subtitles", []),
             "auto_subtitles": options.get("auto_subtitles", []),
         },
+        "filename": job_filename(job),
         "error": error,
+        "warnings": job.warnings or [],
         "files": files,
         "attempts": job.attempts,
         "created_at": job.created_at.isoformat(),
@@ -209,6 +225,7 @@ def analyze(request: HttpRequest) -> JsonResponse:
     finally:
         _analysis_slots.release()
     data = analysis_service.build_analysis(info, parsed)
+    data["filename"] = naming.name_info(data["video"])
     purge_old_analyses()
     record = VideoAnalysis.objects.create(
         video_id=parsed.video_id,
@@ -217,6 +234,33 @@ def analyze(request: HttpRequest) -> JsonResponse:
         data=data,
     )
     return JsonResponse({"analysis_id": str(record.id), **data})
+
+
+def _analysis_record(analysis_id: object) -> VideoAnalysis:
+    try:
+        record = VideoAnalysis.objects.get(pk=analysis_id)
+    except (VideoAnalysis.DoesNotExist, ValidationError, ValueError, TypeError):
+        raise AppError(
+            "analysis_expired",
+            "Cette analyse n'existe plus. Relancez l'analyse de l'URL.",
+            410,
+        ) from None
+    if record.created_at < timezone.now() - ANALYSIS_LIFETIME:
+        raise AppError(
+            "analysis_expired", "Cette analyse a expiré. Relancez l'analyse de l'URL.", 410
+        )
+    return record
+
+
+@api("POST")
+def check_filename(request: HttpRequest) -> JsonResponse:
+    """Valide le nom choisi avant la confirmation : renvoie le nom qui sera réellement utilisé
+    (nettoyé, raccourci), ce qui a été modifié, et refuse un nom déjà pris."""
+    payload = read_json(request)
+    record = _analysis_record(payload.get("analysis_id"))
+    stem, notes = parse_filename(record.data, payload.get("filename"))
+    naming.ensure_free(stem, record.video_id)
+    return JsonResponse({"filename": stem, "notes": notes})
 
 
 @api("GET", "POST")
@@ -239,22 +283,17 @@ def start_download(request: HttpRequest) -> JsonResponse:
             503,
             True,
         )
-    analysis_id = payload.get("analysis_id")
-    try:
-        record = VideoAnalysis.objects.get(pk=analysis_id)
-    except (VideoAnalysis.DoesNotExist, ValidationError, ValueError, TypeError):
-        raise AppError(
-            "analysis_expired",
-            "Cette analyse n'existe plus. Relancez l'analyse de l'URL.",
-            410,
-        ) from None
-    if record.created_at < timezone.now() - ANALYSIS_LIFETIME:
-        raise AppError(
-            "analysis_expired", "Cette analyse a expiré. Relancez l'analyse de l'URL.", 410
-        )
+    record = _analysis_record(payload.get("analysis_id"))
     options: DownloadOptions = parse_download_request(record.data, payload)
+    naming.ensure_free(options.filename, record.video_id)
     job, created = runner.create_job(record, options)
-    response = JsonResponse({"job": job_payload(job), "already_running": not created})
+    response = JsonResponse(
+        {
+            "job": job_payload(job),
+            "already_running": not created,
+            "filename_notes": list(options.filename_notes),
+        }
+    )
     response.status_code = 201 if created else 200
     return response
 
@@ -282,7 +321,15 @@ def download_retry(request: HttpRequest, job_id) -> JsonResponse:
             503,
             True,
         )
-    return JsonResponse({"job": job_payload(runner.retry_job(job))})
+    payload = read_json(request)
+    filename, notes = None, []
+    if payload.get("filename") is not None:  # l'échec venait du nom : on en propose un autre
+        stem, notes = naming.normalize(payload["filename"])
+        if stem != (job.options or {}).get("filename"):
+            naming.ensure_free(stem, job.video_id)
+            filename = stem
+    retried = runner.retry_job(job, filename)
+    return JsonResponse({"job": job_payload(retried), "filename_notes": notes})
 
 
 # --------------------------------------------------------------------------
@@ -299,4 +346,47 @@ def download_file(request: HttpRequest, job_id, index: int) -> FileResponse:
     path = resolve_download_file(entry["name"])
     if path is None:
         raise Http404("Le fichier n'est plus présent dans le dossier de téléchargement.")
-    return FileResponse(open(path, "rb"), as_attachment=True, filename=path.name)
+    try:
+        handle = open(path, "rb")
+    except OSError as exc:
+        log.exception("Lecture impossible de %s", path)
+        return HttpResponse(
+            f"Le serveur ne peut pas lire ce fichier : {describe_exception(exc)}",
+            status=500,
+            content_type="text/plain; charset=utf-8",
+        )
+    return FileResponse(handle, as_attachment=True, filename=path.name)
+
+
+@api("GET")
+def download_file_check(request: HttpRequest, job_id, index: int) -> JsonResponse:
+    """Vérifie, avant que le navigateur ne lance le transfert, que le fichier est lisible :
+    sinon l'utilisateur verrait un échec muet dans le gestionnaire de téléchargements."""
+    job = get_object_or_404(DownloadJob, pk=job_id)
+    if job.status != DownloadJob.Status.DONE:
+        raise AppError("not_ready", "Ce téléchargement n'est pas terminé.", 409)
+    try:
+        entry = job.files[index]
+    except (IndexError, TypeError):
+        raise AppError("file_unknown", "Ce fichier n'existe pas pour ce téléchargement.", 404) from None
+    shown = entry["name"].rsplit("/", 1)[-1]
+    path = resolve_download_file(entry["name"])
+    if path is None:
+        raise AppError(
+            "file_missing",
+            f"Le fichier « {shown} » n'est plus dans le dossier de destination du serveur "
+            "(supprimé ou déplacé).",
+            404,
+        )
+    try:
+        with open(path, "rb"):
+            size = path.stat().st_size
+    except OSError as exc:
+        raise AppError(
+            "file_unreadable",
+            f"Le fichier « {shown} » existe mais le serveur ne peut pas le lire.",
+            500,
+            True,
+            describe_exception(exc),
+        ) from exc
+    return JsonResponse({"ok": True, "name": path.name, "size": size})

@@ -33,7 +33,7 @@
         <span class="spinner" aria-hidden="true"></span>
       </button>
     </form>
-    <p class="field-error" id="url-error" role="alert" hidden></p>
+    <div class="field-error error-box" id="url-error" role="alert" hidden></div>
     <p class="hint" id="url-hint">Une vidéo à la fois. Les playlists et les directs ne sont pas pris en charge.</p>
 
     <ul class="status-list" id="status-list" aria-label="État du serveur" hidden></ul>
@@ -86,6 +86,21 @@
         <div class="subs-panels" id="subs-panels"></div>
       </fieldset>
 
+      <fieldset class="opt opt--name" id="name-block">
+        <legend>Nom du fichier</legend>
+        <div class="name-field">
+          <input id="file-name" name="file-name" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"
+                 aria-label="Nom du fichier, sans extension" aria-describedby="name-count name-hint name-notes name-error">
+          <span class="name-field__ext" id="name-ext" title="Extension ajoutée automatiquement"></span>
+          <button type="button" class="mini" id="name-reset">Nom proposé</button>
+        </div>
+        <p class="hint name-meta"><span id="name-count"></span><span id="name-hint">Modifiez-le pour raccourcir ou simplifier le nom. L'extension est ajoutée automatiquement, selon le format choisi.</span></p>
+        <ul class="name-notes" id="name-notes" hidden></ul>
+        <div class="field-error error-box" id="name-error" role="alert" hidden></div>
+      </fieldset>
+
+      <div class="notice notice--error error-box opt--wide" id="form-error" role="alert" hidden></div>
+
       <div class="confirm-bar">
         <div class="confirm-bar__summary" id="summary" aria-live="polite"></div>
         <div class="confirm-bar__actions">
@@ -116,7 +131,17 @@
       <span id="job-eta"></span>
     </div>
 
-    <div class="notice notice--error" id="job-error" role="alert" hidden></div>
+    <div class="notice notice--warn error-box" id="job-alert" role="alert" hidden></div>
+    <div class="notice notice--error error-box" id="job-error" role="alert" hidden></div>
+    <form class="rename" id="job-rename" hidden>
+      <label for="rename-input">Nouveau nom du fichier, sans extension</label>
+      <div class="name-field">
+        <input id="rename-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="rename-count">
+        <button type="submit" class="btn btn--primary" id="rename-btn">Renommer et réessayer</button>
+      </div>
+      <p class="hint" id="rename-count"></p>
+    </form>
+    <div class="notice notice--warn error-box" id="job-warnings" hidden></div>
     <ul class="file-list" id="job-files" hidden></ul>
 
     <div class="job-actions">
@@ -141,6 +166,7 @@
     <h2 id="confirm-title">Confirmer le téléchargement</h2>
     <p class="dialog__video" id="confirm-video"></p>
     <dl class="recap" id="confirm-recap"></dl>
+    <ul class="name-notes" id="confirm-notes" hidden></ul>
     <p class="hint" id="confirm-dest"></p>
     <div class="dialog__actions">
       <button type="submit" value="cancel" class="btn btn--ghost" id="confirm-cancel">Modifier</button>

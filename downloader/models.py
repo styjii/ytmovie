@@ -59,7 +59,11 @@ class DownloadJob(models.Model):
 
     error_code = models.CharField(max_length=40, blank=True)
     error_message = models.TextField(blank=True)
+    error_detail = models.TextField(blank=True, help_text="Texte technique d'origine de l'erreur.")
     retryable = models.BooleanField(default=False)
+    warnings = models.JSONField(
+        default=list, blank=True, help_text="Avertissements d'un téléchargement terminé."
+    )
 
     files = models.JSONField(default=list, blank=True)
     attempts = models.PositiveSmallIntegerField(default=1)
