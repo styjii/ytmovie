@@ -5,6 +5,8 @@ Tout ce qui est sensible ou propre à la machine (clé secrète, hôtes, dossier
 téléchargement, cookies) vient du fichier `.env` : voir `.env.example`.
 """
 
+import sys
+import tempfile
 import warnings
 from pathlib import Path
 
@@ -71,6 +73,33 @@ YTMOVIE_DIR = _absolute(_download_dir) if _download_dir else default_download_di
 _cookies_file = env.str("YTMOVIE_COOKIES_FILE", default="").strip()
 YTMOVIE_COOKIES_FILE = _absolute(_cookies_file) if _cookies_file else None
 YTMOVIE_COOKIES_FROM_BROWSER = env.str("YTMOVIE_COOKIES_FROM_BROWSER", default="").strip()
+
+# --- Gestion des cookies YouTube (page « Cookies » de l'interface) ---
+# `manage.py test` : jamais de lecture des vrais navigateurs ni de fichiers dans data/.
+TESTING = len(sys.argv) > 1 and sys.argv[1] == "test"
+# Dossier privé du serveur : cookies importés (chiffrés) et clé de chiffrement. Jamais dans Git.
+_data_dir = env.str("YTMOVIE_DATA_DIR", default="").strip()
+YTMOVIE_DATA_DIR = (
+    Path(tempfile.mkdtemp(prefix="ytmovie-test-data-"))
+    if TESTING
+    else (_absolute(_data_dir) if _data_dir else BASE_DIR / "data")
+)
+# Clé de chiffrement des cookies importés (base64 URL-safe de 32 octets). Sans elle, une clé est
+# créée dans YTMOVIE_DATA_DIR/cookies.key. Générer : python -c "import secrets,base64;print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
+YTMOVIE_COOKIES_KEY = env.str("YTMOVIE_COOKIES_KEY", default="").strip()
+# Exécution locale ou distante : « auto » (détection), « local » ou « remote ».
+# En local, les navigateurs de la machine sont détectés et utilisables automatiquement.
+YTMOVIE_MODE = env.str("YTMOVIE_MODE", default="remote" if TESTING else "auto").strip().lower()
+YTMOVIE_COOKIES_MAX_BYTES = env.int("YTMOVIE_COOKIES_MAX_BYTES", default=512 * 1024)
+# Durée de validité d'un jeton d'import (extension ou agent), en jours.
+YTMOVIE_AGENT_TOKEN_DAYS = max(1, env.int("YTMOVIE_AGENT_TOKEN_DAYS", default=30))
+# Par défaut, importer des cookies exige HTTPS ou un accès depuis le serveur lui-même :
+# des cookies de session transitent. « True » accepte le HTTP en clair (réseau local de confiance).
+YTMOVIE_ALLOW_INSECURE_COOKIES = env.bool("YTMOVIE_ALLOW_INSECURE_COOKIES", default=False)
+
+# Authentification de la page Cookies : l'administration Django existante (compte « staff »
+# avec la permission « manage_cookies » ; un superutilisateur l'a d'office).
+LOGIN_URL = "/admin/login/"
 
 # Nombre maximal de téléchargements simultanés (les analyses ne comptent pas).
 YTMOVIE_MAX_CONCURRENT_DOWNLOADS = max(1, env.int("YTMOVIE_MAX_CONCURRENT_DOWNLOADS", default=2))

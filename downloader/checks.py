@@ -62,4 +62,31 @@ def check_ytmovie(app_configs, **kwargs):
                 id="downloader.W004",
             )
         )
+    if settings.YTMOVIE_MODE not in ("auto", "local", "remote"):
+        problems.append(
+            Error(
+                f"YTMOVIE_MODE={settings.YTMOVIE_MODE!r} est invalide.",
+                hint="Valeurs possibles : auto, local, remote.",
+                id="downloader.E002",
+            )
+        )
+
+    # Les cookies importés sont chiffrés dans YTMOVIE_DATA_DIR : le dossier doit être privé et hors de Git.
+    data_dir = Path(settings.YTMOVIE_DATA_DIR)
+    if data_dir.exists() and not os.access(data_dir, os.W_OK):
+        problems.append(
+            Warning(
+                "Le dossier de données (YTMOVIE_DATA_DIR) n'est pas accessible en écriture : "
+                "l'import de cookies sera impossible.",
+                id="downloader.W005",
+            )
+        )
+    if settings.YTMOVIE_ALLOW_INSECURE_COOKIES:
+        problems.append(
+            Warning(
+                "YTMOVIE_ALLOW_INSECURE_COOKIES=True : des cookies de session peuvent transiter en clair.",
+                hint="À réserver à un réseau de confiance ; préférez HTTPS ou un tunnel SSH.",
+                id="downloader.W006",
+            )
+        )
     return problems

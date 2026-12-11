@@ -18,10 +18,11 @@ export async function request(path, { method = "GET", body } = {}) {
       credentials: "same-origin",
       headers: {
         Accept: "application/json",
-        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+        // FormData : le navigateur fixe lui-même le Content-Type (avec la frontière multipart).
+        ...(body !== undefined && !(body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
         ...(method !== "GET" ? { "X-CSRFToken": csrf() } : {}),
       },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: body === undefined || body instanceof FormData ? body : JSON.stringify(body),
     });
   } catch (e) {
     throw new ApiError(
@@ -59,4 +60,12 @@ export const api = {
   cancelDownload: (id) => request(`/api/downloads/${id}/cancel/`, { method: "POST", body: {} }),
   retryDownload: (id, body = {}) => request(`/api/downloads/${id}/retry/`, { method: "POST", body }),
   checkFile: (id, index) => request(`/api/downloads/${id}/files/${index}/check/`),
+  cookies: () => request("/api/cookies/"),
+  cookieBrowsers: (refresh = false) => request(`/api/cookies/browsers/${refresh ? "?refresh=1" : ""}`),
+  cookieConfig: (payload) => request("/api/cookies/config/", { method: "POST", body: payload }),
+  cookieImport: (formData) => request("/api/cookies/import/", { method: "POST", body: formData }),
+  cookieDelete: () => request("/api/cookies/import/", { method: "DELETE" }),
+  cookieCheck: (live) => request("/api/cookies/check/", { method: "POST", body: { live } }),
+  tokenCreate: (label) => request("/api/cookies/tokens/", { method: "POST", body: { label } }),
+  tokenRevoke: (id) => request(`/api/cookies/tokens/${id}/`, { method: "DELETE" }),
 };

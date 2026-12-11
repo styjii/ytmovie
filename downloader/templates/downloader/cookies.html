@@ -1,0 +1,36 @@
+{% extends "downloader/base.html" %}
+{% load static %}
+
+{% block title %}YTMovie : cookies YouTube{% endblock %}
+
+{% block body %}
+<header class="topbar">
+  <a class="brand" href="{% url 'downloader:index' %}" aria-label="YTMovie, accueil">
+    <svg class="brand__mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="6" width="28" height="20" rx="3" fill="currentColor"/><path class="brand__holes" d="M13 11.5v9l7.5-4.5z"/></svg>
+    <span class="brand__name">YTMovie</span>
+  </a>
+  <div class="theme-switch" role="radiogroup" aria-label="Thème de l'interface" id="theme-switch">
+    <button type="button" role="radio" aria-checked="false" data-theme-choice="dark"><span class="swatch swatch--dark" aria-hidden="true"></span>Dark</button>
+    <button type="button" role="radio" aria-checked="false" data-theme-choice="light"><span class="swatch swatch--light" aria-hidden="true"></span>Light</button>
+    <button type="button" role="radio" aria-checked="false" data-theme-choice="nord"><span class="swatch swatch--nord" aria-hidden="true"></span>Nord</button>
+  </div>
+</header>
+
+<main class="page" id="main">
+  <section class="intro" aria-labelledby="c-title">
+    <h1 id="c-title">Cookies YouTube</h1>
+    <p class="intro__lead">Certaines vidéos (âge, anti-robot, comptes connectés) exigent une session YouTube. Choisissez ici d'où viennent les cookies. Ils ne sont jamais affichés ni journalisés.</p>
+    <p><a href="{% url 'downloader:index' %}">&larr; Retour aux téléchargements</a></p>
+  </section>
+
+  {% if forbidden %}
+  <div class="notice notice--error" role="alert">Ce compte n'a pas la permission « manage_cookies » : demandez à un administrateur de vous l'accorder (ou connectez-vous avec un superutilisateur).</div>
+  {% else %}
+  <div class="notice notice--error error-box" id="c-error" role="alert" hidden></div>
+  <div id="cookies-app" aria-live="polite"><p class="hint">Chargement…</p></div>
+  {% endif %}
+</main>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+{% if not forbidden %}<script type="module" src="{% static 'downloader/js/cookies.js' %}"></script>{% else %}<script type="module" src="{% static 'downloader/js/theme-only.js' %}"></script>{% endif %}
+{% endblock %}

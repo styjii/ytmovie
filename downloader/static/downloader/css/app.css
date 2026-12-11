@@ -264,6 +264,21 @@ select:focus { outline: none; border-color: var(--accent); }
 .toast__text { flex: 1; overflow-wrap: anywhere; }
 .toast__close { border: 0; background: transparent; color: inherit; font-size: 1.3rem; line-height: 1; cursor: pointer; padding: 0 .2rem; }
 
+/* ---------- Page Cookies ---------- */
+.panel { display: grid; gap: .8rem; padding: 1.2rem 1.3rem; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); min-width: 0; }
+.panel h2 { margin: 0; font-size: 1.15rem; }
+.row { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+.row select, .row input[type="text"] { flex: 1 1 14rem; min-width: 0; padding: .6rem .8rem; background: var(--surface); color: var(--text); border: 1.5px solid var(--border); border-radius: 10px; }
+.source-line { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin: 0; overflow-wrap: anywhere; }
+.badge { font-size: .78rem; padding: .15rem .55rem; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); }
+.choice-list { display: grid; gap: .5rem; }
+.choice { display: flex; gap: .7rem; align-items: flex-start; padding: .65rem .8rem; border: 1px solid var(--border); border-radius: 12px; cursor: pointer; }
+.choice:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.choice span { display: grid; gap: .15rem; }
+.choice small { color: var(--muted); }
+.facts { margin: 0; padding-left: 1.2rem; display: grid; gap: .3rem; overflow-wrap: anywhere; }
+.token { display: block; padding: .6rem .8rem; background: var(--surface-2); border-radius: 8px; overflow-wrap: anywhere; user-select: all; }
+
 /* ---------- Adaptation mobile ---------- */
 @media (max-width: 720px) {
   .options { grid-template-columns: minmax(0, 1fr); }

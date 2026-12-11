@@ -28,6 +28,7 @@ from ..errors import AppError, classify_error, classify_exception, clean_message
 from ..models import DownloadJob, VideoAnalysis
 from .files import collect_files
 from .options import DownloadOptions
+from . import cookies
 from .ytdlp import build_ydl_opts
 
 log = logging.getLogger("ytmovie")
@@ -167,6 +168,12 @@ def _fail(job_id: Any, error: AppError) -> None:
     )
 
 
+def _annotate(error: AppError, notes: list[str]) -> AppError:
+    if notes:
+        error.detail = "\n".join(filter(None, [error.detail, *notes]))
+    return error
+
+
 def missing_subtitles(options: DownloadOptions, files: list[dict[str, Any]]) -> list[str]:
     """Langues de sous-titres demandées pour lesquelles aucun fichier n'a été produit."""
     names = [f["name"] for f in files if f["kind"] == "subtitle"]
@@ -198,6 +205,7 @@ def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
     import yt_dlp
 
     started = time.time()
+    cookie_notes: list[str] = []  # cookies ignorés ou illisibles : jamais passés sous silence
     try:
         job = DownloadJob.objects.get(pk=job_id)
         options = DownloadOptions.from_json(job.options)
@@ -225,12 +233,16 @@ def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
             profile=options.profile,
             filename=options.filename,
         )
-        opts, logger = build_ydl_opts(args)
-        tracker = ProgressTracker(job_id, cancel)
-        opts["progress_hooks"] = [tracker.hook]
-        opts["postprocessor_hooks"] = [tracker.postprocessor_hook]
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.sanitize_info(ydl.extract_info(job.url, download=True))
+
+        def run(source):
+            opts, logger = build_ydl_opts(args, source)
+            tracker = ProgressTracker(job_id, cancel)
+            opts["progress_hooks"] = [tracker.hook]
+            opts["postprocessor_hooks"] = [tracker.postprocessor_hook]
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                return ydl.sanitize_info(ydl.extract_info(job.url, download=True)), logger
+
+        info, logger = cookies.run_with_cookies(run, cookie_notes)
         files = collect_files(info or {}, job.video_id, started, options.filename)
         if not files:
             if logger.lines:  # yt-dlp a signalé la cause sans lever d'exception
@@ -253,22 +265,22 @@ def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
             speed=None,
             eta=None,
             files=files,
-            warnings=result_warnings(logger, options, files),
+            warnings=[*cookie_notes, *result_warnings(logger, options, files)][:MAX_WARNINGS],
         )
     except yt_dlp.utils.DownloadCancelled:
         _finish(job_id, status=Status.CANCELLED, phase="", speed=None, eta=None, retryable=True)
     except AppError as exc:
-        _fail(job_id, exc)
+        _fail(job_id, _annotate(exc, cookie_notes))
     except ytmovie.YTMovieError as exc:
         _fail(
             job_id,
             AppError("destination_error", clean_message(exc), 500, True, describe_exception(exc)),
         )
     except yt_dlp.utils.YoutubeDLError as exc:
-        _fail(job_id, classify_exception(exc))
+        _fail(job_id, _annotate(classify_exception(exc), cookie_notes))
     except (Exception, SystemExit) as exc:
         log.exception("Échec inattendu du téléchargement %s", job_id)
-        _fail(job_id, classify_exception(exc))
+        _fail(job_id, _annotate(classify_exception(exc), cookie_notes))
     return DownloadJob.objects.get(pk=job_id)
 
 

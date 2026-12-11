@@ -12,3 +12,4 @@ whitenoise>=6.9             # fichiers statiques même avec DJANGO_DEBUG=False
 yt-dlp[default]>=2025.11.12
 # curl_cffi : imitation de navigateur, évite l'avertissement « no impersonate target ».
 curl_cffi
+pycryptodomex>=3.20  # chiffrement des cookies importés (déjà installé avec yt-dlp[default])

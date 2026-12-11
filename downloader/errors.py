@@ -69,11 +69,21 @@ def describe_exception(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
 
 
-def _cookies_configured() -> bool:
-    return bool(
-        getattr(settings, "YTMOVIE_COOKIES_FILE", None)
-        or getattr(settings, "YTMOVIE_COOKIES_FROM_BROWSER", "")
-    )
+def _auth_hint() -> str:
+    """Conseil sur les cookies, adapté à la source réellement utilisée (voir services.cookies)."""
+    try:
+        from .services import cookies
+
+        return cookies.auth_failure_hint()
+    except Exception:  # base indisponible, import circulaire au démarrage…
+        return "Configurez des cookies (Paramètres > Cookies), puis réessayez."
+
+
+_AUTH_MESSAGES = {
+    "bot_check": "YouTube demande de confirmer que vous n'êtes pas un robot.",
+    "age_restricted": "Cette vidéo est réservée aux adultes : une session YouTube connectée est nécessaire.",
+    "login_required": "YouTube exige une connexion pour accéder à cette vidéo.",
+}
 
 
 # (motif, code, message, réessayable, statut HTTP quand l'erreur survient à l'analyse)
@@ -102,6 +112,46 @@ _RULES: list[tuple[re.Pattern[str], str, str, bool, int]] = [
         422,
     ),
     (
+        re.compile(r"could not find .{0,40}cookies? database|unable to find .{0,40}profile|no .{0,30}cookies? database", re.I),
+        "cookies_browser_not_found",
+        "Les cookies du navigateur choisi sont introuvables (navigateur ou profil absent). Choisissez un autre "
+        "profil dans Paramètres > Cookies, ou importez un fichier cookies.txt.",
+        True,
+        422,
+    ),
+    (
+        re.compile(r"could not copy .{0,40}cookie|database is locked|unable to open database file|cookie database .{0,20}locked", re.I),
+        "cookies_browser_locked",
+        "La base de cookies du navigateur est verrouillée ou inaccessible. Fermez complètement le navigateur "
+        "(sous Windows, Chrome et Edge verrouillent le fichier), vérifiez les droits d'accès, puis réessayez ; "
+        "sinon utilisez Firefox, l'extension ou l'import d'un cookies.txt.",
+        True,
+        422,
+    ),
+    (
+        re.compile(r"failed to decrypt|dpapi|secretstorage|keyring|app.bound|cannot decrypt|could not decrypt", re.I),
+        "cookies_decrypt",
+        "Les cookies du navigateur sont chiffrés et n'ont pas pu être déchiffrés (trousseau de clés verrouillé ou "
+        "protection du navigateur). Déverrouillez le trousseau, essayez Firefox, ou importez un cookies.txt.",
+        True,
+        422,
+    ),
+    (
+        re.compile(r"unsupported browser|invalid browser|unsupported .{0,20}for cookies", re.I),
+        "cookies_browser_unsupported",
+        "Ce navigateur n'est pas pris en charge pour l'extraction des cookies. Choisissez-en un autre dans Paramètres > Cookies.",
+        False,
+        422,
+    ),
+    (
+        re.compile(r"does not look like a netscape|invalid cookies? file|cookiejar|loaderror|unable to load cookies|failed to load cookies", re.I),
+        "cookies_file_invalid",
+        "Le fichier de cookies est illisible ou n'est pas au format Netscape. Réexportez-le (format cookies.txt) "
+        "et réimportez-le dans Paramètres > Cookies.",
+        False,
+        422,
+    ),
+    (
         re.compile(r"not a bot|confirm you.re not|captcha", re.I),
         "bot_check",
         "",  # message construit selon la présence de cookies (voir classify_error)
@@ -111,8 +161,18 @@ _RULES: list[tuple[re.Pattern[str], str, str, bool, int]] = [
     (
         re.compile(r"age[- ]restrict|confirm your age|inappropriate for some users", re.I),
         "age_restricted",
-        "Cette vidéo est réservée aux adultes : une session YouTube connectée est "
-        "nécessaire. Configurez les cookies dans .env puis réessayez.",
+        "",
+        True,
+        403,
+    ),
+    (
+        re.compile(
+            r"login required|requires? (?:a )?log ?in|sign in to (?:view|watch|continue)|"
+            r"only available for registered users|use --cookies",
+            re.I,
+        ),
+        "login_required",
+        "",
         True,
         403,
     ),
@@ -231,19 +291,8 @@ def classify_error(raw: object) -> AppError:
         detail = clean_message(raw, MAX_DETAIL_LENGTH)
     for pattern, code, message, retryable, status in _RULES:
         if pattern.search(text):
-            if code == "bot_check":
-                if _cookies_configured():
-                    message = (
-                        "YouTube demande de confirmer que vous n'êtes pas un robot, malgré les "
-                        "cookies configurés. Ils sont peut-être expirés : réexportez-les, "
-                        "puis redémarrez le serveur et réessayez."
-                    )
-                else:
-                    message = (
-                        "YouTube demande de confirmer que vous n'êtes pas un robot. Configurez "
-                        "des cookies (YTMOVIE_COOKIES_FILE ou YTMOVIE_COOKIES_FROM_BROWSER dans "
-                        ".env), redémarrez le serveur puis réessayez."
-                    )
+            if code in _AUTH_MESSAGES:
+                message = f"{_AUTH_MESSAGES[code]} {_auth_hint()}"
             return AppError(code, message, status=status, retryable=retryable, detail=detail)
     summary = f" Détail : {text}" if text else ""
     return AppError(

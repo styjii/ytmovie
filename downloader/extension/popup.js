@@ -1,0 +1,40 @@
+import { checkServerUrl, toNetscape } from "./netscape.js";
+
+const api = globalThis.browser ?? globalThis.chrome;
+const $ = (id) => document.getElementById(id);
+const out = (text, kind = "") => { $("out").textContent = text; $("out").className = kind; };
+
+(async () => {
+  const saved = await api.storage.local.get(["server", "token", "insecure"]);
+  $("server").value = saved.server || "";
+  $("token").value = saved.token || "";
+  $("insecure").checked = Boolean(saved.insecure);
+})();
+
+$("send").addEventListener("click", async () => {
+  out("Envoi en cours…");
+  try {
+    const origin = checkServerUrl($("server").value.trim(), $("insecure").checked);
+    const token = $("token").value.trim();
+    if (!token) throw new Error("Saisissez le jeton d'import.");
+    // Autorisation explicite : le navigateur demande l'accord de l'utilisateur pour ce serveur précis.
+    const granted = await api.permissions.request({ origins: [`${origin}/*`] });
+    if (!granted) throw new Error("Autorisation refusée : l'extension ne contactera pas ce serveur.");
+    await api.storage.local.set({ server: origin, token, insecure: $("insecure").checked });
+    const lists = await Promise.all(["youtube.com", "google.com"].map((domain) => api.cookies.getAll({ domain })));
+    const cookies = lists.flat();
+    if (!cookies.length) throw new Error("Aucun cookie YouTube/Google : ouvrez youtube.com, connectez-vous, puis réessayez.");
+    const response = await fetch(`${origin}/api/cookies/agent-import/`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ cookies: toNetscape(cookies) }),
+    });
+    let data = null;
+    try { data = await response.json(); } catch { /* réponse non JSON */ }
+    if (!response.ok) throw new Error(data?.error?.message || `Le serveur a répondu par une erreur ${response.status}.`);
+    const warnings = (data.summary.warnings || []).join("\n");
+    out(`${data.summary.cookies} cookie(s) envoyés. Ils sont maintenant utilisés par YTMovie.${warnings ? "\n" + warnings : ""}`, "ok");
+  } catch (error) {
+    out(error.message || String(error), "err");
+  }
+});

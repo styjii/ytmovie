@@ -45,14 +45,16 @@ class CollectingLogger:
         self._add(msg, error=True)
 
 
-def build_ydl_opts(args: list[str]) -> tuple[dict, CollectingLogger]:
-    """Options de l'API yt-dlp pour une liste d'arguments de la CLI."""
+def build_ydl_opts(args: list[str], source=None) -> tuple[dict, CollectingLogger]:
+    """Options de l'API yt-dlp pour une liste d'arguments de la CLI.
+
+    `source` : source de cookies choisie par `services.cookies` (aucun cookie si absente)."""
     import yt_dlp
 
     try:
         common = ytmovie.common_args(
-            cookies_from_browser=settings.YTMOVIE_COOKIES_FROM_BROWSER or None,
-            cookies=settings.YTMOVIE_COOKIES_FILE,
+            cookies_from_browser=getattr(source, "browser_spec", None),
+            cookies=getattr(source, "file_path", None),
             warn_no_js=False,
         )
     except ytmovie.YTMovieError:
@@ -69,8 +71,8 @@ def build_ydl_opts(args: list[str]) -> tuple[dict, CollectingLogger]:
     except SystemExit:  # optparse quitte au lieu de lever une exception
         raise AppError(
             "config_error",
-            "Les options yt-dlp sont invalides. Vérifiez la configuration .env "
-            "(par exemple YTMOVIE_COOKIES_FROM_BROWSER).",
+            "Les options yt-dlp sont invalides. Vérifiez la configuration des cookies "
+            "(Paramètres > Cookies, ou YTMOVIE_COOKIES_FROM_BROWSER dans .env).",
             status=500,
         ) from None
     logger = CollectingLogger()

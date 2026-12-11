@@ -21,6 +21,7 @@ Téléchargeur YouTube multiplateforme (Windows, Linux, Xubuntu) avec deux inter
 - [Architecture](#architecture)
 - [API JSON](#api-json)
 - [Sécurité](#sécurité)
+- [Cookies YouTube](#cookies-youtube)
 - [Tests](#tests)
 - [Ligne de commande (CLI)](#ligne-de-commande-cli)
 - [Mise à jour](#mise-à-jour)
@@ -84,9 +85,15 @@ Tous les paramètres sensibles ou propres à la machine sont dans `.env` (ignor�
 | `DJANGO_ALLOWED_HOSTS` | Hôtes autorisés, séparés par des virgules | `localhost,127.0.0.1,[::1]` |
 | `DJANGO_CSRF_TRUSTED_ORIGINS` | Origines autorisées pour les POST derrière un proxy ou en HTTPS | vide |
 | `YTMOVIE_DIR` | Dossier des vidéos et sous-titres (un chemin relatif part de la racine du projet) | dossier système, voir ci-dessous |
-| `YTMOVIE_COOKIES_FILE` | Fichier `cookies.txt` (format Netscape) pour la vérification anti-robot | vide |
+| `YTMOVIE_COOKIES_FILE` | Fichier `cookies.txt` (format Netscape) pour la vérification anti-robot. Voir [Cookies YouTube](#cookies-youtube). | vide |
 | `YTMOVIE_COOKIES_FROM_BROWSER` | Navigateur dont lire les cookies (`firefox`, `chrome`, `brave`, `edge`...). Incompatible avec `YTMOVIE_COOKIES_FILE`. | vide |
 | `YTMOVIE_MAX_CONCURRENT_DOWNLOADS` | Téléchargements simultanés autorisés | `2` |
+| `YTMOVIE_MODE` | `auto`, `local` ou `remote` : le serveur tourne-t-il sur votre machine ? (détection des navigateurs) | `auto` |
+| `YTMOVIE_DATA_DIR` | Dossier privé du serveur : cookies importés (chiffrés) et clé. Ne jamais le versionner. | `data/` |
+| `YTMOVIE_COOKIES_KEY` | Clé de chiffrement des cookies importés (32 octets en base64 URL-safe). Sans elle, `data/cookies.key` est créé. | vide |
+| `YTMOVIE_COOKIES_MAX_BYTES` | Taille maximale d'un fichier de cookies importé | `524288` |
+| `YTMOVIE_AGENT_TOKEN_DAYS` | Durée de validité d'un jeton d'import (extension, agent) | `30` |
+| `YTMOVIE_ALLOW_INSECURE_COOKIES` | Autorise l'import de cookies en HTTP non chiffré hors localhost (réseau de confiance uniquement) | `False` |
 
 Générer une clé secrète :
 
@@ -161,6 +168,7 @@ ytmovie_multiplatform/
     │   ├── files.py          # fichiers produits, accès sécurisé
     │   └── system.py         # état de FFmpeg, du moteur JS, du dossier
     ├── templates/, static/   # interface (CSS à trois thèmes, JavaScript sans dépendance)
+    ├── extension/            # extension de navigateur (envoi des cookies)
     └── tests/                # tests de l'application
 ```
 
@@ -191,9 +199,69 @@ Les erreurs ont la forme `{"error": {"code", "message", "retryable", "detail"?}}
 - **Fichiers** : le chemin servi vient de la base, jamais de la requête, et doit rester dans `YTMOVIE_DIR`.
 - **Secrets** : clé, cookies et chemins privés ne sont jamais renvoyés ; les messages d'erreur de yt-dlp sont nettoyés.
 - **Navigateur** : Content Security Policy stricte (ressources locales et miniatures YouTube), aucun contenu externe, textes affichés sans HTML interprété.
-- **Pas d'authentification** : l'outil est prévu pour un usage personnel. Si le serveur est exposé à d'autres personnes, le placer derrière un proxy avec authentification ; ne pas laisser `DJANGO_DEBUG=True`.
+- **Authentification** : la page et l'API des cookies exigent un compte administrateur (voir [Cookies YouTube](#cookies-youtube)) ; le reste de l'outil, prévu pour un usage personnel, n'en a pas. Si le serveur est exposé à d'autres personnes, le placer derrière un proxy avec authentification ; ne pas laisser `DJANGO_DEBUG=True`.
 
 yt-dlp est lancé avec `--ignore-config` : un `yt-dlp.conf` personnel n'est pas appliqué à l'application web (la CLI, elle, le prend en compte).
+
+## Cookies YouTube
+
+Certaines vidéos (âge, vérification anti-robot, comptes connectés) exigent une session YouTube. La page **Cookies YouTube** (lien en haut de l'accueil, `/settings/cookies/`) montre la source utilisée et permet de la configurer. Les installations existantes continuent de fonctionner sans rien changer : `YTMOVIE_COOKIES_FILE` et `YTMOVIE_COOKIES_FROM_BROWSER` sont toujours lus.
+
+### Accès et sécurité
+
+- La page et l'API exigent un compte de l'administration Django (`/admin/`) qui est « staff » et possède la permission `manage_cookies` ; un superutilisateur l'a d'office. Créer un compte : `python manage.py createsuperuser`. Le reste de l'application (téléchargements) reste ouvert comme avant.
+- Protection CSRF, taille limitée (512 Ko), jeton d'import limité en essais (429 au-delà de 10 échecs en 10 minutes).
+- Importer des cookies exige **HTTPS ou un accès depuis le serveur lui-même** (localhost, tunnel SSH). Sur un réseau local de confiance en HTTP, ajouter `YTMOVIE_ALLOW_INSECURE_COOKIES=True` à `.env` en connaissance de cause.
+- Aucune valeur de cookie n'est affichée, renvoyée par l'API, ni écrite dans les journaux ou les messages d'erreur.
+
+### Choix automatique de la source
+
+En mode **Automatique** (défaut), la première source disponible est utilisée :
+
+1. le fichier `YTMOVIE_COOKIES_FILE` ;
+2. le navigateur `YTMOVIE_COOKIES_FROM_BROWSER` ;
+3. un navigateur détecté sur le serveur, **en exécution locale seulement** (Firefox d'abord, puis Chrome, Chromium, Edge, Brave, Vivaldi, Opera…) ;
+4. le fichier cookies.txt importé ;
+5. aucun cookie.
+
+Un choix explicite dans l'interface (navigateur et profil précis, fichier importé, aucun cookie) remplace ce mode, `.env` compris. **Importer un fichier ou recevoir celui d'une extension en fait la source utilisée.** Si la lecture d'un navigateur *détecté* échoue (base verrouillée, déchiffrement impossible), au plus deux navigateurs sont essayés puis la source suivante, et le problème est indiqué dans les avertissements du téléchargement. Une source choisie ou configurée par vous qui échoue n'est jamais contournée : l'erreur est affichée. Il n'y a aucune relance automatique.
+
+### Exécution locale ou distante
+
+`YTMOVIE_MODE=auto` considère le serveur distant s'il tourne dans une session SSH, un conteneur, Termux/proot ou sans session graphique ; sinon local. Un serveur distant **ne peut pas lire le navigateur de votre appareil** : utilisez l'import d'un fichier ou l'extension. Les navigateurs listés par la page sont toujours ceux du serveur. Forcer avec `YTMOVIE_MODE=local` ou `remote`.
+
+### Navigateurs et profils
+
+Pris en charge : tout ce que gère `--cookies-from-browser` de yt-dlp (Chrome, Chromium, Edge, Firefox, Brave, Opera, Vivaldi, Whale, Safari sous macOS). Les dossiers de profils viennent de yt-dlp (Windows, macOS, Linux, Flatpak, Snap) ; la détection vérifie seulement qu'une base de cookies existe et qu'elle est lisible, sans en lire le contenu. Sous Windows, fermez le navigateur avant l'extraction ; Chrome 127+ et Edge protègent leurs cookies par chiffrement lié à l'application : si la lecture échoue, utilisez Firefox, l'extension ou un cookies.txt.
+
+### Fichier cookies.txt importé
+
+Format Netscape, exporté depuis youtube.com avec une extension comme « Get cookies.txt LOCALLY ». Le fichier est refusé s'il est vide, binaire, non UTF-8, en JSON, mal formé (les numéros de lignes fautives sont indiqués, jamais leur contenu), sans cookie YouTube/Google ou entièrement expiré. Seuls les cookies YouTube/Google sont conservés. Un fichier valide **ne prouve pas** que YouTube accepte la session : la page l'indique (« non vérifiée ») ; le bouton « Vérifier auprès de YouTube » interroge YouTube (résultat « inconnu » possible si sa page change), et un vrai téléchargement fait foi.
+
+**Chiffrement au repos** : AES-256-GCM (pycryptodomex, déjà installé avec yt-dlp). La clé vient de `YTMOVIE_COOKIES_KEY` ou, à défaut, de `data/cookies.key` (droits 0600, créé au premier import). Sauvegardez la clé avec la base : sans elle, les cookies sont à réimporter. yt-dlp lit une copie déchiffrée temporaire (dossier 0700, écrasée puis supprimée à la fin) ; les cookies renouvelés par YouTube y sont récupérés et ré-enregistrés s'ils restent valides. « Supprimer » écrase puis efface le fichier (l'écrasement n'est pas garanti sur SSD, d'où le chiffrement). `data/` est dans `.gitignore`.
+
+### Extension de navigateur et agent local
+
+Sur un serveur distant, la page crée un **jeton d'import** (affiché une seule fois, seule son empreinte SHA-256 est conservée, valable 30 jours, révocable) qui n'autorise **que** l'import de cookies.
+
+- **Extension** (Chrome, Edge, Brave, Opera, Vivaldi, Firefox) : téléchargeable depuis la page, installation décrite dans son `README.txt`. Elle ne lit que les cookies youtube.com/google.com, uniquement au clic, demande au navigateur l'autorisation de contacter votre serveur, et exige HTTPS (sauf localhost ou accord explicite).
+- **Agent local** : `python agent/ytmovie_cookie_agent.py --server https://mon-serveur:8100 --browser firefox` lit les cookies d'un navigateur de la machine où il s'exécute (via yt-dlp) et les envoie ; le jeton est saisi au clavier ou lu dans `YTMOVIE_TOKEN`.
+
+### Erreurs et diagnostic
+
+Les échecs d'authentification donnent un conseil adapté à la source utilisée (aucun cookie : comment en configurer ; cookies utilisés : probablement expirés). Codes dédiés : `cookies_browser_not_found`, `cookies_browser_locked`, `cookies_decrypt`, `cookies_browser_unsupported`, `cookies_file_invalid`, `login_required`, `bot_check`. La page affiche aussi le dernier échec d'authentification et le résultat de la dernière vérification.
+
+### API
+
+| Méthode et chemin | Rôle |
+|---|---|
+| `GET /api/cookies/` | Source active, ordre d'essai, environnement, fichier importé (description seulement), jetons |
+| `GET /api/cookies/browsers/?refresh=1` | Navigateurs et profils détectés |
+| `POST /api/cookies/config/` `{"mode", "browser", "profile"}` | Choisit la source |
+| `POST /api/cookies/import/` (multipart `file`, ou JSON `{"cookies"}`) / `DELETE` | Importe (valide, chiffre) / supprime |
+| `POST /api/cookies/check/` `{"live"}` | Vérifie la source |
+| `POST /api/cookies/tokens/` `{"label"}` / `DELETE /api/cookies/tokens/<id>/` | Crée / révoque un jeton |
+| `POST /api/cookies/agent-import/` | Import avec `Authorization: Bearer <jeton>` (sans session ni CSRF) |
 
 ## Tests
 

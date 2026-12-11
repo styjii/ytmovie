@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import cookie_views, views
 
 app_name = "downloader"
 
@@ -9,6 +9,16 @@ urlpatterns = [
     path("api/status/", views.status, name="status"),
     path("api/analyze/", views.analyze, name="analyze"),
     path("api/filename/", views.check_filename, name="check-filename"),
+    path("settings/cookies/", cookie_views.cookies_page, name="cookies"),
+    path("settings/cookies/extension.zip", cookie_views.extension_zip, name="cookies-extension"),
+    path("api/cookies/", cookie_views.overview, name="cookies-overview"),
+    path("api/cookies/browsers/", cookie_views.detected_browsers, name="cookies-browsers"),
+    path("api/cookies/config/", cookie_views.configure, name="cookies-config"),
+    path("api/cookies/import/", cookie_views.import_file, name="cookies-import"),
+    path("api/cookies/check/", cookie_views.check, name="cookies-check"),
+    path("api/cookies/tokens/", cookie_views.create_token, name="cookies-token-create"),
+    path("api/cookies/tokens/<uuid:token_id>/", cookie_views.revoke_token, name="cookies-token-revoke"),
+    path("api/cookies/agent-import/", cookie_views.agent_import, name="cookies-agent-import"),
     path("api/downloads/", views.downloads, name="downloads"),
     path("api/downloads/<uuid:job_id>/", views.download_detail, name="download-detail"),
     path("api/downloads/<uuid:job_id>/cancel/", views.download_cancel, name="download-cancel"),

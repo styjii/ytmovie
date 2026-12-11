@@ -82,3 +82,48 @@ class DownloadJob(models.Model):
     @property
     def is_active(self) -> bool:
         return self.status in self.ACTIVE_STATUSES
+
+
+class CookieSettings(models.Model):
+    """Réglages des cookies YouTube (une seule ligne). Aucun cookie n'est stocké ici :
+    le fichier importé est chiffré sur disque (cookie_store), la base ne garde que sa description."""
+
+    class Mode(models.TextChoices):
+        AUTO = "auto", "Automatique"
+        BROWSER = "browser", "Navigateur choisi"
+        FILE = "file", "Fichier importé"
+        NONE = "none", "Aucun cookie"
+
+    mode = models.CharField(max_length=10, choices=Mode.choices, default=Mode.AUTO)
+    browser = models.CharField(max_length=20, blank=True)
+    profile = models.CharField(max_length=120, blank=True, help_text="Nom du dossier du profil.")
+    imported_at = models.DateTimeField(null=True, blank=True)
+    imported_via = models.CharField(max_length=80, blank=True)
+    imported_summary = models.JSONField(default=dict, blank=True)  # description sans valeurs
+    last_check = models.JSONField(default=dict, blank=True)
+    last_error = models.JSONField(default=dict, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "réglages des cookies"
+        verbose_name_plural = "réglages des cookies"
+        permissions = [("manage_cookies", "Peut gérer les cookies YouTube")]
+
+    @classmethod
+    def load(cls) -> "CookieSettings":
+        return cls.objects.get_or_create(pk=1)[0]
+
+
+class CookieAgentToken(models.Model):
+    """Jeton d'import pour une extension de navigateur ou un agent local. Seule l'empreinte
+    SHA-256 est conservée : le jeton lui-même n'est montré qu'une fois, à sa création."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    label = models.CharField(max_length=60)
+    token_hash = models.CharField(max_length=64, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    last_used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>YTMovie</title>
+<style>
+  body { font: 14px system-ui, sans-serif; width: 22rem; margin: 0; padding: 1rem; display: grid; gap: .6rem; }
+  input[type=text], input[type=password] { width: 100%; box-sizing: border-box; padding: .45rem; }
+  button { padding: .55rem; cursor: pointer; } label { display: grid; gap: .2rem; }
+  #out { white-space: pre-wrap; overflow-wrap: anywhere; } .err { color: #c0392b; } .ok { color: #1e8449; } small { color: #666; }
+</style></head>
+<body>
+  <strong>Envoyer mes cookies YouTube</strong>
+  <label>Adresse du serveur YTMovie<input type="text" id="server" placeholder="https://mon-serveur:8100" autocomplete="off"></label>
+  <label>Jeton d'import (créé dans YTMovie &gt; Cookies)<input type="password" id="token" autocomplete="off"></label>
+  <label><span><input type="checkbox" id="insecure"> J'accepte l'envoi non chiffré (réseau de confiance)</span></label>
+  <button id="send">Envoyer les cookies youtube.com / google.com</button>
+  <small>Seuls les cookies YouTube et Google de ce navigateur sont lus, et seulement quand vous cliquez. Ils ne sont envoyés qu'à l'adresse ci-dessus.</small>
+  <div id="out" role="status"></div>
+  <script type="module" src="popup.js"></script>
+</body></html>

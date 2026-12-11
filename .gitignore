@@ -56,3 +56,8 @@ Downloads/
 *.swp
 .DS_Store
 Thumbs.db
+
+# Données privées du serveur : cookies importés (chiffrés) et clé de chiffrement
+data/
+cookies.key
+*.enc

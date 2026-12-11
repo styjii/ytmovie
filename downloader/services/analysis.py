@@ -44,13 +44,18 @@ def extract_video_info(url: str) -> dict[str, Any]:
     """Interroge YouTube avec yt-dlp (`extract_info`, sans téléchargement)."""
     import yt_dlp
 
-    opts, _logger = build_ydl_opts(["--no-playlist", "--skip-download"])
-    try:
+    from . import cookies
+
+    def run(source) -> dict[str, Any]:
+        opts, _logger = build_ydl_opts(["--no-playlist", "--skip-download"], source)
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=False)
             if not info:
                 raise AppError("analysis_failed", "YouTube n'a renvoyé aucune information.", 502)
             return ydl.sanitize_info(info)
+
+    try:
+        return cookies.run_with_cookies(run)
     except AppError:
         raise
     except Exception as exc:  # yt-dlp, réseau, plantage d'un extracteur…
