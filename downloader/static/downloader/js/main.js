@@ -24,14 +24,14 @@ const SUB_MODES = [
 const state = {
   analysis: null, profile: null, resolution: null, audio: "", subsMode: "none",
   manual: new Set(), auto: new Set(), job: null, poll: null, system: null,
-  nameLimit: null, nameUnit: "bytes", checkedName: null,
+  nameLimit: null, nameUnit: "bytes", checkedName: null, platforms: [],
 };
 // Erreurs qui concernent le nom du fichier : affichées sous le champ, qui reprend le focus.
 const NAME_ERRORS = new Set(["invalid_filename", "file_exists", "filename_too_long", "filename_invalid"]);
 
 const el = {
   urlForm: $("#url-form"), url: $("#url"), urlError: $("#url-error"), analyzeBtn: $("#analyze-btn"),
-  statusList: $("#status-list"), notice: $("#system-notice"),
+  statusList: $("#status-list"), notice: $("#system-notice"), urlPlatform: $("#url-platform"), platformNotes: $("#platform-notes"),
   loading: $("#analysis-loading"), loadingText: $("#loading-text"), analysis: $("#analysis"),
   thumb: $("#video-thumb"), duration: $("#video-duration"), title: $("#video-title"),
   meta: $("#video-meta"), chips: $("#video-chips"),
@@ -87,10 +87,46 @@ async function loadSystem() {
   const problems = [];
   if (!s.ffmpeg) problems.push("FFmpeg est introuvable sur le serveur : les téléchargements sont désactivés tant qu'il n'est pas installé.");
   if (!s.download_dir_writable) problems.push("Le dossier de téléchargement n'est pas accessible en écriture. Corrigez YTMOVIE_DIR dans .env.");
-  if (!s.js_runtime) problems.push("Aucun moteur JavaScript détecté : YouTube peut limiter les qualités proposées. Installez Node.js ou Deno.");
+  if (!s.js_runtime) problems.push("Aucun moteur JavaScript détecté : YouTube peut limiter les qualités proposées (Facebook n'en a pas besoin). Installez Node.js ou Deno.");
   el.notice.textContent = problems.join(" ");
   show(el.notice, problems.length > 0);
 }
+
+// ---------------------------------------------------------------- plateforme
+// La liste des plateformes vient du serveur (/api/platforms/) : l'interface n'en garde aucune copie.
+// Ce n'est qu'une aide à la saisie ; la validation, elle, est toujours faite par le serveur.
+async function loadPlatforms() {
+  try {
+    state.platforms = (await api.platforms()).platforms;
+  } catch (error) {
+    state.platforms = []; // sans liste, pas d'aide à la saisie : l'analyse fonctionne quand même
+  }
+}
+
+function detectPlatform(value) {
+  const text = value.trim();
+  if (!text) return null;
+  let host = "";
+  try { host = new URL(text.includes("://") ? text : `https://${text}`).hostname.toLowerCase().replace(/\.$/, ""); } catch (e) { return { unknown: false, partial: true }; }
+  const found = state.platforms.find((p) => p.hosts.includes(host));
+  if (found) return found;
+  // Tant que l'adresse n'a pas de chemin, elle est peut-être encore en cours de saisie.
+  const complete = host.includes(".") && text.replace(/^[a-z]+:\/\//i, "").includes("/");
+  return complete ? { unknown: true } : { partial: true };
+}
+
+function updatePlatformHint() {
+  const found = state.platforms.length ? detectPlatform(el.url.value) : null;
+  const visible = Boolean(found) && !found.partial;
+  show(el.urlPlatform, visible);
+  if (!visible) return;
+  el.urlPlatform.dataset.state = found.unknown ? "unknown" : "ok";
+  el.urlPlatform.textContent = found.unknown
+    ? `Site non reconnu : seules les adresses ${state.platforms.map((p) => p.label).join(" et ")} sont acceptées.`
+    : `${found.label} détecté.`;
+}
+
+const platformLabel = () => state.analysis?.platform?.label || "la plateforme";
 
 // ---------------------------------------------------------------- analyse
 function showUrlError(error) {
@@ -103,13 +139,14 @@ function showUrlError(error) {
 async function analyze(event) {
   event.preventDefault();
   const value = el.url.value.trim();
-  if (!value) { showUrlError("Collez l'URL d'une vidéo YouTube."); el.url.focus(); return; }
+  if (!value) { showUrlError("Collez l'URL d'une vidéo YouTube ou Facebook."); el.url.focus(); return; }
   showUrlError("");
   stopPolling();
   show(el.analysis, false); show(el.job, false);
   show(el.loading, true);
   setBusy(el.analyzeBtn, true);
-  const timer = setTimeout(() => { el.loadingText.textContent = "YouTube met du temps à répondre, patientez..."; }, 8000);
+  const detected = detectPlatform(value);
+  const timer = setTimeout(() => { el.loadingText.textContent = `${detected?.label || "Le site"} met du temps à répondre, patientez...`; }, 8000);
   try {
     const data = await api.analyze(value);
     state.analysis = data;
@@ -128,7 +165,8 @@ async function analyze(event) {
 
 function renderAnalysis(data) {
   const v = data.video;
-  el.thumb.src = v.thumbnail;
+  el.thumb.src = v.thumbnail || "";
+  show(el.thumb, Boolean(v.thumbnail));
   el.duration.textContent = formatDuration(v.duration);
   show(el.duration, Boolean(v.duration));
   el.title.textContent = v.title;
@@ -137,12 +175,13 @@ function renderAnalysis(data) {
     .filter(([, value]) => value)
     .forEach(([k, value]) => el.meta.append(h("div", {}, h("dt", { text: k }), h("dd", { text: value }))));
   clear(el.chips);
-  const chips = [`Jusqu'à ${data.available.max_resolution}p`, ...data.available.video_codecs, ...data.available.audio_codecs];
+  const chips = [data.platform?.label, `Jusqu'à ${data.available.max_resolution}p`, ...data.available.video_codecs, ...data.available.audio_codecs];
   if (data.audio_languages.length) chips.push(`${data.audio_languages.length} langue(s) audio`);
   const nm = data.subtitles.manual.length, na = data.subtitles.automatic.length;
   if (nm) chips.push(`${nm} sous-titres manuels`);
   if (na) chips.push(`${na} sous-titres automatiques`);
-  chips.forEach((c) => el.chips.append(h("li", { text: c })));
+  chips.filter(Boolean).forEach((c) => el.chips.append(h("li", { text: c })));
+  listNotes(el.platformNotes, data.notes || []);
 
   state.profile = data.default_profile;
   state.resolution = null;
@@ -190,7 +229,7 @@ function buildAudio() {
   clear(el.audio);
   show(el.audio, langs.length > 1);
   if (langs.length > 1) {
-    el.audio.append(h("option", { value: "", text: "Automatique (piste par défaut de YouTube)" }));
+    el.audio.append(h("option", { value: "", text: `Automatique (piste par défaut de ${platformLabel()})` }));
     langs.forEach((code) => el.audio.append(h("option", { value: code, text: `${langLabel(code)} (${code})` })));
     el.audio.value = state.audio;
     el.audio.onchange = () => { state.audio = el.audio.value; updateSummary(); };
@@ -198,7 +237,7 @@ function buildAudio() {
   } else if (langs.length === 1) {
     el.audioHint.textContent = `Une seule piste audio : ${langLabel(langs[0])}.`;
   } else {
-    el.audioHint.textContent = "YouTube n'indique pas la langue de l'audio : la meilleure piste est utilisée automatiquement.";
+    el.audioHint.textContent = `${platformLabel()} n'indique pas la langue de l'audio : la meilleure piste est utilisée automatiquement.`;
   }
 }
 
@@ -417,7 +456,7 @@ function renderJob(job) {
   el.jobThumb.src = job.video.thumbnail || "";
   show(el.jobThumb, Boolean(job.video.thumbnail));
   el.jobTitle.textContent = job.video.title;
-  const sub = [job.video.channel, job.attempts > 1 ? `tentative ${job.attempts}` : ""].filter(Boolean).join(", ");
+  const sub = [job.platform?.label, job.video.channel, job.attempts > 1 ? `tentative ${job.attempts}` : ""].filter(Boolean).join(", ");
   el.jobSub.textContent = sub;
 
   const indeterminate = job.active && (["starting", "processing", "cancelling"].includes(job.phase) || (job.progress === 0 && !job.total_bytes));
@@ -602,7 +641,7 @@ async function loadRecent(resume = false) {
     el.recentList.append(h("li", {}, h("button", { type: "button", class: "recent-item", onclick: () => openJob(job) },
       h("img", { src: job.video.thumbnail || "", alt: "", referrerpolicy: "no-referrer", loading: "lazy" }),
       h("span", {}, h("span", { class: "recent-item__title", text: job.video.title }),
-        h("span", { class: "recent-item__sub", text: [job.video.channel, job.options.resolution ? `${job.options.resolution}p max` : ""].filter(Boolean).join(", ") })),
+        h("span", { class: "recent-item__sub", text: [job.platform?.label, job.video.channel, job.options.resolution ? `${job.options.resolution}p max` : ""].filter(Boolean).join(", ") })),
       h("span", { class: "badge", "data-status": job.status, text: job.active && job.progress ? `${Math.round(job.progress)} %` : STATUS_LABELS[job.status] }))));
   });
   if (resume && !state.job) {
@@ -633,11 +672,12 @@ el.renameInput.addEventListener("input", () => {
 });
 el.rename.addEventListener("submit", renameAndRetry);
 el.urlForm.addEventListener("submit", analyze);
-el.url.addEventListener("input", () => showUrlError(""));
+el.url.addEventListener("input", () => { showUrlError(""); updatePlatformHint(); });
 el.options.addEventListener("submit", openConfirm);
 el.resetBtn.addEventListener("click", resetAll);
 el.newBtn.addEventListener("click", resetAll);
 el.cancelBtn.addEventListener("click", () => job_action(api.cancelDownload));
 el.retryBtn.addEventListener("click", () => job_action(api.retryDownload));
 el.dialog.addEventListener("close", () => { if (el.dialog.returnValue === "ok") startDownload(); el.dialog.returnValue = ""; });
+loadPlatforms().then(updatePlatformHint);
 loadSystem().then(() => loadRecent(true));

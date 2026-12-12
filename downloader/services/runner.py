@@ -206,8 +206,10 @@ def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
 
     started = time.time()
     cookie_notes: list[str] = []  # cookies ignorés ou illisibles : jamais passés sous silence
+    platform = None  # plateforme de la vidéo, connue dès que la tâche est lue (messages d'erreur)
     try:
         job = DownloadJob.objects.get(pk=job_id)
+        platform = job.platform
         options = DownloadOptions.from_json(job.options)
         DownloadJob.objects.filter(pk=job_id).update(
             status=Status.RUNNING,
@@ -232,6 +234,7 @@ def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
             ),
             profile=options.profile,
             filename=options.filename,
+            platform_key=platform,
         )
 
         def run(source):
@@ -242,11 +245,11 @@ def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 return ydl.sanitize_info(ydl.extract_info(job.url, download=True)), logger
 
-        info, logger = cookies.run_with_cookies(run, cookie_notes)
+        info, logger = cookies.run_with_cookies(run, cookie_notes, platform)
         files = collect_files(info or {}, job.video_id, started, options.filename)
         if not files:
             if logger.lines:  # yt-dlp a signalé la cause sans lever d'exception
-                raise classify_error(" ".join(logger.lines[-3:]))
+                raise classify_error(" ".join(logger.lines[-3:]), platform)
             raise AppError(
                 "no_output",
                 "Le téléchargement s'est terminé sans produire de fichier.",
@@ -277,10 +280,10 @@ def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
             AppError("destination_error", clean_message(exc), 500, True, describe_exception(exc)),
         )
     except yt_dlp.utils.YoutubeDLError as exc:
-        _fail(job_id, _annotate(classify_exception(exc), cookie_notes))
+        _fail(job_id, _annotate(classify_exception(exc, platform), cookie_notes))
     except (Exception, SystemExit) as exc:
         log.exception("Échec inattendu du téléchargement %s", job_id)
-        _fail(job_id, _annotate(classify_exception(exc), cookie_notes))
+        _fail(job_id, _annotate(classify_exception(exc, platform), cookie_notes))
     return DownloadJob.objects.get(pk=job_id)
 
 
@@ -363,17 +366,18 @@ def _check_name_unused(running: list[DownloadJob], filename: str | None, own: An
 
 
 def create_job(analysis: VideoAnalysis, options: DownloadOptions) -> tuple[DownloadJob, bool]:
-    """Crée et lance un téléchargement. Renvoie (tâche, créée) ; si la même vidéo est déjà
-    en cours de téléchargement, renvoie cette tâche et False (aucun doublon)."""
+    """Crée et lance un téléchargement. Renvoie (tâche, créée) ; si la même vidéo (même plateforme,
+    même identifiant) est déjà en cours de téléchargement, renvoie cette tâche et False (aucun doublon)."""
     video = analysis.data["video"]
     with _lock:
         running = active_jobs()
         for job in running:
-            if job.video_id == analysis.video_id:
+            if (job.platform, job.video_id) == (analysis.platform, analysis.video_id):
                 return job, False
         _check_name_unused(running, options.filename)
         _check_capacity(running)
         job = DownloadJob.objects.create(
+            platform=analysis.platform,
             video_id=analysis.video_id,
             url=analysis.url,
             title=video["title"],
@@ -395,7 +399,7 @@ def retry_job(job: DownloadJob, filename: str | None = None) -> DownloadJob:
         if job.status not in (Status.FAILED, Status.CANCELLED):
             raise AppError("not_retryable", "Ce téléchargement ne peut pas être relancé.", 409)
         running = active_jobs()
-        if any(j.video_id == job.video_id for j in running):
+        if any((j.platform, j.video_id) == (job.platform, job.video_id) for j in running):
             raise AppError(
                 "already_running", "Cette vidéo est déjà en cours de téléchargement.", 409
             )

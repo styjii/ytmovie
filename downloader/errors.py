@@ -7,6 +7,8 @@ from pathlib import Path
 
 from django.conf import settings
 
+from core import platforms
+
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 LEVEL_RE = re.compile(r"^(?:ERROR|WARNING):\s*", re.IGNORECASE)
 MAX_MESSAGE_LENGTH = 500
@@ -69,20 +71,21 @@ def describe_exception(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
 
 
-def _auth_hint() -> str:
+def _auth_hint(platform: str | None = None) -> str:
     """Conseil sur les cookies, adapté à la source réellement utilisée (voir services.cookies)."""
     try:
         from .services import cookies
 
-        return cookies.auth_failure_hint()
+        return cookies.auth_failure_hint(platform)
     except Exception:  # base indisponible, import circulaire au démarrage…
         return "Configurez des cookies (Paramètres > Cookies), puis réessayez."
 
 
+# « {platform} » est remplacé par le nom de la plateforme de la vidéo (YouTube, Facebook…).
 _AUTH_MESSAGES = {
-    "bot_check": "YouTube demande de confirmer que vous n'êtes pas un robot.",
-    "age_restricted": "Cette vidéo est réservée aux adultes : une session YouTube connectée est nécessaire.",
-    "login_required": "YouTube exige une connexion pour accéder à cette vidéo.",
+    "bot_check": "{platform} demande de confirmer que vous n'êtes pas un robot.",
+    "age_restricted": "Cette vidéo est réservée aux adultes : une session {platform} connectée est nécessaire.",
+    "login_required": "{platform} exige une connexion pour accéder à cette vidéo.",
 }
 
 
@@ -168,7 +171,7 @@ _RULES: list[tuple[re.Pattern[str], str, str, bool, int]] = [
     (
         re.compile(
             r"login required|requires? (?:a )?log ?in|sign in to (?:view|watch|continue)|"
-            r"only available for registered users|use --cookies",
+            r"you must log ?in|only available for registered users|use --cookies",
             re.I,
         ),
         "login_required",
@@ -200,7 +203,8 @@ _RULES: list[tuple[re.Pattern[str], str, str, bool, int]] = [
     (
         re.compile(
             r"video unavailable|this video (?:is|has been) (?:not available|unavailable|removed)|"
-            r"has been terminated|account associated with this video|copyright",
+            r"has been terminated|account associated with this video|copyright|"
+            r"the video is not available|content isn.t available|this content is no longer available",
             re.I,
         ),
         "unavailable",
@@ -214,6 +218,36 @@ _RULES: list[tuple[re.Pattern[str], str, str, bool, int]] = [
         "Les directs et les premières à venir ne sont pas pris en charge.",
         False,
         422,
+    ),
+    (
+        re.compile(r"no video found|cannot parse data", re.I),
+        "no_video_found",
+        "Aucune vidéo n'a pu être lue à cette adresse : la publication ne contient peut-être pas de "
+        "vidéo, ou elle n'est pas accessible sans connexion. Si elle s'affiche dans votre navigateur "
+        "connecté à {platform}, configurez les cookies {platform} (Paramètres > Cookies) ; "
+        "sinon mettez yt-dlp à jour.",
+        True,
+        422,
+    ),
+    (
+        re.compile(r"unsupported url", re.I),
+        "unsupported_url",
+        "yt-dlp ne reconnaît pas cette adresse comme une vidéo téléchargeable. Ouvrez la vidéo "
+        "elle-même puis copiez son lien.",
+        False,
+        422,
+    ),
+    (
+        re.compile(
+            r"impersonat\w*.{0,80}(?:not available|unavailable|not installed|missing)|"
+            r"requires? impersonation|no impersonate target",
+            re.I,
+        ),
+        "impersonation_missing",
+        "{platform} exige que yt-dlp imite un navigateur, et la bibliothèque nécessaire est absente "
+        "du serveur : installez-la (pip install -U curl_cffi), redémarrez l'application puis réessayez.",
+        True,
+        503,
     ),
     (
         re.compile(r"requested format is not available|no video formats found", re.I),
@@ -248,7 +282,7 @@ _RULES: list[tuple[re.Pattern[str], str, str, bool, int]] = [
     (
         re.compile(r"http error 429|too many requests|rate[- ]?limit", re.I),
         "rate_limited",
-        "YouTube limite temporairement les requêtes. Patientez quelques minutes puis réessayez.",
+        "{platform} limite temporairement les requêtes. Patientez quelques minutes puis réessayez.",
         True,
         429,
     ),
@@ -259,7 +293,7 @@ _RULES: list[tuple[re.Pattern[str], str, str, bool, int]] = [
             re.I,
         ),
         "extractor_outdated",
-        "yt-dlp n'a pas réussi à lire cette vidéo : YouTube a probablement changé. "
+        "yt-dlp n'a pas réussi à lire cette vidéo : {platform} a probablement changé. "
         "Mettez yt-dlp à jour (pip install -U yt-dlp) puis réessayez.",
         True,
         502,
@@ -274,7 +308,7 @@ _RULES: list[tuple[re.Pattern[str], str, str, bool, int]] = [
             re.I,
         ),
         "network",
-        "Erreur réseau : YouTube est injoignable ou la connexion a été coupée. "
+        "Erreur réseau : {platform} est injoignable ou la connexion a été coupée. "
         "Vérifiez votre connexion Internet puis réessayez.",
         True,
         502,
@@ -282,8 +316,12 @@ _RULES: list[tuple[re.Pattern[str], str, str, bool, int]] = [
 ]
 
 
-def classify_error(raw: object) -> AppError:
-    """Transforme une erreur brute (yt-dlp, système) en AppError exploitable."""
+def classify_error(raw: object, platform: str | None = None) -> AppError:
+    """Transforme une erreur brute (yt-dlp, système) en AppError exploitable.
+
+    `platform` : plateforme de la vidéo (clé de `core.platforms`) ; elle personnalise les messages
+    (« YouTube exige une connexion », « Facebook limite temporairement les requêtes »…)."""
+    label = platforms.get(platform).label
     text = clean_message(raw)
     if isinstance(raw, BaseException):
         detail = describe_exception(raw)
@@ -292,7 +330,9 @@ def classify_error(raw: object) -> AppError:
     for pattern, code, message, retryable, status in _RULES:
         if pattern.search(text):
             if code in _AUTH_MESSAGES:
-                message = f"{_AUTH_MESSAGES[code]} {_auth_hint()}"
+                message = f"{_AUTH_MESSAGES[code].format(platform=label)} {_auth_hint(platform)}"
+            else:
+                message = message.format(platform=label)
             return AppError(code, message, status=status, retryable=retryable, detail=detail)
     summary = f" Détail : {text}" if text else ""
     return AppError(
@@ -304,9 +344,9 @@ def classify_error(raw: object) -> AppError:
     )
 
 
-def classify_exception(exc: BaseException) -> AppError:
+def classify_exception(exc: BaseException, platform: str | None = None) -> AppError:
     """Comme `classify_error`, pour une exception : le texte de yt-dlp (`msg`) sert à classer,
     et le détail garde le type d'erreur et son texte complet."""
-    error = classify_error(getattr(exc, "msg", None) or exc)
+    error = classify_error(getattr(exc, "msg", None) or exc, platform)
     error.detail = describe_exception(exc)
     return error

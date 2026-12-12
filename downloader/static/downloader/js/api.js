@@ -52,6 +52,7 @@ export async function request(path, { method = "GET", body } = {}) {
 
 export const api = {
   status: () => request("/api/status/"),
+  platforms: () => request("/api/platforms/"),
   analyze: (url) => request("/api/analyze/", { method: "POST", body: { url } }),
   checkFilename: (payload) => request("/api/filename/", { method: "POST", body: payload }),
   startDownload: (payload) => request("/api/downloads/", { method: "POST", body: payload }),

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Agent local : lit les cookies YouTube d'un navigateur de CETTE machine et les envoie à un serveur YTMovie.
+"""Agent local : lit les cookies YouTube et Facebook d'un navigateur de CETTE machine et les envoie à un serveur YTMovie.
 
 Usage :
     python ytmovie_cookie_agent.py --server https://mon-serveur:8100 --browser firefox [--profile NOM]
@@ -19,7 +19,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-KEPT = ("youtube.com", "youtube-nocookie.com", "google.com", "googlevideo.com")
+# À garder identique à core.platforms.cookie_domains() (un test le vérifie) : ce script est autonome.
+KEPT = ("youtube.com", "youtube-nocookie.com", "google.com", "googlevideo.com", "facebook.com")
 
 
 def netscape(jar) -> str:
@@ -27,7 +28,7 @@ def netscape(jar) -> str:
     for c in jar:
         host = c.domain.lstrip(".").lower()
         if not any(host == d or host.endswith("." + d) for d in KEPT):
-            continue  # on n'envoie que ce qui sert à YouTube
+            continue  # on n'envoie que ce qui sert à YouTube ou Facebook
         http_only = c.has_nonstandard_attr("HttpOnly") if hasattr(c, "has_nonstandard_attr") else False
         lines.append("\t".join([
             ("#HttpOnly_" if http_only else "") + c.domain,

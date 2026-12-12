@@ -97,6 +97,8 @@ button, input, select { font: inherit; color: inherit; }
 .url-form input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
 .url-form input[aria-invalid="true"] { border-color: var(--danger); }
 .hint { color: var(--muted); font-size: .9rem; }
+.url-platform { margin: .35rem 0 0; font-size: .9rem; font-weight: 600; color: var(--success); }
+.url-platform[data-state="unknown"] { color: var(--warn); }
 .field-error { color: var(--danger); font-weight: 500; font-size: .95rem; }
 .status-list { list-style: none; display: flex; flex-wrap: wrap; gap: .5rem; padding: 0; margin: .2rem 0 0; }
 .status-list li { display: inline-flex; align-items: center; gap: .45rem; font-size: .82rem; color: var(--muted); background: var(--surface); border: 1px solid var(--border); border-radius: 999px; padding: .2rem .7rem; }

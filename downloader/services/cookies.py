@@ -1,5 +1,5 @@
-"""Gestion des cookies YouTube : choix automatique de la source, utilisation par yt-dlp,
-import, vérification et jetons d'import.
+"""Gestion des cookies (YouTube et Facebook) : choix automatique de la source, utilisation par
+yt-dlp, import, vérification et jetons d'import.
 
 Ordre de sélection en mode « automatique » (un choix explicite dans l'interface prime) :
   1. fichier indiqué par YTMOVIE_COOKIES_FILE ;
@@ -28,6 +28,8 @@ from django.conf import settings
 from django.core.cache import cache
 from django.db import DatabaseError
 from django.utils import timezone
+
+from core import platforms
 
 from ..errors import AppError, classify_exception
 from ..models import CookieAgentToken, CookieSettings
@@ -173,11 +175,14 @@ def _write_back(path: Path, original: str) -> None:
         log.warning("Cookies renouvelés non enregistrés (%s) ; la version importée est conservée.", type(exc).__name__)
 
 
-def run_with_cookies(action: Callable[[CookieSource], T], notes: list[str] | None = None) -> T:
+def run_with_cookies(
+    action: Callable[[CookieSource], T], notes: list[str] | None = None, platform: str | None = None
+) -> T:
     """Exécute `action(source)` avec la meilleure source disponible.
 
     Seule une source détectée automatiquement dont la LECTURE échoue est abandonnée au profit de
-    la suivante. Les autres erreurs (réseau, vidéo, connexion exigée) remontent telles quelles."""
+    la suivante. Les autres erreurs (réseau, vidéo, connexion exigée) remontent telles quelles.
+    `platform` : plateforme de la vidéo, pour adapter les messages d'erreur."""
     candidates = resolve_candidates()
     skipped: list[str] = []
     for index, source in enumerate(candidates):
@@ -185,7 +190,7 @@ def run_with_cookies(action: Callable[[CookieSource], T], notes: list[str] | Non
             with _prepared(source) as prepared:
                 result = action(prepared)
         except Exception as exc:
-            error = exc if isinstance(exc, AppError) else classify_exception(exc)
+            error = exc if isinstance(exc, AppError) else classify_exception(exc, platform)
             if source.skippable and error.code in COOKIE_LOAD_CODES and index < len(candidates) - 1:
                 skipped.append(f"{source.label} : {error.message}")
                 continue
@@ -211,15 +216,26 @@ def _record_failure(source: CookieSource, error: AppError) -> None:
         log.warning("Impossible d'enregistrer l'échec d'authentification.")
 
 
-def auth_failure_hint() -> str:
-    """Conseil adapté à la source utilisée quand YouTube exige une connexion."""
+def _imported_covers(platform: platforms.Platform) -> bool:
+    """Le fichier importé contient-il des cookies de cette plateforme ? (d'après sa description)"""
+    domains = CookieSettings.load().imported_summary.get("domains") or []
+    return platforms.covers_domains(platform, domains)
+
+
+def auth_failure_hint(platform: str | None = None) -> str:
+    """Conseil adapté à la source utilisée quand la plateforme exige une connexion."""
+    site = platforms.get(platform)
     source = primary_source()
     if source.kind == "none":
-        return ("Configurez des cookies : Paramètres > Cookies (importer un cookies.txt, choisir un navigateur, "
-                "extension) ou YTMOVIE_COOKIES_FILE / YTMOVIE_COOKIES_FROM_BROWSER dans .env, puis réessayez.")
-    return (f"Les cookies utilisés ({source.label}) sont peut-être expirés ou déconnectés de YouTube : "
-            "reconnectez-vous à YouTube dans le navigateur puis réimportez-les, ou choisissez une autre source "
-            "dans Paramètres > Cookies.")
+        return (f"Configurez des cookies {site.label} : Paramètres > Cookies (importer un cookies.txt exporté sur "
+                f"{site.site}, choisir un navigateur, extension) ou YTMOVIE_COOKIES_FILE / "
+                "YTMOVIE_COOKIES_FROM_BROWSER dans .env, puis réessayez.")
+    if source.kind == "imported" and not _imported_covers(site):
+        return (f"Le fichier de cookies importé ne contient aucun cookie {site.label} : exportez-les pendant que "
+                f"vous êtes connecté à {site.site}, puis réimportez-les dans Paramètres > Cookies.")
+    return (f"Les cookies utilisés ({source.label}) sont peut-être expirés ou déconnectés de {site.label} : "
+            f"reconnectez-vous à {site.label} dans le navigateur puis réimportez-les, ou choisissez une autre "
+            "source dans Paramètres > Cookies.")
 
 
 # ----------------------------------------------------------------------------- import et réglages
@@ -309,9 +325,10 @@ def _inspect(source: CookieSource) -> dict:
     except BaseException as exc:  # SystemExit de l'analyse des options comprise
         raise classify_exception(exc if isinstance(exc, Exception) else RuntimeError(str(exc))) from None
     kept = [c for c in jar if cookie_file.Cookie(c.domain.lstrip(".") or "x", False, "/", False, 0, "", "").is_kept()]
-    login = [c for c in kept if c.name in cookie_file.LOGIN_COOKIES]
-    return {"cookies": len(kept), "has_login": bool(login), "domains": sorted({c.domain.lstrip(".") for c in kept}),
-            "warnings": [] if login else ["Aucun cookie de session Google/YouTube : navigateur non connecté à YouTube."]}
+    logins = cookie_file.login_platforms((c.domain, c.name) for c in kept)
+    return {"cookies": len(kept), "has_login": bool(logins), "logins": logins,
+            "domains": sorted({c.domain.lstrip(".") for c in kept}),
+            "warnings": [] if logins else [f"Aucun cookie de session ({platforms.names()}) : navigateur non connecté."]}
 
 
 def _probe_login(source: CookieSource) -> bool | None:

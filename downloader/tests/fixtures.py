@@ -62,3 +62,35 @@ def make_info(**kwargs):
         "webpage_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "extractor": "youtube", "extractor_key": "Youtube",
     }
     return copy.deepcopy(info)
+
+
+def make_facebook_info(share_link: bool = False, progressive_only: bool = False, **kwargs):
+    """Fiche Facebook telle que la produit yt-dlp : DASH (vidéo seule + audio sans langue) et,
+    parfois, fichiers « tout-en-un » sans codec annoncé (`sd` sans hauteur, `hd` à 720)."""
+    info = {
+        "id": "1234567890123456", "title": "Vidéo Facebook d'exemple", "uploader": "Page d'exemple",
+        "duration": 95.4, "upload_date": "20240615", "view_count": 4321,
+        "thumbnail": "https://scontent.fcdg1-1.fna.fbcdn.net/v/t15.5256-10/example_n.jpg",
+        "subtitles": {"en": [{"url": "https://video.xx.fbcdn.net/captions.srt"}]},
+        "automatic_captions": {}, "live_status": "not_live", "is_live": False,
+        "extractor": "facebook", "extractor_key": "Facebook",
+        "webpage_url": "https://www.facebook.com/watch/?v=1234567890123456",
+    }
+    formats = [
+        {"format_id": "progressive_sd_src", "ext": "mp4", "url": "https://x.invalid/sd", "protocol": "https"},
+        {"format_id": "progressive_hd_src", "ext": "mp4", "url": "https://x.invalid/hd", "protocol": "https", "height": 720},
+    ]
+    if not progressive_only:
+        for fid, h, w in (("dash_360", 360, 640), ("dash_540", 540, 960), ("dash_720", 720, 1280), ("dash_1080", 1080, 1920)):
+            f = _video(fid, "mp4", "avc1.64001f", w, h, int(h * 0.05 * MB))
+            f.pop("filesize")
+            f["filesize_approx"] = int(h * 0.05 * MB)
+            formats.append(f)
+        audio = _audio("dash_audio", "m4a", "mp4a.40.2", None, 2 * MB)
+        audio.pop("language")
+        formats.append(audio)
+    info["formats"] = formats
+    if share_link:
+        info["webpage_url"] = "https://www.facebook.com/reel/1234567890123456"
+    info.update(kwargs)
+    return copy.deepcopy(info)

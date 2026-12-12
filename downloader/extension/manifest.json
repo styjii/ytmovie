@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
-  "name": "YTMovie : envoyer mes cookies YouTube",
-  "version": "1.0.0",
-  "description": "Envoie, sur demande et vers VOTRE serveur YTMovie uniquement, les cookies YouTube de ce navigateur.",
+  "name": "YTMovie : envoyer mes cookies YouTube et Facebook",
+  "version": "1.1.0",
+  "description": "Envoie, sur demande et vers VOTRE serveur YTMovie uniquement, les cookies YouTube et Facebook de ce navigateur.",
   "permissions": ["cookies", "storage"],
-  "host_permissions": ["https://*.youtube.com/*", "https://*.google.com/*"],
+  "host_permissions": ["https://*.youtube.com/*", "https://*.google.com/*", "https://*.facebook.com/*"],
   "optional_host_permissions": ["https://*/*", "http://*/*"],
   "action": { "default_popup": "popup.html", "default_title": "YTMovie : cookies" },
   "browser_specific_settings": { "gecko": { "id": "ytmovie-cookies@example.local", "strict_min_version": "128.0" } }

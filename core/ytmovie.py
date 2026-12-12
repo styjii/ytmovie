@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""YouTube Downloader multiplateforme : Windows, Linux et Xubuntu.
+"""Téléchargeur YouTube et Facebook multiplateforme : Windows, Linux et Xubuntu.
 
 Crée automatiquement .venv à côté du script et y installe yt-dlp.
 FFmpeg doit être installé séparément et accessible dans le PATH.
@@ -23,6 +23,11 @@ import venv
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+try:
+    from core import platforms
+except ImportError:  # lancé comme script (python core/ytmovie.py) : seul le dossier core/ est dans sys.path
+    import platforms  # type: ignore[no-redef]
 
 MIN_PYTHON = (3, 10)
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -557,11 +562,14 @@ def download_arguments(
     profile: str = DEFAULT_PROFILE,
     newline: bool = False,
     filename: str | None = None,
+    platform_key: str | None = None,
 ) -> list[str]:
     """Arguments yt-dlp du téléchargement, partagés par la CLI et l'application Django.
 
     `filename` : nom choisi, sans extension (déjà validé par `normalize_stem`). Sans lui,
     le modèle historique « Titre [ID].ext » de la CLI est conservé tel quel.
+    `platform_key` : plateforme de l'URL (voir `platforms`) ; elle règle les pauses entre
+    requêtes. Sans elle, ce sont les valeurs historiques (YouTube).
     """
     prof = PROFILES[profile]
     template = OUTPUT_TEMPLATE
@@ -578,10 +586,7 @@ def download_arguments(
         *(["--merge-output-format", prof.container] if prof.container else []),
         "-o",
         output,
-        "--sleep-requests",
-        "2",
-        "--sleep-subtitles",
-        "5",
+        *platforms.get(platform_key).pacing_args,
         "--retries",
         "10",
         "--fragment-retries",
@@ -597,7 +602,7 @@ def download_arguments(
 # --------------------------------------------------------------------------
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Télécharge une vidéo YouTube en MP4 (H.264/AAC) avec sous-titres SRT."
+        description="Télécharge une vidéo YouTube ou Facebook en MP4 (H.264/AAC) avec sous-titres SRT."
     )
     parser.add_argument(
         "url", nargs="?", help="URL de la vidéo (sinon demandée au lancement)"
@@ -613,7 +618,8 @@ def parse_args() -> argparse.Namespace:
         "--cookies-from-browser",
         metavar="NAVIGATEUR",
         help="lit les cookies d'un navigateur (firefox, chrome, chromium, brave, edge…) ; "
-        "utile si YouTube demande de confirmer que vous n'êtes pas un robot",
+        "utile si YouTube demande de confirmer que vous n'êtes pas un robot, ou si une vidéo "
+        "Facebook exige une connexion",
     )
     auth.add_argument(
         "--cookies",
@@ -641,10 +647,20 @@ def run_cli() -> None:
     download_dir = (
         args_cli.output.expanduser() if args_cli.output else default_download_dir()
     )
-    print("=" * 58 + "\n YouTube Downloader — MP4 compatible\n" + "=" * 58)
-    url = args_cli.url or ask("\nURL YouTube : ")
+    print("=" * 58 + f"\n Téléchargeur {platforms.names()} — MP4 compatible\n" + "=" * 58)
+    url = args_cli.url or ask(f"\nURL de la vidéo ({platforms.names()}) : ")
     if not url:
         raise SystemExit("URL vide.")
+    platform_key = None
+    site = platforms.detect(url)
+    if site:
+        platform_key = site.key
+        print(f"\nPlateforme détectée : {site.label}")
+    else:  # la CLI a toujours accepté n'importe quelle URL : on laisse yt-dlp trancher
+        print(
+            f"\nAttention : adresse non reconnue comme {platforms.names()} ; "
+            "yt-dlp va essayer quand même, avec les réglages par défaut."
+        )
     info = video_info(url)
     print(f"\nTitre : {info.get('title', 'Sans titre')}")
     quality = choose("Résolution maximale", QUALITIES, "480")
@@ -675,6 +691,7 @@ def run_cli() -> None:
         audio_lang,
         subtitle_args,
         newline=not sys.stdout.isatty(),
+        platform_key=platform_key,
     )
     print("\nTéléchargement en cours…\n")
     if run_ytdlp(cmd).returncode:

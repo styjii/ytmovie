@@ -55,7 +55,7 @@ function statusPanel(o) {
     parts.push(note(`Vérification du ${when(c.at)} : ${c.message}`, c.status === "logged_in" ? "" : c.status === "error" || c.status === "anonymous" ? "error" : "warn"));
   }
   const check = h("button", { type: "button", class: "btn btn--ghost", text: "Vérifier la lecture", onclick: (e) => guarded(e.currentTarget, async () => { await api.cookieCheck(false); await load(); }) });
-  const live = h("button", { type: "button", class: "btn btn--ghost", text: "Vérifier auprès de YouTube", onclick: (e) => guarded(e.currentTarget, async () => { await api.cookieCheck(true); await load(); }) });
+  const live = h("button", { type: "button", class: "btn btn--ghost", text: "Vérifier auprès de YouTube (vérification en ligne : YouTube seulement)", onclick: (e) => guarded(e.currentTarget, async () => { await api.cookieCheck(true); await load(); }) });
   parts.push(h("div", { class: "row" }, check, live));
   parts.push(note("« Vérifier la lecture » contrôle que les cookies sont lisibles et contiennent une session ; seule la vérification auprès de YouTube (ou un vrai téléchargement) montre si la session est acceptée."));
   return panel("Source utilisée", ...parts);
@@ -113,12 +113,12 @@ function sourcePanel(o) {
 
 function importPanel(o) {
   const imp = o.imported;
-  const parts = [note("Exportez vos cookies au format Netscape (cookies.txt) pendant que vous êtes sur youtube.com, avec une extension comme « Get cookies.txt LOCALLY ». Seuls les cookies YouTube/Google sont conservés, chiffrés sur le serveur.")];
+  const parts = [note("Exportez vos cookies au format Netscape (cookies.txt) pendant que vous êtes connecté sur youtube.com et/ou facebook.com, avec une extension comme « Get cookies.txt LOCALLY ». Un fichier contenant les deux sites convient. Seuls les cookies YouTube/Google et Facebook sont conservés, chiffrés sur le serveur.")];
   if (imp) {
     parts.push(h("ul", { class: "facts" },
       h("li", { text: `Importé le ${when(imp.at)} (${imp.via || "interface"})` }),
       h("li", { text: `${imp.cookies} cookie(s), domaines : ${(imp.domains || []).join(", ") || "—"}` }),
-      h("li", { text: imp.has_login ? `Session Google/YouTube présente${imp.login_expires_at ? ` (expire le ${when(imp.login_expires_at)})` : ""} : acceptation par YouTube non vérifiée` : "Aucune session connectée dans ce fichier" })));
+      h("li", { text: imp.has_login ? `Session présente (${(imp.logins || []).map((k) => (k === "facebook" ? "Facebook" : "Google/YouTube")).join(", ") || "Google/YouTube"})${imp.login_expires_at ? ` (expire le ${when(imp.login_expires_at)})` : ""} : acceptation par le site non vérifiée` : "Aucune session connectée dans ce fichier" })));
     (imp.warnings || []).forEach((w) => parts.push(note(w, "warn")));
   } else parts.push(note("Aucun fichier importé."));
   const file = h("input", { type: "file", id: "c-file", accept: ".txt,text/plain", "aria-label": "Fichier cookies.txt" });

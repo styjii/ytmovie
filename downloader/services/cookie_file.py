@@ -1,10 +1,11 @@
 """Lecture et validation d'un fichier de cookies au format Netscape (« cookies.txt »).
 
 Module sans dépendance à Django. Principes :
-- on ne garde que les cookies utiles à YouTube (minimisation) ;
+- on ne garde que les cookies utiles aux plateformes prises en charge (YouTube/Google, Facebook :
+  voir `core.platforms`), le reste est écarté (minimisation) ;
 - une erreur de format ou un fichier inutilisable est refusé, avec un message qui ne
   reprend jamais le contenu du fichier (seulement des numéros de lignes) ;
-- un fichier au format correct n'est PAS présenté comme valide auprès de YouTube : l'analyse
+- un fichier au format correct n'est PAS présenté comme valide auprès du site : l'analyse
   décrit ce qu'il contient (cookies de session présents, expirés), rien de plus.
 """
 
@@ -14,22 +15,33 @@ import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from typing import Iterable
+
+from core import platforms
 
 HEADER = "# Netscape HTTP Cookie File"
 HTTP_ONLY_PREFIX = "#HttpOnly_"
 MAX_LINE_BYTES = 8192
 MAX_COOKIES = 3000
 # Domaines conservés : le reste (autres sites présents dans l'export) est écarté avant stockage.
-KEPT_DOMAINS = ("youtube.com", "youtube-nocookie.com", "google.com", "googlevideo.com")
-# Cookies qui prouvent qu'une session Google est ouverte (leur présence n'est pas une preuve de validité).
-LOGIN_COOKIES = frozenset(
-    {
-        "SID", "HSID", "SSID", "APISID", "SAPISID", "LOGIN_INFO",
-        "__Secure-1PSID", "__Secure-3PSID", "__Secure-1PAPISID", "__Secure-3PAPISID",
-    }
-)
+KEPT_DOMAINS = platforms.cookie_domains()
+# Cookies qui prouvent qu'une session est ouverte (leur présence n'est pas une preuve de validité).
+LOGIN_COOKIES = platforms.login_cookie_names()
 _DOMAIN_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _BAD_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def login_platforms(cookies: Iterable[tuple[str, str]]) -> list[str]:
+    """Plateformes pour lesquelles des cookies de session sont présents.
+
+    `cookies` : couples (domaine, nom). Un cookie de session ne compte que pour la plateforme
+    dont il porte le domaine (un cookie « xs » de facebook.com n'ouvre pas de session YouTube)."""
+    pairs = [(d.lstrip(".").lower(), n) for d, n in cookies]
+    return [
+        p.key
+        for p in platforms.PLATFORMS.values()
+        if any(n in p.login_cookies and platforms.covers_domains(p, [d]) for d, n in pairs)
+    ]
 
 
 class CookieFileError(ValueError):
@@ -75,14 +87,15 @@ class Analysis:
     dropped: int = 0
     expired: int = 0
     domains: list[str] = field(default_factory=list)
-    has_login: bool = False
+    has_login: bool = False  # session ouverte sur au moins une plateforme
+    logins: list[str] = field(default_factory=list)  # clés des plateformes avec session (« youtube »…)
     login_expires_at: str | None = None
     warnings: list[str] = field(default_factory=list)
 
     def public(self) -> dict:
         return {
             "cookies": self.cookies, "dropped": self.dropped, "expired": self.expired,
-            "domains": self.domains, "has_login": self.has_login,
+            "domains": self.domains, "has_login": self.has_login, "logins": self.logins,
             "login_expires_at": self.login_expires_at, "warnings": self.warnings,
         }
 
@@ -167,17 +180,21 @@ def validate(text: str, now: float | None = None) -> Validated:
 
     kept = [c for c in parsed if c.is_kept()]
     if not kept:
+        # Le code « no_youtube » date de l'époque où seul YouTube était pris en charge : conservé.
+        sites = ", ".join(p.site for p in platforms.PLATFORMS.values())
         raise CookieFileError(
             "no_youtube",
-            "Aucun cookie youtube.com ou google.com dans ce fichier : il est inutilisable pour YouTube. "
-            "Exportez les cookies pendant que vous êtes sur youtube.com.",
+            f"Aucun cookie de {platforms.names()} dans ce fichier ({sites}, google.com) : il est "
+            f"inutilisable ici. Exportez les cookies pendant que vous êtes sur {sites.replace(', ', ' ou ')}.",
         )
     alive = [c for c in kept if not c.is_expired(now)]
     if not alive:
         raise CookieFileError(
-            "expired", "Tous les cookies YouTube de ce fichier ont expiré : reconnectez-vous à YouTube puis réexportez-les."
+            "expired", f"Tous les cookies {platforms.names()} de ce fichier ont expiré : reconnectez-vous "
+            "au site puis réexportez-les."
         )
 
+    logins = login_platforms((c.domain, c.name) for c in alive)
     login = [c for c in alive if c.name in LOGIN_COOKIES]
     expiries = [c.expires for c in login if c.expires]
     analysis = Analysis(
@@ -185,21 +202,23 @@ def validate(text: str, now: float | None = None) -> Validated:
         dropped=len(parsed) - len(kept),
         expired=len(kept) - len(alive),
         domains=sorted({c.domain.lstrip(".").lower() for c in alive}),
-        has_login=bool(login),
+        has_login=bool(logins),
+        logins=logins,
         login_expires_at=(
             datetime.fromtimestamp(min(expiries), timezone.utc).isoformat() if expiries else None
         ),
     )
-    if not login:
+    if not logins:
         analysis.warnings.append(
-            "Aucun cookie de session Google/YouTube : ce fichier correspond à un navigateur non connecté, "
-            "il ne suffira pas pour les vidéos réservées aux comptes connectés."
+            f"Aucun cookie de session ({platforms.names()}) : ce fichier correspond à un navigateur non "
+            "connecté, il ne suffira pas pour les vidéos réservées aux comptes connectés."
         )
     if analysis.expired:
         analysis.warnings.append(f"{analysis.expired} cookie(s) expiré(s) ont été ignorés.")
     if analysis.dropped:
         analysis.warnings.append(
-            f"{analysis.dropped} cookie(s) d'autres sites ont été écartés : seuls ceux de YouTube/Google sont conservés."
+            f"{analysis.dropped} cookie(s) d'autres sites ont été écartés : seuls ceux de "
+            f"{platforms.names()} (et Google) sont conservés."
         )
     lines = [HEADER, "# Fichier généré par YTMovie : ne pas modifier.", ""]
     lines += [c.line() for c in alive]

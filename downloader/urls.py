@@ -7,6 +7,7 @@ app_name = "downloader"
 urlpatterns = [
     path("", views.index, name="index"),
     path("api/status/", views.status, name="status"),
+    path("api/platforms/", views.supported_platforms, name="platforms"),
     path("api/analyze/", views.analyze, name="analyze"),
     path("api/filename/", views.check_filename, name="check-filename"),
     path("settings/cookies/", cookie_views.cookies_page, name="cookies"),

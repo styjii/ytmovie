@@ -1,6 +1,6 @@
 # YTMovie
 
-Téléchargeur YouTube multiplateforme (Windows, Linux, Xubuntu) avec deux interfaces qui partagent le même code de téléchargement :
+Téléchargeur **YouTube et Facebook** multiplateforme (Windows, Linux, Xubuntu) avec deux interfaces qui partagent le même code de téléchargement :
 
 - une **application web Django** : on colle une URL, la vidéo est analysée, on choisit résolution, format, langue audio et sous-titres, on confirme, puis on suit la progression réelle ;
 - la **ligne de commande interactive** d'origine (`core/ytmovie.py`), inchangée dans son fonctionnement.
@@ -21,7 +21,8 @@ Téléchargeur YouTube multiplateforme (Windows, Linux, Xubuntu) avec deux inter
 - [Architecture](#architecture)
 - [API JSON](#api-json)
 - [Sécurité](#sécurité)
-- [Cookies YouTube](#cookies-youtube)
+- [Plateformes prises en charge](#plateformes-prises-en-charge)
+- [Cookies YouTube et Facebook](#cookies-youtube-et-facebook)
 - [Tests](#tests)
 - [Ligne de commande (CLI)](#ligne-de-commande-cli)
 - [Mise à jour](#mise-à-jour)
@@ -62,7 +63,8 @@ Ouvrir ensuite <http://127.0.0.1:8000/>.
 | Python | 3.12 ou supérieur (exigé par Django 6.1) ; la CLI seule fonctionne dès 3.10 | Exécute l'application |
 | FFmpeg | toute version récente | Fusion audio/vidéo, conversion des sous-titres en SRT |
 | Node.js ou Deno (Bun, QuickJS acceptés) | Node.js 20+ recommandé | Permet à yt-dlp de déchiffrer les formats YouTube ; sans lui, des qualités manquent |
-| Connexion Internet | | Accès à YouTube |
+| Connexion Internet | | Accès à YouTube et à Facebook |
+| curl_cffi (déjà dans `requirements.txt`) | | Facebook l'exige pour certaines vidéos quand des cookies connectés sont utilisés |
 
 FFmpeg et le moteur JavaScript sont des logiciels externes : ils ne sont **pas** dans `requirements.txt`. L'application les détecte, affiche leur état sous le champ d'URL, et `python manage.py check` signale ce qui manque. Sans FFmpeg, les téléchargements sont refusés avec un message explicite.
 
@@ -85,7 +87,7 @@ Tous les paramètres sensibles ou propres à la machine sont dans `.env` (ignor�
 | `DJANGO_ALLOWED_HOSTS` | Hôtes autorisés, séparés par des virgules | `localhost,127.0.0.1,[::1]` |
 | `DJANGO_CSRF_TRUSTED_ORIGINS` | Origines autorisées pour les POST derrière un proxy ou en HTTPS | vide |
 | `YTMOVIE_DIR` | Dossier des vidéos et sous-titres (un chemin relatif part de la racine du projet) | dossier système, voir ci-dessous |
-| `YTMOVIE_COOKIES_FILE` | Fichier `cookies.txt` (format Netscape) pour la vérification anti-robot. Voir [Cookies YouTube](#cookies-youtube). | vide |
+| `YTMOVIE_COOKIES_FILE` | Fichier `cookies.txt` (format Netscape) pour la vérification anti-robot. Voir [Cookies YouTube et Facebook](#cookies-youtube-et-facebook). | vide |
 | `YTMOVIE_COOKIES_FROM_BROWSER` | Navigateur dont lire les cookies (`firefox`, `chrome`, `brave`, `edge`...). Incompatible avec `YTMOVIE_COOKIES_FILE`. | vide |
 | `YTMOVIE_MAX_CONCURRENT_DOWNLOADS` | Téléchargements simultanés autorisés | `2` |
 | `YTMOVIE_MODE` | `auto`, `local` ou `remote` : le serveur tourne-t-il sur votre machine ? (détection des navigateurs) | `auto` |
@@ -126,12 +128,12 @@ Les fichiers statiques sont servis par WhiteNoise, y compris avec `DJANGO_DEBUG=
 
 ## Utilisation de l'interface web
 
-1. **URL.** Coller l'adresse d'une vidéo YouTube (`watch`, `youtu.be`, `shorts`, `live`, `embed`). L'URL est validée côté serveur ; playlists, chaînes et directs sont refusés avec un message clair.
+1. **URL.** Coller l'adresse d'une vidéo YouTube ou Facebook (voir [Plateformes prises en charge](#plateformes-prises-en-charge)) : le site est reconnu automatiquement (« Facebook détecté » s'affiche sous le champ). L'URL est validée côté serveur ; playlists, chaînes, pages, profils et directs sont refusés avec un message précis.
 2. **Analyse.** Un indicateur de chargement s'affiche pendant la lecture des métadonnées par yt-dlp (`extract_info`, sans téléchargement). Sont présentés : miniature, titre, durée, chaîne, date, codecs, langues audio et sous-titres.
 3. **Choix.** Seules les options réellement disponibles sont proposées :
    - **Format et codec** : MP4 (H.264 + AAC), WebM (VP9 + Opus), MKV (AV1 + Opus) ou Automatique ; un codec absent de la vidéo n'apparaît pas.
    - **Résolution maximale** : liste des résolutions existantes pour le format choisi, avec une taille estimée. 480p par défaut, comme la CLI.
-   - **Langue audio** : français présélectionné s'il existe, sinon piste par défaut de YouTube.
+   - **Langue audio** : français présélectionné s'il existe, sinon piste par défaut de la plateforme (Facebook n'indique en général pas de langue audio).
    - **Sous-titres** : aucun, manuels, automatiques ou les deux, avec recherche et sélection par langue.
 4. **Nom du fichier.** Le champ « Nom du fichier » propose `Titre [ID]` (comme la CLI) ; il se modifie librement, l'extension (`.mp4`, `.mkv`, `.webm`) reste fixe et est ajoutée automatiquement. La longueur est limitée **en octets** selon le système de fichiers du serveur (255 sur ext4, 143 sur un dossier chiffré eCryptfs, moins une marge pour les fichiers temporaires de yt-dlp) : le compteur l'indique et la saisie est coupée à la limite. Avant la confirmation, le serveur renvoie le nom réellement retenu et signale tout ajustement (caractères interdits remplacés, extension retirée, nom raccourci) ; un nom déjà présent dans le dossier est refusé plutôt que d'écraser ou de réutiliser le fichier d'une autre vidéo.
 5. **Confirmation.** Une fenêtre récapitule les choix et le dossier de destination ; rien ne démarre avant le clic sur « Confirmer le téléchargement ».
@@ -151,11 +153,12 @@ ytmovie_multiplatform/
 ├── .env.example              # modèle de configuration (sans secret)
 ├── config/                   # réglages Django (lecture de .env), URLs, WSGI/ASGI
 ├── core/
+│   ├── platforms.py          # registre des plateformes (hôtes, cookies, miniatures, options yt-dlp)
 │   ├── ytmovie.py            # logique de téléchargement partagée + CLI
 │   ├── ytmovie.sh            # lanceur bash de la CLI
 │   └── test_ytmovie.py       # non-régression de la CLI
 └── downloader/               # application Django
-    ├── validators.py         # validation et normalisation des URL YouTube
+    ├── validators.py         # validation des URL : détection de la plateforme, un analyseur par site
     ├── errors.py             # erreurs classées, messages nettoyés des secrets
     ├── models.py             # VideoAnalysis (analyse) et DownloadJob (téléchargement)
     ├── views.py, urls.py     # page, API JSON, accès aux fichiers
@@ -179,7 +182,8 @@ ytmovie_multiplatform/
 | Méthode et chemin | Rôle |
 |---|---|
 | `GET /api/status/` | Prérequis du serveur (FFmpeg, moteur JS, dossier) |
-| `POST /api/analyze/` `{"url"}` | Valide l'URL, lit les métadonnées, renvoie les options disponibles et un `analysis_id` |
+| `GET /api/platforms/` | Plateformes prises en charge (clé, nom, hôtes, exemple) ; sert à la détection pendant la saisie |
+| `POST /api/analyze/` `{"url"}` | Valide l'URL, détecte la plateforme, lit les métadonnées, renvoie les options disponibles (dont `platform`) et un `analysis_id` |
 | `POST /api/filename/` `{"analysis_id", "filename"}` | Valide le nom choisi : renvoie `{"filename", "notes"}` (nom retenu et modifications) ou une erreur (`invalid_filename`, `file_exists`) |
 | `POST /api/downloads/` `{"analysis_id", "profile", "resolution", "audio_language", "subtitles": {"manual": [], "automatic": []}, "filename"}` | Après confirmation : valide les options contre l'analyse puis lance le téléchargement (201) ; si la vidéo est déjà en cours, renvoie la tâche existante (200) |
 | `GET /api/downloads/` | Téléchargements récents |
@@ -193,19 +197,33 @@ Les erreurs ont la forme `{"error": {"code", "message", "retryable", "detail"?}}
 
 ## Sécurité
 
-- **URL** : hôtes YouTube uniquement, schéma http(s), sans identifiants ni port personnalisé ; l'identifiant de la vidéo est extrait puis une URL canonique est reconstruite, seule transmise à yt-dlp. Cela écarte `file://`, les adresses internes et les paramètres de playlist.
+- **URL** : hôtes YouTube et Facebook uniquement (liste exacte dans `core/platforms.py`), schéma http(s), sans identifiants ni port personnalisé ; l'identifiant de la vidéo est extrait puis une URL canonique est reconstruite, seule transmise à yt-dlp. Cela écarte `file://`, les adresses internes et les paramètres de playlist.
 - **Options** : toute option (format, résolution, langue, sous-titre) absente de l'analyse de la vidéo est refusée côté serveur.
 - **Endpoints** : méthodes HTTP restreintes, protection CSRF avec réponses JSON, taille des requêtes limitée, analyses simultanées plafonnées, téléchargements simultanés plafonnés.
 - **Fichiers** : le chemin servi vient de la base, jamais de la requête, et doit rester dans `YTMOVIE_DIR`.
 - **Secrets** : clé, cookies et chemins privés ne sont jamais renvoyés ; les messages d'erreur de yt-dlp sont nettoyés.
-- **Navigateur** : Content Security Policy stricte (ressources locales et miniatures YouTube), aucun contenu externe, textes affichés sans HTML interprété.
-- **Authentification** : la page et l'API des cookies exigent un compte administrateur (voir [Cookies YouTube](#cookies-youtube)) ; le reste de l'outil, prévu pour un usage personnel, n'en a pas. Si le serveur est exposé à d'autres personnes, le placer derrière un proxy avec authentification ; ne pas laisser `DJANGO_DEBUG=True`.
+- **Navigateur** : Content Security Policy stricte (ressources locales et miniatures YouTube et Facebook, dérivées de `core/platforms.py`), aucun contenu externe, textes affichés sans HTML interprété.
+- **Authentification** : la page et l'API des cookies exigent un compte administrateur (voir [Cookies YouTube et Facebook](#cookies-youtube-et-facebook)) ; le reste de l'outil, prévu pour un usage personnel, n'en a pas. Si le serveur est exposé à d'autres personnes, le placer derrière un proxy avec authentification ; ne pas laisser `DJANGO_DEBUG=True`.
 
 yt-dlp est lancé avec `--ignore-config` : un `yt-dlp.conf` personnel n'est pas appliqué à l'application web (la CLI, elle, le prend en compte).
 
-## Cookies YouTube
+## Plateformes prises en charge
 
-Certaines vidéos (âge, vérification anti-robot, comptes connectés) exigent une session YouTube. La page **Cookies YouTube** (lien en haut de l'accueil, `/settings/cookies/`) montre la source utilisée et permet de la configurer. Les installations existantes continuent de fonctionner sans rien changer : `YTMOVIE_COOKIES_FILE` et `YTMOVIE_COOKIES_FROM_BROWSER` sont toujours lus.
+| | YouTube | Facebook |
+|---|---|---|
+| Adresses acceptées | `youtube.com/watch`, `youtu.be`, `shorts`, `live`, `embed`, `music.youtube.com` | `facebook.com/watch/?v=`, `/reel/ID`, `/PAGE/videos/ID`, `/video.php?v=`, `/share/v|r|p/…`, `fb.watch/…`, publications `/PAGE/posts/ID`, `/groups/…/permalink/ID`, `permalink.php` |
+| Refusées (message précis) | playlists, chaînes | pages, profils, groupes, listes et albums, photos, liens de redirection `l.facebook.com` |
+| Formats | MP4 (H.264+AAC), WebM (VP9+Opus), MKV (AV1+Opus), automatique, selon ce que la vidéo propose | idem : seuls les formats réellement présents sont proposés ; "automatique" si Facebook ne donne que des fichiers sans codec annoncé |
+| Langue audio | pistes détectées, français prioritaire | en général aucune indication : meilleure piste |
+| Sous-titres | manuels et automatiques | ceux que yt-dlp lit (langue parfois approximative) |
+| Pauses entre requêtes | historiques (2 s, 5 s pour les sous-titres) | 1 s |
+| Moteur JavaScript | utile | inutile |
+
+L'URL est toujours reconstruite sous une forme canonique avant d'être donnée à yt-dlp. Pour un lien court Facebook (`fb.watch`, `/share/…`), l'identifiant réel est lu par yt-dlp après l'analyse : c'est lui qui nomme le fichier (`Titre [ID].ext`). Ajouter un site que yt-dlp sait lire revient à ajouter une entrée dans `core/platforms.py` et son analyseur d'URL dans `downloader/validators.py`.
+
+## Cookies YouTube et Facebook
+
+Certaines vidéos (âge, vérification anti-robot, comptes connectés ; pour Facebook, vidéos d'un groupe, d'un profil restreint ou réservées aux connectés) exigent une session. La page **Cookies**  (lien en haut de l'accueil, `/settings/cookies/`) montre la source utilisée et permet de la configurer. Les installations existantes continuent de fonctionner sans rien changer : `YTMOVIE_COOKIES_FILE` et `YTMOVIE_COOKIES_FROM_BROWSER` sont toujours lus.
 
 ### Accès et sécurité
 
@@ -236,7 +254,7 @@ Pris en charge : tout ce que gère `--cookies-from-browser` de yt-dlp (Chrome, C
 
 ### Fichier cookies.txt importé
 
-Format Netscape, exporté depuis youtube.com avec une extension comme « Get cookies.txt LOCALLY ». Le fichier est refusé s'il est vide, binaire, non UTF-8, en JSON, mal formé (les numéros de lignes fautives sont indiqués, jamais leur contenu), sans cookie YouTube/Google ou entièrement expiré. Seuls les cookies YouTube/Google sont conservés. Un fichier valide **ne prouve pas** que YouTube accepte la session : la page l'indique (« non vérifiée ») ; le bouton « Vérifier auprès de YouTube » interroge YouTube (résultat « inconnu » possible si sa page change), et un vrai téléchargement fait foi.
+Format Netscape, exporté depuis youtube.com et/ou facebook.com (un seul fichier peut contenir les deux) avec une extension comme « Get cookies.txt LOCALLY ». Le fichier est refusé s'il est vide, binaire, non UTF-8, en JSON, mal formé (les numéros de lignes fautives sont indiqués, jamais leur contenu), sans cookie YouTube/Google/Facebook ou entièrement expiré. Seuls ces cookies sont conservés. La vérification en ligne ne concerne que YouTube ; pour Facebook, un vrai téléchargement fait foi. Un fichier valide **ne prouve pas** que YouTube accepte la session : la page l'indique (« non vérifiée ») ; le bouton « Vérifier auprès de YouTube » interroge YouTube (résultat « inconnu » possible si sa page change), et un vrai téléchargement fait foi.
 
 **Chiffrement au repos** : AES-256-GCM (pycryptodomex, déjà installé avec yt-dlp). La clé vient de `YTMOVIE_COOKIES_KEY` ou, à défaut, de `data/cookies.key` (droits 0600, créé au premier import). Sauvegardez la clé avec la base : sans elle, les cookies sont à réimporter. yt-dlp lit une copie déchiffrée temporaire (dossier 0700, écrasée puis supprimée à la fin) ; les cookies renouvelés par YouTube y sont récupérés et ré-enregistrés s'ils restent valides. « Supprimer » écrase puis efface le fichier (l'écrasement n'est pas garanti sur SSD, d'où le chiffrement). `data/` est dans `.gitignore`.
 
@@ -282,7 +300,7 @@ La CLI interactive est conservée. Elle produit des **MP4 en H.264 + AAC** avec 
 
 ```bash
 ./core/ytmovie.sh                          # mode interactif, l'URL est demandée
-./core/ytmovie.sh "https://youtu.be/XXXX"  # URL passée directement
+./core/ytmovie.sh "https://youtu.be/XXXX"  # URL passée directement (YouTube ou Facebook)
 ./core/ytmovie.sh "URL" -o ~/Videos/Cours  # dossier de destination
 ./core/ytmovie.sh "URL" --cookies-from-browser firefox
 ./core/ytmovie.sh "URL" --cookies cookies.txt
@@ -325,13 +343,19 @@ Redémarrer ensuite le serveur Django.
 
 **Téléchargement « interrompu »** : le serveur a été arrêté pendant le téléchargement. Utiliser « Réessayer » : les fichiers partiels sont repris.
 
+**Facebook : « exige une connexion » ou « Aucune vidéo n'a pu être lue »** : la vidéo n'est pas publique (groupe, profil restreint, âge). Si elle s'affiche dans votre navigateur connecté, configurer des cookies Facebook (page Cookies, ou `YTMOVIE_COOKIES_FROM_BROWSER`). Sinon mettre yt-dlp à jour : Facebook change souvent.
+
+**Facebook : `impersonate target … not available`** : `pip install -U curl_cffi` puis redémarrer.
+
+**Les miniatures Facebook ne s'affichent pas** : les adresses de miniatures Facebook expirent ; relancer l'analyse. Le téléchargement n'en dépend pas.
+
 **Une résolution ou une langue n'est pas proposée** : l'interface ne montre que ce que YouTube fournit pour cette vidéo, avec le moteur JavaScript disponible.
 
 **Le MP4 ne se lit pas sur un ancien lecteur** : choisir MP4 (H.264 + AAC), le plus compatible ; WebM et MKV demandent des lecteurs récents.
 
 ## Utilisation responsable
 
-Ne télécharger que des contenus que vous avez le droit de télécharger. Respectez le droit d'auteur, les conditions d'utilisation de YouTube et la législation de votre pays.
+Ne télécharger que des contenus que vous avez le droit de télécharger. Respectez le droit d'auteur, les conditions d'utilisation de YouTube et de Facebook et la législation de votre pays.
 
 ---
 

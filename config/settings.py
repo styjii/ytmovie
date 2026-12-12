@@ -14,6 +14,7 @@ import environ
 from django.core.exceptions import ImproperlyConfigured
 from django.utils.csp import CSP
 
+from core import platforms
 from core.ytmovie import default_download_dir
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -68,7 +69,8 @@ CSRF_FAILURE_VIEW = "downloader.views.csrf_failure"
 _download_dir = env.str("YTMOVIE_DIR", default="").strip()
 YTMOVIE_DIR = _absolute(_download_dir) if _download_dir else default_download_dir()
 
-# Cookies pour la vérification anti-robot de YouTube (au choix, jamais les deux).
+# Cookies pour la vérification anti-robot de YouTube et les vidéos Facebook réservées aux comptes
+# connectés (au choix, jamais les deux).
 # Ces valeurs ne sont jamais affichées dans l'interface ni renvoyées par l'API.
 _cookies_file = env.str("YTMOVIE_COOKIES_FILE", default="").strip()
 YTMOVIE_COOKIES_FILE = _absolute(_cookies_file) if _cookies_file else None
@@ -213,17 +215,14 @@ WHITENOISE_USE_FINDERS = True
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 
-# Content Security Policy : seules nos propres ressources et les miniatures YouTube.
-_YOUTUBE_IMAGES = [
-    "https://i.ytimg.com",
-    "https://*.ytimg.com",
-    "https://*.ggpht.com",
-]
+# Content Security Policy : seules nos propres ressources et les miniatures des plateformes
+# prises en charge (liste dans core/platforms.py : YouTube, Facebook).
+_PLATFORM_IMAGES = [f"https://*.{domain}" for domain in platforms.thumbnail_domains()]
 SECURE_CSP = {
     "default-src": [CSP.SELF],
     "script-src": [CSP.SELF],
     "style-src": [CSP.SELF],
-    "img-src": [CSP.SELF, "data:", *_YOUTUBE_IMAGES],
+    "img-src": [CSP.SELF, "data:", *_PLATFORM_IMAGES],
     "font-src": [CSP.SELF],
     "connect-src": [CSP.SELF],
     "base-uri": [CSP.SELF],

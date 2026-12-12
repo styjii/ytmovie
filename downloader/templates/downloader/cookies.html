@@ -1,7 +1,7 @@
 {% extends "downloader/base.html" %}
 {% load static %}
 
-{% block title %}YTMovie : cookies YouTube{% endblock %}
+{% block title %}YTMovie : cookies YouTube et Facebook{% endblock %}
 
 {% block body %}
 <header class="topbar">
@@ -18,8 +18,8 @@
 
 <main class="page" id="main">
   <section class="intro" aria-labelledby="c-title">
-    <h1 id="c-title">Cookies YouTube</h1>
-    <p class="intro__lead">Certaines vidéos (âge, anti-robot, comptes connectés) exigent une session YouTube. Choisissez ici d'où viennent les cookies. Ils ne sont jamais affichés ni journalisés.</p>
+    <h1 id="c-title">Cookies YouTube et Facebook</h1>
+    <p class="intro__lead">Certaines vidéos (âge, anti-robot, comptes connectés, vidéos Facebook non publiques) exigent une session YouTube ou Facebook. Choisissez ici d'où viennent les cookies, ils servent aux deux sites. Ils ne sont jamais affichés ni journalisés.</p>
     <p><a href="{% url 'downloader:index' %}">&larr; Retour aux téléchargements</a></p>
   </section>
 

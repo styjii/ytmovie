@@ -2,6 +2,11 @@ import uuid
 
 from django.db import models
 
+# Longueur maximale d'un identifiant de vidéo : 11 caractères pour YouTube, jusqu'à ~25 chiffres
+# (ou « pfbid… » pour une publication) pour Facebook.
+VIDEO_ID_MAX_LENGTH = 64
+PLATFORM_MAX_LENGTH = 20
+
 
 class VideoAnalysis(models.Model):
     """Résultat d'une analyse (extract_info, sans téléchargement).
@@ -11,7 +16,8 @@ class VideoAnalysis(models.Model):
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    video_id = models.CharField(max_length=11, db_index=True)
+    platform = models.CharField(max_length=PLATFORM_MAX_LENGTH, default="youtube", db_index=True)
+    video_id = models.CharField(max_length=VIDEO_ID_MAX_LENGTH, db_index=True)
     url = models.URLField(max_length=300, help_text="URL canonique transmise à yt-dlp.")
     title = models.CharField(max_length=300, blank=True)
     data = models.JSONField(help_text="Vidéo et options réellement disponibles.")
@@ -38,7 +44,8 @@ class DownloadJob(models.Model):
     ACTIVE_STATUSES = (Status.PENDING, Status.RUNNING)
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    video_id = models.CharField(max_length=11, db_index=True)
+    platform = models.CharField(max_length=PLATFORM_MAX_LENGTH, default="youtube", db_index=True)
+    video_id = models.CharField(max_length=VIDEO_ID_MAX_LENGTH, db_index=True)
     url = models.URLField(max_length=300)
     title = models.CharField(max_length=300, blank=True)
     channel = models.CharField(max_length=200, blank=True)
@@ -85,7 +92,7 @@ class DownloadJob(models.Model):
 
 
 class CookieSettings(models.Model):
-    """Réglages des cookies YouTube (une seule ligne). Aucun cookie n'est stocké ici :
+    """Réglages des cookies YouTube et Facebook (une seule ligne). Aucun cookie n'est stocké ici :
     le fichier importé est chiffré sur disque (cookie_store), la base ne garde que sa description."""
 
     class Mode(models.TextChoices):

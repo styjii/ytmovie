@@ -1,6 +1,7 @@
 """Analyse d'une vidéo : extraction des métadonnées puis description des options.
 
-`extract_video_info` interroge YouTube sans rien télécharger (`extract_info`).
+`extract_video_info` interroge la plateforme (YouTube, Facebook) sans rien télécharger
+(`extract_info`).
 `build_analysis` transforme la réponse de yt-dlp en une description des seules
 options réellement disponibles ; c'est aussi la référence qui sert à valider le
 choix de l'utilisateur au moment de confirmer le téléchargement.
@@ -9,10 +10,11 @@ choix de l'utilisateur au moment de confirmer le téléchargement.
 from __future__ import annotations
 
 import datetime as dt
+import re
 from typing import Any
 from urllib.parse import urlsplit
 
-from core import ytmovie
+from core import platforms, ytmovie
 
 from ..errors import AppError, classify_exception, clean_message
 from ..validators import ParsedVideoUrl
@@ -35,31 +37,42 @@ PROFILE_FAMILIES = {
     "webm": ("vp9", "opus"),
     "mkv": ("av1", "opus"),
 }
-THUMBNAIL_HOST_SUFFIXES = ("ytimg.com", "ggpht.com")
+VIDEO_ID_SAFE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+# Remarques propres à une plateforme, affichées avec l'analyse.
+PLATFORM_NOTES = {
+    "facebook": [
+        "Facebook ne précise pas toujours la langue des sous-titres ni des pistes audio : "
+        "celles indiquées sont celles que yt-dlp a pu lire.",
+    ],
+}
 UNSUPPORTED_LIVE_STATUSES = {"is_live", "is_upcoming", "post_live"}
 DEFAULT_MAX_HEIGHT = int(ytmovie.QUALITIES[1])  # défaut de la CLI : 480
 
 
 def extract_video_info(url: str) -> dict[str, Any]:
-    """Interroge YouTube avec yt-dlp (`extract_info`, sans téléchargement)."""
+    """Interroge la plateforme de l'URL avec yt-dlp (`extract_info`, sans téléchargement).
+
+    L'URL est l'URL canonique reconstruite par `validators` : la plateforme s'en déduit."""
     import yt_dlp
 
     from . import cookies
 
+    site = platforms.get(getattr(platforms.detect(url), "key", None))
+
     def run(source) -> dict[str, Any]:
-        opts, _logger = build_ydl_opts(["--no-playlist", "--skip-download"], source)
+        opts, _logger = build_ydl_opts(["--no-playlist", "--skip-download", *site.analysis_args], source)
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=False)
             if not info:
-                raise AppError("analysis_failed", "YouTube n'a renvoyé aucune information.", 502)
+                raise AppError("analysis_failed", f"{site.label} n'a renvoyé aucune information.", 502)
             return ydl.sanitize_info(info)
 
     try:
-        return cookies.run_with_cookies(run)
+        return cookies.run_with_cookies(run, platform=site.key)
     except AppError:
         raise
     except Exception as exc:  # yt-dlp, réseau, plantage d'un extracteur…
-        raise classify_exception(exc) from None
+        raise classify_exception(exc, site.key) from None
 
 
 def _int(value: Any) -> int | None:
@@ -82,7 +95,8 @@ def _resolution(fmt: dict[str, Any]) -> int:
     return min(width, height) if width else height
 
 
-def _safe_thumbnail(info: dict[str, Any], video_id: str) -> str:
+def _safe_thumbnail(info: dict[str, Any], video_id: str, site: platforms.Platform) -> str:
+    """Miniature de la plateforme (https, domaine connu) ; sinon celle que YouTube permet de déduire."""
     candidates = [info.get("thumbnail")]
     thumbs = [t for t in info.get("thumbnails") or [] if isinstance(t, dict)]
     thumbs.sort(key=lambda t: (_int(t.get("width")) or 0), reverse=True)
@@ -93,10 +107,29 @@ def _safe_thumbnail(info: dict[str, Any], video_id: str) -> str:
         parts = urlsplit(candidate)
         host = (parts.hostname or "").lower()
         if parts.scheme == "https" and any(
-            host == s or host.endswith("." + s) for s in THUMBNAIL_HOST_SUFFIXES
+            host == s or host.endswith("." + s) for s in site.thumbnail_domains
         ):
             return candidate
-    return f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
+    # Seul YouTube a une miniature prévisible ; ailleurs, l'interface n'affiche aucune image.
+    return f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg" if site.key == "youtube" else ""
+
+
+def _video_id(info: dict[str, Any], parsed: ParsedVideoUrl, site: platforms.Platform) -> str:
+    """Identifiant retenu. Un lien court ou de partage Facebook ne contient pas l'identifiant réel :
+    on prend celui que yt-dlp a lu, car c'est lui qui nomme les fichiers (« Titre [ID].ext »)."""
+    if site.key == "youtube":
+        return parsed.video_id
+    found = str(info.get("id") or "")
+    return found if VIDEO_ID_SAFE_RE.match(found) else parsed.video_id
+
+
+def _is_video_format(fmt: dict[str, Any], site: platforms.Platform) -> bool:
+    """Format qui porte une image. Facebook annonce parfois un fichier « tout-en-un » sans codec
+    (vcodec absent) : yt-dlp le sélectionne comme vidéo, on le propose donc aussi."""
+    vcodec = fmt.get("vcodec")
+    if vcodec == "none" or not _int(fmt.get("height")):
+        return False
+    return vcodec is not None or (site.muxed_without_codec and fmt.get("acodec") != "none")
 
 
 def _upload_date(value: Any) -> str | None:
@@ -152,10 +185,14 @@ def _resolutions(
 
 def build_analysis(info: dict[str, Any], parsed: ParsedVideoUrl) -> dict[str, Any]:
     """Décrit la vidéo et les options disponibles. Lève AppError si elle n'est pas téléchargeable."""
+    site = platforms.get(parsed.platform)
     if info.get("_type") == "playlist":
         raise AppError(
             "playlist_unsupported",
-            "Les playlists ne sont pas prises en charge : indiquez l'URL d'une vidéo.",
+            "Les playlists ne sont pas prises en charge : indiquez l'URL d'une vidéo."
+            if site.key == "youtube"
+            else f"Cette adresse {site.label} désigne plusieurs vidéos (publication, album ou liste) : "
+            "ouvrez celle que vous voulez et copiez son lien.",
         )
     if info.get("is_live") or info.get("live_status") in UNSUPPORTED_LIVE_STATUSES:
         raise AppError(
@@ -165,11 +202,7 @@ def build_analysis(info: dict[str, Any], parsed: ParsedVideoUrl) -> dict[str, An
         )
 
     formats = [f for f in info.get("formats") or [] if isinstance(f, dict) and not f.get("has_drm")]
-    videos = [
-        f
-        for f in formats
-        if f.get("vcodec") not in (None, "none") and _int(f.get("height"))
-    ]
+    videos = [f for f in formats if _is_video_format(f, site)]
     audios = [
         f
         for f in formats
@@ -230,15 +263,18 @@ def build_analysis(info: dict[str, Any], parsed: ParsedVideoUrl) -> dict[str, An
     default_manual = [e["code"] for e in manual_entries if e["code"].lower().startswith("fr")][:1]
 
     duration = _int(info.get("duration"))
+    video_id = _video_id(info, parsed, site)
     return {
+        "platform": {"key": site.key, "label": site.label},
+        "notes": PLATFORM_NOTES.get(site.key, []),
         "video": {
-            "id": parsed.video_id,
+            "id": video_id,
             "title": clean_message(info.get("title") or "Sans titre")[:300],
             "channel": clean_message(info.get("channel") or info.get("uploader") or "")[:200],
             "duration": duration,
             "upload_date": _upload_date(info.get("upload_date")),
             "view_count": _int(info.get("view_count")),
-            "thumbnail": _safe_thumbnail(info, parsed.video_id),
+            "thumbnail": _safe_thumbnail(info, video_id, site),
             "url": parsed.canonical_url,
         },
         "available": {

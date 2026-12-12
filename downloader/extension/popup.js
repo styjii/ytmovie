@@ -21,9 +21,9 @@ $("send").addEventListener("click", async () => {
     const granted = await api.permissions.request({ origins: [`${origin}/*`] });
     if (!granted) throw new Error("Autorisation refusée : l'extension ne contactera pas ce serveur.");
     await api.storage.local.set({ server: origin, token, insecure: $("insecure").checked });
-    const lists = await Promise.all(["youtube.com", "google.com"].map((domain) => api.cookies.getAll({ domain })));
+    const lists = await Promise.all(["youtube.com", "google.com", "facebook.com"].map((domain) => api.cookies.getAll({ domain })));
     const cookies = lists.flat();
-    if (!cookies.length) throw new Error("Aucun cookie YouTube/Google : ouvrez youtube.com, connectez-vous, puis réessayez.");
+    if (!cookies.length) throw new Error("Aucun cookie YouTube, Google ou Facebook : ouvrez youtube.com ou facebook.com, connectez-vous, puis réessayez.");
     const response = await fetch(`${origin}/api/cookies/agent-import/`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },

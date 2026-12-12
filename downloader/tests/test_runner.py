@@ -189,3 +189,32 @@ class FullJourneyTests(RunnerTestCase):
             # 5. historique
             listing = call("get", "/api/downloads/").json()["jobs"]
             self.assertEqual([j["status"] for j in listing], ["done"])
+
+
+class FacebookRunJobTests(RunnerTestCase):
+    """Un vrai téléchargement yt-dlp d'une tâche Facebook (canal HTTP local à la place de facebook.com)."""
+
+    def test_facebook_job_downloads_with_a_long_numeric_id_and_the_facebook_arguments(self):
+        fb_id = "1234567890123456"
+        with LocalMediaServer() as server:
+            job = DownloadJob.objects.create(
+                platform="facebook", video_id=fb_id, url=server.url(), title="Vidéo Facebook",
+                options=OPTIONS.to_json(),
+            )
+            result = runner.run_job(job.id)
+        self.assertEqual(result.status, "done", result.error_message)
+        self.assertEqual(len(result.files), 1)
+        self.assertEqual((self.dir / result.files[0]["name"]).read_bytes(), PAYLOAD)
+        self.assertRegex(result.files[0]["name"], r"^.+ \[.+\]\.mp4$")
+
+    def test_facebook_failure_is_reported_with_facebook_wording(self):
+        with LocalMediaServer() as server:
+            job = DownloadJob.objects.create(
+                platform="facebook", video_id="1234567890123456", url=server.url("/boom.mp4"),
+                title="Essai", options=OPTIONS.to_json(),
+            )
+            result = runner.run_job(job.id)
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.error_code, "network")
+        self.assertIn("Facebook", result.error_message)
+        self.assertNotIn("YouTube", result.error_message)

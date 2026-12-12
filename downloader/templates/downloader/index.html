@@ -1,7 +1,7 @@
 {% extends "downloader/base.html" %}
 {% load static %}
 
-{% block title %}YTMovie : télécharger une vidéo YouTube{% endblock %}
+{% block title %}YTMovie : télécharger une vidéo YouTube ou Facebook{% endblock %}
 
 {% block body %}
 <a class="skip-link" href="#url">Aller au formulaire</a>
@@ -12,7 +12,7 @@
     <span class="brand__name">YTMovie</span>
   </a>
 
-  <a class="mini" href="{% url 'downloader:cookies' %}">Cookies YouTube</a>
+  <a class="mini" href="{% url 'downloader:cookies' %}">Cookies</a>
   <div class="theme-switch" role="radiogroup" aria-label="Thème de l'interface" id="theme-switch">
     <button type="button" role="radio" aria-checked="false" data-theme-choice="dark"><span class="swatch swatch--dark" aria-hidden="true"></span>Dark</button>
     <button type="button" role="radio" aria-checked="false" data-theme-choice="light"><span class="swatch swatch--light" aria-hidden="true"></span>Light</button>
@@ -23,19 +23,20 @@
 <main class="page" id="main">
   <section class="intro" aria-labelledby="intro-title">
     <h1 id="intro-title">Quelle vidéo voulez-vous enregistrer ?</h1>
-    <p class="intro__lead">Collez le lien : on analyse la vidéo, vous choisissez la qualité, la langue et les sous-titres, puis vous confirmez.</p>
+    <p class="intro__lead">Collez le lien d'une vidéo YouTube ou Facebook : on reconnaît le site, on analyse la vidéo, vous choisissez la qualité, la langue et les sous-titres, puis vous confirmez.</p>
 
     <form class="url-form" id="url-form" novalidate>
-      <label class="sr-only" for="url">Adresse de la vidéo YouTube</label>
+      <label class="sr-only" for="url">Adresse de la vidéo (YouTube ou Facebook)</label>
       <input id="url" name="url" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"
-             placeholder="https://www.youtube.com/watch?v=..." aria-describedby="url-hint url-error" required>
+             placeholder="Lien YouTube ou Facebook : https://..." aria-describedby="url-platform url-hint url-error" required>
       <button class="btn btn--primary" type="submit" id="analyze-btn">
         <span class="btn__label">Analyser le lien</span>
         <span class="spinner" aria-hidden="true"></span>
       </button>
     </form>
     <div class="field-error error-box" id="url-error" role="alert" hidden></div>
-    <p class="hint" id="url-hint">Une vidéo à la fois. Les playlists et les directs ne sont pas pris en charge.</p>
+    <p class="url-platform" id="url-platform" aria-live="polite" hidden></p>
+    <p class="hint" id="url-hint">Une vidéo à la fois (YouTube : youtube.com, youtu.be ; Facebook : facebook.com, fb.watch). Les playlists, pages, profils et directs ne sont pas pris en charge.</p>
 
     <ul class="status-list" id="status-list" aria-label="État du serveur" hidden></ul>
   </section>
@@ -60,6 +61,7 @@
         <h2 id="video-title"></h2>
         <dl class="video-meta" id="video-meta"></dl>
         <ul class="chips" id="video-chips" aria-label="Formats disponibles"></ul>
+        <ul class="name-notes" id="platform-notes" hidden></ul>
       </div>
     </article>
 

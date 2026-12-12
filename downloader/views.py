@@ -21,7 +21,7 @@ from django.utils import timezone
 from django.views.csrf import csrf_failure as default_csrf_failure
 from django.views.decorators.http import require_GET
 
-from core import ytmovie
+from core import platforms, ytmovie
 
 from .errors import AppError, describe_exception
 from .models import DownloadJob, VideoAnalysis
@@ -30,7 +30,7 @@ from .services import naming, runner
 from .services.files import resolve_download_file
 from .services.options import DownloadOptions, parse_download_request, parse_filename
 from .services.system import system_status
-from .validators import parse_youtube_url
+from .validators import parse_media_url
 
 log = logging.getLogger("ytmovie")
 
@@ -157,8 +157,10 @@ def job_payload(job: DownloadJob) -> dict:
             "detail": job.error_detail,
             "retryable": job.retryable,
         }
+    site = platforms.get(job.platform)
     return {
         "id": str(job.id),
+        "platform": {"key": site.key, "label": site.label},
         "status": job.status,
         "phase": job.phase,
         "active": job.is_active,
@@ -212,10 +214,18 @@ def status(request: HttpRequest) -> JsonResponse:
     return JsonResponse(system_status())
 
 
+@api("GET")
+def supported_platforms(request: HttpRequest) -> JsonResponse:
+    """Plateformes prises en charge (nom, hôtes, exemple) : l'interface s'en sert pour reconnaître
+    la plateforme au fil de la saisie, sans dupliquer la liste. Le serveur reste seul juge."""
+    return JsonResponse({"platforms": platforms.public_list()})
+
+
 @api("POST")
 def analyze(request: HttpRequest) -> JsonResponse:
-    """Étape 1 : valider l'URL puis lire les métadonnées, sans rien télécharger."""
-    parsed = parse_youtube_url(read_json(request).get("url"))
+    """Étape 1 : valider l'URL (YouTube ou Facebook, détecté d'après l'adresse) puis lire les
+    métadonnées, sans rien télécharger."""
+    parsed = parse_media_url(read_json(request).get("url"))
     if not _analysis_slots.acquire(blocking=False):
         raise AppError(
             "busy", "Plusieurs analyses sont en cours : réessayez dans un instant.", 429, True
@@ -228,7 +238,8 @@ def analyze(request: HttpRequest) -> JsonResponse:
     data["filename"] = naming.name_info(data["video"])
     purge_old_analyses()
     record = VideoAnalysis.objects.create(
-        video_id=parsed.video_id,
+        platform=parsed.platform,
+        video_id=data["video"]["id"],  # identifiant réel : celui de yt-dlp pour un lien court Facebook
         url=parsed.canonical_url,
         title=data["video"]["title"],
         data=data,
