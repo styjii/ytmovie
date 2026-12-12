@@ -22,11 +22,11 @@ from django.conf import settings
 from django.db import connections
 from django.utils import timezone
 
-from core import ytmovie
+from core import mediacheck, platforms, ytmovie
 
 from ..errors import AppError, classify_error, classify_exception, clean_message, describe_exception
 from ..models import DownloadJob, VideoAnalysis
-from .files import collect_files
+from .files import collect_files, file_entry, resolve_download_file
 from .options import DownloadOptions
 from . import cookies
 from .ytdlp import build_ydl_opts
@@ -200,6 +200,60 @@ def result_warnings(logger: Any, options: DownloadOptions, files: list[dict[str,
     return warnings[:MAX_WARNINGS]
 
 
+def _ensure_mp4(
+    job_id: Any, files: list[dict[str, Any]], cancel: threading.Event | None
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Vérifie chaque vidéo téléchargée et la convertit en MP4 (H.264 + AAC) si elle ne l'est pas.
+
+    Renvoie les fichiers à jour (le nom change si l'extension change) et les remarques à montrer.
+    Sans ffprobe, la vérification est impossible : le fichier est conservé et on le dit."""
+    import yt_dlp
+
+    notes: list[str] = []
+    result: list[dict[str, Any]] = []
+    last_flush = 0.0
+
+    def start(_problems: list[str]) -> None:
+        DownloadJob.objects.filter(pk=job_id, status=Status.RUNNING).update(
+            phase="converting", progress=0, speed=None, eta=None
+        )
+
+    def progress(percent: float) -> None:
+        nonlocal last_flush
+        now = time.monotonic()
+        if now - last_flush >= PROGRESS_THROTTLE_SECONDS:
+            last_flush = now
+            DownloadJob.objects.filter(pk=job_id, status=Status.RUNNING).update(
+                phase="converting", progress=round(percent, 1)
+            )
+
+    for entry in files:
+        path = resolve_download_file(entry["name"]) if entry["kind"] == "video" else None
+        if path is None:
+            result.append(entry)
+            continue
+        try:
+            outcome = mediacheck.ensure_mp4(path, progress, cancel, start)
+        except mediacheck.MediaCancelled:
+            raise yt_dlp.utils.DownloadCancelled() from None
+        except mediacheck.MediaToolMissing as exc:
+            notes.append(f"Compatibilité du fichier non vérifiée : {exc}")
+            result.append(entry)
+            continue
+        except mediacheck.MediaError as exc:
+            raise AppError(
+                "conversion_failed",
+                f"{exc} Le fichier téléchargé est resté tel quel dans le dossier de destination : "
+                f"« {entry['name']} ».",
+                status=500,
+                retryable=True,
+                detail=exc.detail,
+            ) from exc
+        notes.extend(outcome.notes)
+        result.append(file_entry(outcome.path) or entry)
+    return result, notes
+
+
 def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
     """Exécute la tâche jusqu'au bout (synchrone) et enregistre le résultat. Ne lève jamais."""
     import yt_dlp
@@ -224,6 +278,12 @@ def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
         )
         download_dir = settings.YTMOVIE_DIR
         ytmovie.check_destination(download_dir)
+        filename = options.filename
+        if filename is None:  # tâche ancienne, sans nom choisi : nom original, sans identifiant
+            limit = ytmovie.stem_limit(download_dir)
+            filename = ytmovie.free_stem(
+                download_dir, ytmovie.suggest_stem(job.title or "video", limit), limit
+            )
         args = ytmovie.download_arguments(
             job.url,
             download_dir,
@@ -233,7 +293,7 @@ def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
                 list(options.manual_subtitles), list(options.auto_subtitles)
             ),
             profile=options.profile,
-            filename=options.filename,
+            filename=filename,
             platform_key=platform,
         )
 
@@ -246,7 +306,7 @@ def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
                 return ydl.sanitize_info(ydl.extract_info(job.url, download=True)), logger
 
         info, logger = cookies.run_with_cookies(run, cookie_notes, platform)
-        files = collect_files(info or {}, job.video_id, started, options.filename)
+        files = collect_files(info or {}, job.video_id, started, filename)
         if not files:
             if logger.lines:  # yt-dlp a signalé la cause sans lever d'exception
                 raise classify_error(" ".join(logger.lines[-3:]), platform)
@@ -257,6 +317,9 @@ def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
                 retryable=True,
                 detail="yt-dlp n'a signalé ni fichier ni erreur.",
             )
+        conversion_notes: list[str] = []
+        if platforms.get(platform).ensure_mp4 and options.profile == "mp4":
+            files, conversion_notes = _ensure_mp4(job_id, files, cancel)
         total = sum(f["size"] for f in files if f["kind"] == "video") or None
         _finish(
             job_id,
@@ -268,7 +331,7 @@ def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
             speed=None,
             eta=None,
             files=files,
-            warnings=[*cookie_notes, *result_warnings(logger, options, files)][:MAX_WARNINGS],
+            warnings=[*cookie_notes, *conversion_notes, *result_warnings(logger, options, files)][:MAX_WARNINGS],
         )
     except yt_dlp.utils.DownloadCancelled:
         _finish(job_id, status=Status.CANCELLED, phase="", speed=None, eta=None, retryable=True)
@@ -374,8 +437,8 @@ def create_job(analysis: VideoAnalysis, options: DownloadOptions) -> tuple[Downl
         for job in running:
             if (job.platform, job.video_id) == (analysis.platform, analysis.video_id):
                 return job, False
+        _check_capacity(running)  # inutile de parler du nom si le téléchargement ne peut pas démarrer
         _check_name_unused(running, options.filename)
-        _check_capacity(running)
         job = DownloadJob.objects.create(
             platform=analysis.platform,
             video_id=analysis.video_id,

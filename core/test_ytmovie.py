@@ -58,7 +58,7 @@ class CommandTests(TestCase):
             cmd,
             [
                 "--no-playlist", "--windows-filenames", "-f", ytmovie.format_selector("720", "fr"),
-                "--merge-output-format", "mp4", "-o", str(out / "%(title)s [%(id)s].%(ext)s"),
+                "--merge-output-format", "mp4", "-o", str(out / "%(title)s.%(ext)s"),
                 "--sleep-requests", "2", "--sleep-subtitles", "5", "--retries", "10",
                 "--fragment-retries", "10", "--newline", "https://youtu.be/x",
             ],
@@ -128,9 +128,9 @@ class EnvironmentTests(TestCase):
 
 
 class FilenameTests(TestCase):
-    def test_default_template_is_unchanged_but_percent_in_dir_is_escaped(self):
+    def test_default_template_has_no_id_and_percent_in_dir_is_escaped(self):
         cmd = ytmovie.download_arguments("u", Path("/tmp/100%"), 480, None, [])
-        self.assertEqual(cmd[cmd.index("-o") + 1], "/tmp/100%%/%(title)s [%(id)s].%(ext)s")
+        self.assertEqual(cmd[cmd.index("-o") + 1], "/tmp/100%%/%(title)s.%(ext)s")
 
     def test_chosen_name_keeps_the_extension_placeholder_and_escapes_percent(self):
         cmd = ytmovie.download_arguments("u", Path("/tmp/dl"), 480, None, [], filename="50% %(title)s")
@@ -159,11 +159,12 @@ class FilenameTests(TestCase):
             result.stem.encode("utf-8")  # jamais de demi-caractère
         self.assertEqual(ytmovie.fit_stem("abc def.x", 8), "abc def")  # pas de point ni d'espace final
 
-    def test_suggestion_keeps_the_id_and_fits(self):
-        stem = ytmovie.suggest_stem("T" * 900, "dQw4w9WgXcQ", 143 - ytmovie.NAME_OVERHEAD)
-        self.assertTrue(stem.endswith(" [dQw4w9WgXcQ]"))
-        self.assertLessEqual(len(stem.encode()), 143 - ytmovie.NAME_OVERHEAD)
-        self.assertEqual(ytmovie.suggest_stem("Court", "dQw4w9WgXcQ", 200), "Court [dQw4w9WgXcQ]")
+    def test_suggestion_is_the_original_title_without_id_and_fits(self):
+        stem = ytmovie.suggest_stem("T" * 900, 143 - ytmovie.NAME_OVERHEAD)
+        self.assertEqual(stem, "T" * (143 - ytmovie.NAME_OVERHEAD))
+        self.assertEqual(ytmovie.suggest_stem("Court", 200), "Court")
+        self.assertEqual(ytmovie.suggest_stem("Mon: film?", 200), "Mon - film")  # caractères interdits retirés
+        self.assertEqual(ytmovie.suggest_stem("", 200), "video")
 
     def test_limit_follows_the_filesystem(self):
         with mock.patch("os.pathconf", return_value=143):  # eCryptfs
@@ -172,3 +173,35 @@ class FilenameTests(TestCase):
             self.assertEqual(ytmovie.stem_limit(Path("/tmp")), 255 - ytmovie.NAME_OVERHEAD)
         with mock.patch("os.pathconf", return_value=50), self.assertRaises(ytmovie.FilenameError):
             ytmovie.stem_limit(Path("/tmp"))
+
+class FreeNameTests(TestCase):
+    def setUp(self):
+        import tempfile
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, self.tmp, True)
+
+    def test_files_with_stem_matches_only_its_own_files(self):
+        for name in ("Film.mp4", "Film.fr.srt", "Film.f137.mp4.part", "Film 2.mp4", "Films.mp4", "Autre.mp4"):
+            (self.tmp / name).write_bytes(b"x")
+        self.assertEqual(ytmovie.files_with_stem(self.tmp, "Film"), ["Film.f137.mp4.part", "Film.fr.srt", "Film.mp4"])
+        self.assertEqual(ytmovie.files_with_stem(self.tmp / "absent", "Film"), [])
+
+    def test_free_stem_numbers_duplicates_instead_of_overwriting(self):
+        self.assertEqual(ytmovie.free_stem(self.tmp, "Film", 200), "Film")
+        (self.tmp / "Film.mp4").write_bytes(b"x")
+        self.assertEqual(ytmovie.free_stem(self.tmp, "Film", 200), "Film (2)")
+        (self.tmp / "Film (2).webm").write_bytes(b"x")
+        self.assertEqual(ytmovie.free_stem(self.tmp, "Film", 200), "Film (3)")
+
+    def test_free_stem_stays_within_the_limit(self):
+        (self.tmp / ("T" * 20 + ".mp4")).write_bytes(b"x")
+        stem = ytmovie.free_stem(self.tmp, "T" * 20, 20)
+        self.assertEqual(stem, "T" * 16 + " (2)")
+        self.assertLessEqual(len(stem), 20)
+
+    def test_cli_name_is_the_original_title_and_can_be_changed(self):
+        (self.tmp / "Mon film.mp4").write_bytes(b"x")
+        self.assertEqual(ytmovie.choose_stem(self.tmp, "Mon film", ""), "Mon film (2)")
+        self.assertEqual(ytmovie.choose_stem(self.tmp, "Mon film", "Cours: partie 1.mp4"), "Cours - partie 1")
+        with self.assertRaises(SystemExit):  # nom choisi déjà pris : refusé, jamais écrasé
+            ytmovie.choose_stem(self.tmp, "Mon film", "Mon film")

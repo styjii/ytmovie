@@ -12,7 +12,7 @@ const PROFILE_NOTES = {
 };
 const PHASES = {
   starting: "Préparation", video: "Téléchargement de la vidéo", audio: "Téléchargement de l'audio",
-  media: "Téléchargement", subtitles: "Téléchargement des sous-titres", processing: "Assemblage et conversion",
+  media: "Téléchargement", subtitles: "Téléchargement des sous-titres", processing: "Assemblage et conversion", converting: "Conversion en MP4 (H.264 + AAC)",
   cancelling: "Annulation en cours",
 };
 const STATUS_LABELS = { pending: "En attente", running: "En cours", done: "Terminé", failed: "Échec", cancelled: "Annulé" };

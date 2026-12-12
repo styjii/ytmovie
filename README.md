@@ -135,7 +135,7 @@ Les fichiers statiques sont servis par WhiteNoise, y compris avec `DJANGO_DEBUG=
    - **Résolution maximale** : liste des résolutions existantes pour le format choisi, avec une taille estimée. 480p par défaut, comme la CLI.
    - **Langue audio** : français présélectionné s'il existe, sinon piste par défaut de la plateforme (Facebook n'indique en général pas de langue audio).
    - **Sous-titres** : aucun, manuels, automatiques ou les deux, avec recherche et sélection par langue.
-4. **Nom du fichier.** Le champ « Nom du fichier » propose `Titre [ID]` (comme la CLI) ; il se modifie librement, l'extension (`.mp4`, `.mkv`, `.webm`) reste fixe et est ajoutée automatiquement. La longueur est limitée **en octets** selon le système de fichiers du serveur (255 sur ext4, 143 sur un dossier chiffré eCryptfs, moins une marge pour les fichiers temporaires de yt-dlp) : le compteur l'indique et la saisie est coupée à la limite. Avant la confirmation, le serveur renvoie le nom réellement retenu et signale tout ajustement (caractères interdits remplacés, extension retirée, nom raccourci) ; un nom déjà présent dans le dossier est refusé plutôt que d'écraser ou de réutiliser le fichier d'une autre vidéo.
+4. **Nom du fichier.** Le champ « Nom du fichier » propose le **titre original de la vidéo, sans identifiant** (caractères interdits retirés ; `Titre (2)` si un fichier porte déjà ce nom, pour ne jamais écraser une autre vidéo) ; il se modifie librement, l'extension (`.mp4`, `.mkv`, `.webm`) reste fixe et est ajoutée automatiquement. La longueur est limitée **en octets** selon le système de fichiers du serveur (255 sur ext4, 143 sur un dossier chiffré eCryptfs, moins une marge pour les fichiers temporaires de yt-dlp) : le compteur l'indique et la saisie est coupée à la limite. Avant la confirmation, le serveur renvoie le nom réellement retenu et signale tout ajustement (caractères interdits remplacés, extension retirée, nom raccourci) ; un nom déjà présent dans le dossier est refusé plutôt que d'écraser ou de réutiliser le fichier d'une autre vidéo.
 5. **Confirmation.** Une fenêtre récapitule les choix et le dossier de destination ; rien ne démarre avant le clic sur « Confirmer le téléchargement ».
 6. **Téléchargement.** Barre de progression en bande de film (pourcentage réel, volume, vitesse, temps restant), annulation possible, nouvelle tentative en cas d'échec réseau, lien vers chaque fichier terminé. Une même vidéo ne peut pas être lancée deux fois en parallèle.
 7. **Historique.** Les téléchargements récents restent accessibles sous le formulaire.
@@ -218,8 +218,13 @@ yt-dlp est lancé avec `--ignore-config` : un `yt-dlp.conf` personnel n'est pas 
 | Sous-titres | manuels et automatiques | ceux que yt-dlp lit (langue parfois approximative) |
 | Pauses entre requêtes | historiques (2 s, 5 s pour les sous-titres) | 1 s |
 | Moteur JavaScript | utile | inutile |
+| Format privilégié | MP4 (H.264 + AAC) s'il existe, sinon repli yt-dlp | MP4 (H.264 + AAC) **toujours proposé et par défaut** ; fichier vérifié après le téléchargement, converti si nécessaire |
 
-L'URL est toujours reconstruite sous une forme canonique avant d'être donnée à yt-dlp. Pour un lien court Facebook (`fb.watch`, `/share/…`), l'identifiant réel est lu par yt-dlp après l'analyse : c'est lui qui nomme le fichier (`Titre [ID].ext`). Ajouter un site que yt-dlp sait lire revient à ajouter une entrée dans `core/platforms.py` et son analyseur d'URL dans `downloader/validators.py`.
+L'URL est toujours reconstruite sous une forme canonique avant d'être donnée à yt-dlp. Pour un lien court Facebook (`fb.watch`, `/share/…`), l'identifiant réel est lu par yt-dlp après l'analyse : il sert à retrouver les fichiers produits, mais n'apparaît pas dans leur nom. Ajouter un site que yt-dlp sait lire revient à ajouter une entrée dans `core/platforms.py` et son analyseur d'URL dans `downloader/validators.py`.
+
+### Compatibilité des fichiers Facebook (MP4 H.264 + AAC)
+
+Après chaque téléchargement Facebook en MP4, `ffprobe` contrôle le fichier : conteneur MP4, vidéo H.264 en 8 bits 4:2:0 (les variantes 10 bits et 4:4:4 ne passent pas partout), audio AAC (ou absent), index placé au début. Ce qui est déjà conforme n'est pas touché. Sinon FFmpeg ne convertit que le nécessaire : l'image H.264 est copiée sans ré-encodage, seul l'audio est converti si besoin ; une vidéo VP9 ou autre est ré-encodée en H.264 (`libx264`, CRF 20) et l'audio en AAC 192 kbit/s. Le fichier d'origine n'est remplacé qu'une fois le résultat vérifié ; la progression s'affiche (« Conversion en MP4 »), l'annulation est possible, et une remarque indique ce qui a été converti. Si la conversion échoue, la tâche est en échec avec un message précis et le fichier téléchargé reste dans le dossier ; sans `ffprobe`, le fichier est conservé et un avertissement signale que sa compatibilité n'est pas vérifiée. Choisir le format WebM ou MKV désactive cette conversion (choix explicite de l'utilisateur). YouTube n'est pas concerné (drapeau `ensure_mp4` de `core/platforms.py`).
 
 ## Cookies YouTube et Facebook
 
@@ -337,7 +342,7 @@ Redémarrer ensuite le serveur Django.
 
 **Erreur 403 (CSRF) en HTTPS ou derrière un proxy** : renseigner `DJANGO_CSRF_TRUSTED_ORIGINS` avec l'origine complète (`https://mon-serveur`).
 
-**`[Errno 36] File name too long`** : le nom dépasse la limite du système de fichiers du serveur. L'application la détecte et raccourcit le nom ; si l'erreur survient quand même, utiliser « Renommer et réessayer ». Dans la CLI, le modèle historique `Titre [ID]` n'est pas raccourci : passer par l'interface web pour les titres très longs.
+**`[Errno 36] File name too long`** : le nom dépasse la limite du système de fichiers du serveur. L'application la détecte et raccourcit le nom ; si l'erreur survient quand même, utiliser « Renommer et réessayer ». La CLI, comme le web, raccourcit le titre à la limite du système de fichiers.
 
 **Destination inaccessible** : vérifier que le dossier existe, que le volume est monté et qu'il est accessible en écriture, ou choisir un autre `YTMOVIE_DIR`.
 

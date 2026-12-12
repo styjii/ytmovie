@@ -7,24 +7,12 @@ ce module l'applique au dossier de destination du serveur et traduit ses refus e
 
 from __future__ import annotations
 
-import os
-import re
-import sys
 from typing import Any
 
 from core import ytmovie
 
 from ..errors import AppError, describe_exception
 from .files import download_root
-
-# Caractères d'un nom de fichier produit par yt-dlp après le nom choisi :
-# « .mp4 », « .fr.srt », « .f137.mp4.part », « .temp.mp4 »…
-_MEDIA_EXT = "|".join(sorted(ytmovie.KNOWN_EXTENSIONS - {"part", "ytdl", "temp"}))
-_OWN_FILE = re.compile(
-    rf"^(?:(?:[a-z]{{2,3}}(?:-[a-z0-9]{{2,8}})*|f[\w-]+|temp)\.)?(?:{_MEDIA_EXT})(?:\.(?:part|ytdl)[\w.-]*)?$",
-    re.IGNORECASE,
-)
-_CASE_INSENSITIVE_FS = os.name == "nt" or sys.platform == "darwin"
 
 _UNIT_LABELS = {"bytes": "octets", "utf16": "unités de nom (UTF-16)"}
 _NOTE_MESSAGES = {
@@ -52,10 +40,18 @@ def name_limit() -> int:
 
 
 def name_info(video: dict[str, Any]) -> dict[str, Any]:
-    """Nom proposé et limite, à transmettre à l'interface avec l'analyse."""
+    """Nom proposé (le titre original, sans identifiant) et limite, pour l'interface.
+
+    Si un fichier porte déjà ce nom, la proposition devient « Titre (2) » : l'utilisateur peut de
+    toute façon la modifier, et un nom déjà pris est refusé au lancement."""
     limit = name_limit()
+    suggested = ytmovie.suggest_stem(video["title"], limit)
+    try:
+        suggested = ytmovie.free_stem(download_root(), suggested, limit)
+    except (OSError, ytmovie.FilenameError):
+        pass  # dossier illisible : la vérification au lancement donnera le message précis
     return {
-        "suggested": ytmovie.suggest_stem(video["title"], video["id"], limit),
+        "suggested": suggested,
         "limit": limit,
         "unit": ytmovie.name_unit(),
     }
@@ -78,17 +74,8 @@ def normalize(raw: object) -> tuple[str, list[dict[str, str]]]:
 
 def existing_files(stem: str) -> list[str]:
     """Fichiers déjà présents dans le dossier de destination qui portent ce nom."""
-    root = download_root()
-    wanted = stem.casefold() if _CASE_INSENSITIVE_FS else stem
-    found: list[str] = []
     try:
-        with os.scandir(root) as entries:
-            for entry in entries:
-                name = entry.name.casefold() if _CASE_INSENSITIVE_FS else entry.name
-                if name.startswith(wanted + ".") and _OWN_FILE.match(name[len(wanted) + 1 :]):
-                    found.append(entry.name)
-    except FileNotFoundError:
-        return []  # dossier pas encore créé : rien ne peut déjà s'y trouver
+        return ytmovie.files_with_stem(download_root(), stem)
     except OSError as exc:
         raise AppError(
             "destination_error",
@@ -98,7 +85,6 @@ def existing_files(stem: str) -> list[str]:
             True,
             detail=describe_exception(exc),
         ) from exc
-    return sorted(found)
 
 
 def ensure_free(stem: str, video_id: str) -> None:

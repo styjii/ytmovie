@@ -170,6 +170,7 @@ class FacebookAnalysisTests(SimpleTestCase):
         data = self.build()
         by_key = {p["key"]: p for p in data["profiles"]}
         self.assertEqual(list(by_key), ["mp4", "auto"])  # pas de VP9/AV1 : jamais proposés
+        self.assertFalse(any("convertie en MP4" in n for n in data["notes"]))  # H.264 natif : rien à convertir
         self.assertEqual([r["value"] for r in by_key["mp4"]["resolutions"]], ["360", "540", "720", "1080"])
         self.assertEqual(data["default_profile"], "mp4")
         self.assertEqual(data["audio_languages"], [])
@@ -196,8 +197,12 @@ class FacebookAnalysisTests(SimpleTestCase):
 
     def test_progressive_files_without_codec_are_still_offered(self):
         data = self.build(progressive_only=True)
-        self.assertEqual([p["key"] for p in data["profiles"]], ["auto"])
-        self.assertEqual([r["value"] for r in data["profiles"][0]["resolutions"]], ["720"])  # « sd » sans hauteur : écarté
+        by_key = {p["key"]: p for p in data["profiles"]}
+        self.assertEqual(list(by_key), ["mp4", "auto"])  # MP4 toujours proposé sur Facebook (converti au besoin)
+        self.assertEqual(data["default_profile"], "mp4")
+        for profile in by_key.values():
+            self.assertEqual([r["value"] for r in profile["resolutions"]], ["720"])  # « sd » sans hauteur : écarté
+        self.assertTrue(any("convertie en MP4" in n for n in data["notes"]))
 
     def test_unknown_codec_is_not_accepted_for_youtube(self):
         info = make_info()
@@ -337,7 +342,8 @@ class FacebookApiTests(TestCase):
         self.assertEqual(data["platform"]["key"], "facebook")
         record = VideoAnalysis.objects.get(pk=data["analysis_id"])
         self.assertEqual((record.platform, record.video_id, record.url), ("facebook", FB_ID, FB_CANON))
-        self.assertIn(FB_ID, data["filename"]["suggested"])
+        self.assertEqual(data["filename"]["suggested"], "Vidéo Facebook d'exemple")  # titre original, sans ID
+        self.assertNotIn(FB_ID, data["filename"]["suggested"])
 
     def test_unsupported_and_invalid_urls_get_clear_errors_without_network(self):
         for url, code in (("https://vimeo.com/1", "unsupported_host"), ("https://www.facebook.com/LaPage", "not_a_video"),

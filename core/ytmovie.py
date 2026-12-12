@@ -25,8 +25,9 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from core import platforms
+    from core import mediacheck, platforms
 except ImportError:  # lancé comme script (python core/ytmovie.py) : seul le dossier core/ est dans sys.path
+    import mediacheck  # type: ignore[no-redef]
     import platforms  # type: ignore[no-redef]
 
 MIN_PYTHON = (3, 10)
@@ -34,7 +35,9 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 VENV_DIR = SCRIPT_DIR / ".venv"
 REQUIREMENTS = SCRIPT_DIR / "requirements.txt"
 QUALITIES = ["360", "480", "720", "1080", "1440", "2160"]
-OUTPUT_TEMPLATE = "%(title)s [%(id)s].%(ext)s"
+# Nom original de la vidéo, sans identifiant. Le web et la CLI passent presque toujours un nom
+# précis (voir `suggest_stem` / `free_stem`) ; ce modèle ne sert qu'en dernier recours.
+OUTPUT_TEMPLATE = "%(title)s.%(ext)s"
 
 
 class YTMovieError(RuntimeError):
@@ -546,11 +549,48 @@ def normalize_stem(raw: object, limit: int) -> NameCheck:
     return NameCheck(fitted, tuple(changes))
 
 
-def suggest_stem(title: str, video_id: str, limit: int) -> str:
-    """Nom proposé : « Titre [ID] » comme la CLI, avec le titre raccourci pour tenir dans la limite."""
-    suffix = f" [{video_id}]"
-    title = fit_stem(clean_stem(title) or "video", max(1, limit - measure(suffix)))
-    return f"{title or 'video'}{suffix}"
+def suggest_stem(title: str, limit: int) -> str:
+    """Nom proposé : le titre original de la vidéo, sans identifiant, nettoyé des caractères
+    interdits et raccourci pour tenir dans la limite."""
+    return fit_stem(clean_stem(title) or "video", max(1, limit)) or "video"
+
+
+# Ce que yt-dlp écrit après le nom choisi : « .mp4 », « .fr.srt », « .f137.mp4.part », « .temp.mp4 »…
+_MEDIA_EXT = "|".join(sorted(KNOWN_EXTENSIONS - {"part", "ytdl", "temp"}))
+_OWN_FILE = re.compile(
+    rf"^(?:(?:[a-z]{{2,3}}(?:-[a-z0-9]{{2,8}})*|f[\w-]+|temp)\.)?(?:{_MEDIA_EXT})(?:\.(?:part|ytdl)[\w.-]*)?$",
+    re.IGNORECASE,
+)
+CASE_INSENSITIVE_FS = os.name == "nt" or sys.platform == "darwin"
+MAX_FREE_NAME_TRIES = 999
+
+
+def files_with_stem(directory: Path, stem: str) -> list[str]:
+    """Fichiers de `directory` déjà nommés « stem.* » (vidéo, sous-titres, fichiers partiels).
+    Dossier absent : liste vide. Les autres erreurs d'accès (OSError) remontent."""
+    wanted = stem.casefold() if CASE_INSENSITIVE_FS else stem
+    found: list[str] = []
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                name = entry.name.casefold() if CASE_INSENSITIVE_FS else entry.name
+                if name.startswith(wanted + ".") and _OWN_FILE.match(name[len(wanted) + 1 :]):
+                    found.append(entry.name)
+    except FileNotFoundError:
+        return []
+    return sorted(found)
+
+
+def free_stem(directory: Path, stem: str, limit: int) -> str:
+    """Premier nom libre : `stem`, sinon « stem (2) », « stem (3) »… (jamais d'identifiant).
+    Évite qu'une autre vidéo de même titre soit confondue avec un fichier déjà présent."""
+    candidate = stem
+    for number in range(2, MAX_FREE_NAME_TRIES + 2):
+        if not files_with_stem(directory, candidate):
+            return candidate
+        suffix = f" ({number})"
+        candidate = fit_stem(stem, max(1, limit - measure(suffix))) + suffix
+    raise FilenameError(f"Trop de fichiers portent déjà le nom « {stem} » dans {directory}.")
 
 
 def download_arguments(
@@ -600,6 +640,46 @@ def download_arguments(
 # --------------------------------------------------------------------------
 # Programme principal
 # --------------------------------------------------------------------------
+def choose_stem(download_dir: Path, title: str, requested: str | None = None) -> str:
+    """Nom du fichier : le titre original sans identifiant (« Titre (2) » s'il est déjà pris),
+    modifiable par l'utilisateur (option --name, ou saisie quand on tape autre chose qu'Entrée)."""
+    limit = stem_limit(download_dir)
+    proposal = free_stem(download_dir, suggest_stem(title, limit), limit)
+    raw = requested if requested is not None else ask(f"\nNom du fichier (Entrée = « {proposal} ») : ")
+    if not raw:
+        return proposal
+    chosen = normalize_stem(raw, limit)
+    if chosen.changes:
+        print("Le nom a été ajusté (caractères interdits, extension ou longueur).")
+    if files_with_stem(download_dir, chosen.stem):
+        raise SystemExit(
+            f"Un fichier nommé « {chosen.stem} » existe déjà dans {download_dir} : choisissez un autre nom."
+        )
+    return chosen.stem
+
+
+def ensure_mp4_files(download_dir: Path, stem: str) -> None:
+    """Vérifie les vidéos téléchargées et les convertit en MP4 (H.264 + AAC) au besoin."""
+    for name in files_with_stem(download_dir, stem):
+        path = download_dir / name
+        if path.suffix.lower().lstrip(".") not in ("mp4", "webm", "mkv", "mov", "m4v", "flv", "avi"):
+            continue
+        try:
+            outcome = mediacheck.ensure_mp4(
+                path,
+                on_conversion=lambda problems: print(
+                    "\nConversion en MP4 (H.264 + AAC) pour la compatibilité : " + ", ".join(problems) + "…"
+                ),
+            )
+        except mediacheck.MediaToolMissing as exc:
+            print(f"\nCompatibilité non vérifiée : {exc}")
+            return
+        except mediacheck.MediaError as exc:
+            raise SystemExit(f"\nÉchec de la conversion : {exc}\nLe fichier d'origine est conservé : {path}")
+        for note in outcome.notes:
+            print(note)
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Télécharge une vidéo YouTube ou Facebook en MP4 (H.264/AAC) avec sous-titres SRT."
@@ -612,6 +692,11 @@ def parse_args() -> argparse.Namespace:
         "--output",
         type=Path,
         help="dossier de destination (défaut : selon le système, ou $YTMOVIE_DIR)",
+    )
+    parser.add_argument(
+        "-n",
+        "--name",
+        help="nom du fichier, sans extension (défaut : le titre original de la vidéo, sans identifiant)",
     )
     auth = parser.add_mutually_exclusive_group()
     auth.add_argument(
@@ -669,6 +754,8 @@ def run_cli() -> None:
 
     check_destination(download_dir)
     print(f"\nDestination : {download_dir}")
+    stem = choose_stem(download_dir, info.get("title") or "video", args_cli.name)
+    print(f"Nom du fichier : {stem}")
     print("Priorité : MP4 H.264 + AAC pour une bonne compatibilité.")
     print(
         "Si ces codecs ne sont pas disponibles, yt-dlp peut utiliser une solution de repli."
@@ -691,11 +778,14 @@ def run_cli() -> None:
         audio_lang,
         subtitle_args,
         newline=not sys.stdout.isatty(),
+        filename=stem,
         platform_key=platform_key,
     )
     print("\nTéléchargement en cours…\n")
     if run_ytdlp(cmd).returncode:
         raise SystemExit("\nÉchec. Consulte les messages affichés ci-dessus.")
+    if site and site.ensure_mp4:
+        ensure_mp4_files(download_dir, stem)
     print(f"\nTerminé. Fichiers enregistrés dans : {download_dir}")
 
 

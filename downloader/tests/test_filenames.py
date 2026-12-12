@@ -54,16 +54,32 @@ class FilenameApiTests(TestCase):
 
     def test_analysis_proposes_a_name_and_the_limit(self, _status):
         info = self.analyze()["filename"]
-        self.assertTrue(info["suggested"].endswith(f"[{VID}]"))
+        # titre original (caractères interdits retirés), sans identifiant
+        self.assertEqual(info["suggested"], "Exemple de vidéo - (b)test(-b) & co")
+        self.assertNotIn(VID, info["suggested"])
         self.assertGreater(info["limit"], 50)
         self.assertEqual(info["unit"], "bytes" if os.name != "nt" else "utf16")
+
+    def test_proposal_never_collides_with_an_existing_file(self, _status):
+        (self.dir / "Exemple de vidéo - (b)test(-b) & co.mp4").write_bytes(b"x")
+        self.assertEqual(self.analyze()["filename"]["suggested"], "Exemple de vidéo - (b)test(-b) & co (2)")
+
+    def test_user_can_still_rename_and_a_taken_name_is_refused(self, _status):
+        analysis_id = self.analyze()["analysis_id"]
+        ok = post(self.client, "/api/downloads/", self.payload(analysis_id, filename="Mon cours"))
+        self.assertEqual(ok.status_code, 201)
+        self.assertEqual(DownloadJob.objects.get().options["filename"], "Mon cours")
+        (self.dir / "Pris.mp4").write_bytes(b"x")
+        refused = post(self.client, "/api/downloads/", self.payload(analysis_id, filename="Pris"))
+        self.assertEqual((refused.status_code, refused.json()["error"]["code"]), (409, "file_exists"))
 
     def test_long_title_is_shortened_in_the_proposal(self, _status):
         long_title = "Très long titre " * 40
         with mock.patch.object(analysis_service, "extract_video_info", side_effect=lambda u: {**make_info(), "title": long_title}):
             info = self.analyze()["filename"]
         self.assertLessEqual(len(info["suggested"].encode()), info["limit"])
-        self.assertTrue(info["suggested"].endswith(f"[{VID}]"))
+        self.assertTrue(info["suggested"].startswith("Très long titre"))
+        self.assertNotIn(VID, info["suggested"])
 
     def test_check_endpoint_reports_what_it_changed(self, _status):
         analysis_id = self.analyze()["analysis_id"]
@@ -119,7 +135,7 @@ class FilenameApiTests(TestCase):
     def test_default_name_is_the_proposal(self, _status):
         analysis_id = self.analyze()["analysis_id"]
         post(self.client, "/api/downloads/", self.payload(analysis_id))
-        self.assertTrue(DownloadJob.objects.get().options["filename"].endswith(f"[{VID}]"))
+        self.assertEqual(DownloadJob.objects.get().options["filename"], "Exemple de vidéo - (b)test(-b) & co")
 
     def test_same_name_cannot_be_used_by_two_running_downloads(self, _status):
         analysis_id = self.analyze()["analysis_id"]

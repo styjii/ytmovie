@@ -40,6 +40,11 @@ def _entry(path: Path, root: Path) -> dict[str, Any] | None:
         return None
 
 
+def file_entry(path: Path) -> dict[str, Any] | None:
+    """Description (nom relatif, taille, type) d'un fichier du dossier de destination."""
+    return _entry(path, download_root())
+
+
 def collect_files(
     info: dict[str, Any], video_id: str, since: float, stem: str | None = None
 ) -> list[dict[str, Any]]:

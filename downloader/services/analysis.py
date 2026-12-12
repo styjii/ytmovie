@@ -43,8 +43,14 @@ PLATFORM_NOTES = {
     "facebook": [
         "Facebook ne précise pas toujours la langue des sous-titres ni des pistes audio : "
         "celles indiquées sont celles que yt-dlp a pu lire.",
+        "Le fichier est vérifié après le téléchargement : s'il n'est pas en MP4 (H.264 + AAC), "
+        "il est converti pour être lisible sur tous les appareils.",
     ],
 }
+CONVERSION_NOTE = (
+    "Cette vidéo n'est pas fournie en H.264 + AAC : elle sera convertie en MP4 après le "
+    "téléchargement, ce qui allonge l'opération."
+)
 UNSUPPORTED_LIVE_STATUSES = {"is_live", "is_upcoming", "post_live"}
 DEFAULT_MAX_HEIGHT = int(ytmovie.QUALITIES[1])  # défaut de la CLI : 480
 
@@ -228,6 +234,7 @@ def build_analysis(info: dict[str, Any], parsed: ParsedVideoUrl) -> dict[str, An
         return max(sizes) if sizes else None
 
     profiles = []
+    converted = False
     for key, prof in ytmovie.PROFILES.items():
         if key == "auto":
             subset, audio_family, label = videos, None, prof.label
@@ -235,7 +242,11 @@ def build_analysis(info: dict[str, Any], parsed: ParsedVideoUrl) -> dict[str, An
         else:
             video_family, audio_family = PROFILE_FAMILIES[key]
             subset = [f for f in videos if _family(f.get("vcodec"), VIDEO_FAMILIES) == video_family]
-            if not subset:
+            if not subset and key == "mp4" and site.ensure_mp4:
+                # Pas de H.264 natif (VP9 seul, ou fichier sans codec annoncé) : le MP4 reste proposé,
+                # le fichier sera converti après le téléchargement.
+                subset, converted = videos, True
+            elif not subset:
                 continue  # ce codec n'existe pas pour cette vidéo : on ne le propose pas
             video_label = FAMILY_LABELS[video_family]
             audio_label = FAMILY_LABELS[audio_family] if audio_family in audio_families else None
@@ -266,7 +277,7 @@ def build_analysis(info: dict[str, Any], parsed: ParsedVideoUrl) -> dict[str, An
     video_id = _video_id(info, parsed, site)
     return {
         "platform": {"key": site.key, "label": site.label},
-        "notes": PLATFORM_NOTES.get(site.key, []),
+        "notes": [*PLATFORM_NOTES.get(site.key, []), *([CONVERSION_NOTE] if converted else [])],
         "video": {
             "id": video_id,
             "title": clean_message(info.get("title") or "Sans titre")[:300],

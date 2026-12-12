@@ -13,19 +13,21 @@ PAYLOAD = os.urandom(900 * 1024)  # contenu quelconque servi comme « vidéo MP4
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     delay = 0.0  # pause entre deux blocs, pour observer la progression
+    payload = PAYLOAD
+    content_type = "video/mp4"
 
     def log_message(self, *args):  # silence
         pass
 
     def _send_head(self, size):
         self.send_response(200)
-        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Content-Type", self.content_type)
         self.send_header("Content-Length", str(size))
         self.end_headers()
 
     def do_HEAD(self):
         if self.path.startswith("/sample"):
-            self._send_head(len(PAYLOAD))
+            self._send_head(len(self.payload))
         else:
             self.send_error(404)
 
@@ -36,10 +38,10 @@ class _Handler(BaseHTTPRequestHandler):
         if not self.path.startswith("/sample"):
             self.send_error(404, "Not Found")
             return
-        self._send_head(len(PAYLOAD))
+        self._send_head(len(self.payload))
         try:
-            for start in range(0, len(PAYLOAD), 64 * 1024):
-                self.wfile.write(PAYLOAD[start : start + 64 * 1024])
+            for start in range(0, len(self.payload), 64 * 1024):
+                self.wfile.write(self.payload[start : start + 64 * 1024])
                 self.wfile.flush()
                 if self.delay:
                     time.sleep(self.delay)
@@ -55,8 +57,8 @@ class _QuietServer(ThreadingHTTPServer):
 
 
 class LocalMediaServer:
-    def __init__(self, delay: float = 0.0):
-        handler = type("Handler", (_Handler,), {"delay": delay})
+    def __init__(self, delay: float = 0.0, payload: bytes = PAYLOAD, content_type: str = "video/mp4"):
+        handler = type("Handler", (_Handler,), {"delay": delay, "payload": payload, "content_type": content_type})
         self.httpd = _QuietServer(("127.0.0.1", 0), handler)
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
 

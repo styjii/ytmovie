@@ -19,7 +19,7 @@ class DownloadOptions:
     audio_language: str | None
     manual_subtitles: tuple[str, ...] = ()
     auto_subtitles: tuple[str, ...] = ()
-    filename: str | None = None  # nom choisi, sans extension ; None : « Titre [ID] » de la CLI
+    filename: str | None = None  # nom choisi, sans extension ; None : nom original de la vidéo
     # Modifications apportées au nom (pour en informer l'utilisateur) ; non conservées en base.
     filename_notes: tuple[dict[str, str], ...] = ()
 
@@ -62,7 +62,7 @@ def _subtitle_codes(value: object, allowed: set[str], kind: str) -> tuple[str, .
 
 
 def parse_filename(analysis: dict[str, Any], raw: object) -> tuple[str, list[dict[str, str]]]:
-    """Nom du fichier demandé ; sans choix de l'utilisateur, le nom proposé (« Titre [ID] »)."""
+    """Nom du fichier demandé ; sans choix de l'utilisateur, le nom proposé (le titre original, sans identifiant)."""
     if raw is None:
         video = analysis["video"]
         raw = naming.name_info(video)["suggested"]

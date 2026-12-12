@@ -31,6 +31,10 @@ class Platform:
     analysis_args: tuple[str, ...]  # ajoutées à l'analyse (extract_info sans téléchargement)
     # Facebook annonce parfois des fichiers « tout-en-un » sans codec : on les propose quand même.
     muxed_without_codec: bool
+    # Profil MP4 (H.264 + AAC) toujours proposé, et fichier vérifié puis converti après le
+    # téléchargement si nécessaire. YouTube fournit nativement H.264/AAC : inutile (et sans risque
+    # de régression) de le vérifier ; passer à True pour l'activer aussi.
+    ensure_mp4: bool
     example_url: str
     site: str  # nom de domaine à citer à l'utilisateur (cookies à exporter sur ce site)
     display_hosts: tuple[str, ...]  # adresses citées dans les messages (« youtube.com, youtu.be »)
@@ -64,6 +68,7 @@ YOUTUBE = Platform(
     pacing_args=("--sleep-requests", "2", "--sleep-subtitles", "5"),
     analysis_args=(),
     muxed_without_codec=False,
+    ensure_mp4=False,
     example_url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
     site="youtube.com",
     display_hosts=("youtube.com", "youtu.be"),
@@ -95,6 +100,7 @@ FACEBOOK = Platform(
     # chaque entrée (lent), il suffit de la reconnaître pour demander le lien d'une seule vidéo.
     analysis_args=("--flat-playlist",),
     muxed_without_codec=True,
+    ensure_mp4=True,
     example_url="https://www.facebook.com/watch/?v=1234567890123456",
     site="facebook.com",
     display_hosts=("facebook.com", "fb.watch"),

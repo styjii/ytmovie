@@ -131,9 +131,7 @@ def job_filename(job: DownloadJob) -> dict:
         limit = naming.name_limit()
     except AppError:
         return {"stem": (job.options or {}).get("filename"), "limit": None, "unit": ytmovie.name_unit()}
-    stem = (job.options or {}).get("filename") or ytmovie.suggest_stem(
-        job.title or "video", job.video_id, limit
-    )
+    stem = (job.options or {}).get("filename") or ytmovie.suggest_stem(job.title or "video", limit)
     return {"stem": stem, "limit": limit, "unit": ytmovie.name_unit()}
 
 
