@@ -351,7 +351,10 @@ def _inspect(source: CookieSource) -> dict:
         spec = yt_dlp.parse_options(["--ignore-config", "--cookies-from-browser", source.browser_spec or ""]).ydl_opts[
             "cookiesfrombrowser"
         ]
-        jar = extract_cookies_from_browser(*spec)
+        # `cookiesfrombrowser` est le n-uplet (navigateur, profil, trousseau, conteneur), alors que la
+        # fonction attend le journal en 3e position : trousseau et conteneur se passent par nom.
+        browser, profile, keyring, container = (*spec, None, None, None)[:4]
+        jar = extract_cookies_from_browser(browser, profile, keyring=keyring, container=container)
     except BaseException as exc:  # SystemExit de l'analyse des options comprise
         raise classify_exception(exc if isinstance(exc, Exception) else RuntimeError(str(exc))) from None
     kept = [c for c in jar if cookie_file.Cookie(c.domain.lstrip(".") or "x", False, "/", False, 0, "", "").is_kept()]

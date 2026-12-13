@@ -643,3 +643,34 @@ class YtDlpIntegrationTests(TestCase):
         self.assertIsInstance(list(_firefox_browser_dirs()), list)
         self.assertIn("browser_dir", _get_chromium_based_browser_settings("chrome"))
         self.assertIn("chrome", browsers.supported_browsers())
+
+
+class BrowserInspectionTests(TestCase):
+    """La vérification d'un navigateur appelle yt-dlp avec une signature qui lui convient."""
+
+    def inspect(self, spec):
+        import inspect as pyinspect
+        from yt_dlp.cookies import YoutubeDLCookieJar, extract_cookies_from_browser
+
+        calls = []
+
+        def fake(*args, **kwargs):
+            pyinspect.signature(extract_cookies_from_browser).bind(*args, **kwargs)  # signature réelle de yt-dlp
+            calls.append((args, kwargs))
+            jar = YoutubeDLCookieJar()
+            return jar
+
+        with mock.patch("yt_dlp.cookies.extract_cookies_from_browser", fake):
+            result = cookies._inspect(cookies.CookieSource("browser", "Test", browser_spec=spec))
+        return result, calls
+
+    def test_four_field_specification_does_not_break_the_call(self):
+        # « navigateur+trousseau:profil::conteneur » : yt-dlp en tire un n-uplet à 4 éléments
+        result, calls = self.inspect("firefox+gnomekeyring:default::mon-conteneur")
+        self.assertEqual(calls[0][0], ("firefox", "default"))
+        self.assertEqual(calls[0][1], {"keyring": "GNOMEKEYRING", "container": "mon-conteneur"})
+        self.assertEqual(result["cookies"], 0)
+
+    def test_plain_browser_name(self):
+        _result, calls = self.inspect("firefox")
+        self.assertEqual(calls[0][0], ("firefox", None))
