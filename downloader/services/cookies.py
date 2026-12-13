@@ -51,7 +51,7 @@ AGENT_FAIL_LIMIT, AGENT_FAIL_WINDOW = 10, 600
 
 @dataclass(frozen=True)
 class CookieSource:
-    kind: str  # none | env_file | env_browser | browser | auto_browser | imported
+    kind: str  # none | env_file | env_browser | cli_file | cli_browser | browser | auto_browser | imported
     label: str
     browser_spec: str | None = None
     file_path: Path | None = None
@@ -65,6 +65,33 @@ class CookieSource:
 
 
 NONE = CookieSource("none", "Aucun cookie")
+
+# Source imposée par l'appelant (options --cookies / --cookies-from-browser de la CLI) : elle remplace
+# la sélection habituelle le temps d'une commande. Jamais mémorisée : la configuration web n'est pas modifiée.
+_override: list[CookieSource] | None = None
+
+
+@contextlib.contextmanager
+def override_sources(candidates: list[CookieSource]) -> Iterator[None]:
+    global _override
+    previous, _override = _override, candidates
+    try:
+        yield
+    finally:
+        _override = previous
+
+
+def explicit_sources(file: Path | str | None = None, browser: str | None = None) -> list[CookieSource]:
+    """Sources demandées en ligne de commande (le navigateur prime, comme dans `common_args`)."""
+    if browser:
+        return [CookieSource("cli_browser", f"Navigateur indiqué en ligne de commande ({_browser_name(browser)})",
+                             browser_spec=browser), NONE]
+    if file:
+        path = Path(file).expanduser()
+        if not path.is_file():
+            raise AppError("config_error", f"Fichier de cookies introuvable : {path}", 500)
+        return [CookieSource("cli_file", "Fichier indiqué en ligne de commande (--cookies)", file_path=path), NONE]
+    return []
 
 
 # ----------------------------------------------------------------------------- sélection
@@ -99,6 +126,8 @@ def _saved_browser(config: CookieSettings) -> CookieSource:
 
 def resolve_candidates(config: CookieSettings | None = None) -> list[CookieSource]:
     """Sources à essayer, dans l'ordre. Lève AppError si la configuration choisie est inutilisable."""
+    if _override is not None:
+        return list(_override)
     config = config or CookieSettings.load()
     if config.mode == CookieSettings.Mode.NONE:
         return [NONE]
@@ -142,9 +171,10 @@ def primary_source() -> CookieSource:
 @contextlib.contextmanager
 def _prepared(source: CookieSource) -> Iterator[CookieSource]:
     """Prépare la source pour yt-dlp ; pour le fichier importé : copie déchiffrée temporaire."""
-    if source.kind == "env_file":
+    if source.kind in ("env_file", "cli_file"):
         if not source.file_path or not source.file_path.is_file():
-            raise AppError("config_error", "Le fichier de cookies indiqué dans .env est introuvable.", 500)
+            where = ".env" if source.kind == "env_file" else "la ligne de commande"
+            raise AppError("config_error", f"Le fichier de cookies indiqué dans {where} est introuvable.", 500)
         yield source
     elif source.kind == "imported":
         try:
@@ -205,8 +235,8 @@ def run_with_cookies(
 
 
 def _record_failure(source: CookieSource, error: AppError) -> None:
-    if source.kind == "none" or error.code not in AUTH_CODES:
-        return
+    if source.kind == "none" or source.kind.startswith("cli_") or error.code not in AUTH_CODES:
+        return  # une source passée en ligne de commande n'est pas la configuration de l'interface web
     try:
         config = CookieSettings.load()
         config.last_error = {"code": error.code, "message": error.message, "source": source.label,

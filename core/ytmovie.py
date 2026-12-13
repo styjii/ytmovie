@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 """Téléchargeur YouTube et Facebook multiplateforme : Windows, Linux et Xubuntu.
 
-Crée automatiquement .venv à côté du script et y installe yt-dlp.
+Lanceur de la CLI : il prépare l'environnement (crée .venv à côté du script et y installe les
+dépendances du projet si l'interpréteur courant ne les a pas), charge l'application Django du projet
+puis passe la main à `downloader/cli.py`. La CLI utilise ainsi les mêmes services, la même
+configuration (.env) et les mêmes cookies que l'interface web.
 FFmpeg doit être installé séparément et accessible dans le PATH.
 
+Ce module contient aussi les fonctions partagées avec l'application web : arguments yt-dlp,
+sélecteurs de formats, noms de fichiers.
+
 Usage :
-    python3 ytmovie.py [URL] [-o DOSSIER] [--cookies-from-browser NAVIGATEUR | --cookies FICHIER]
+    python3 ytmovie.py [URL] [-o DOSSIER] [-n NOM] [--profile mp4|webm|mkv|auto] [-q HAUTEUR]
+                       [--cookies-from-browser NAVIGATEUR | --cookies FICHIER] [-y]
 """
 
 from __future__ import annotations
 
-import argparse
-import json
 import os
 import platform
 import re
@@ -25,15 +30,14 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from core import mediacheck, platforms
+    from core import platforms
 except ImportError:  # lancé comme script (python core/ytmovie.py) : seul le dossier core/ est dans sys.path
-    import mediacheck  # type: ignore[no-redef]
     import platforms  # type: ignore[no-redef]
 
-MIN_PYTHON = (3, 10)
+MIN_PYTHON = (3, 12)  # Django 6.1, comme l'application web
 SCRIPT_DIR = Path(__file__).resolve().parent
 VENV_DIR = SCRIPT_DIR / ".venv"
-REQUIREMENTS = SCRIPT_DIR / "requirements.txt"
+REQUIREMENTS = SCRIPT_DIR.parent / "requirements.txt"  # les mêmes dépendances que l'application web
 QUALITIES = ["360", "480", "720", "1080", "1440", "2160"]
 # Nom original de la vidéo, sans identifiant. Le web et la CLI passent presque toujours un nom
 # précis (voir `suggest_stem` / `free_stem`) ; ce modèle ne sert qu'en dernier recours.
@@ -81,18 +85,32 @@ def pip_install(py: Path) -> None:
         cmd = [str(py), "-m", "pip", "install", "yt-dlp[default]", "curl_cffi"]
     if subprocess.run(cmd).returncode:
         raise SystemExit(
-            "Installation de yt-dlp impossible. " "Vérifie ta connexion puis réessaie."
+            "Installation des dépendances impossible. Vérifie ta connexion puis réessaie."
         )
 
 
-def ensure_yt_dlp() -> None:
-    """Crée .venv si besoin, y installe yt-dlp, puis relance le script dedans."""
-    if in_project_venv():
+def _dependencies_available(py: Path | None = None) -> bool:
+    """Django et yt-dlp sont-ils installés (dans l'interpréteur courant, ou dans `py`) ?"""
+    code = "import django, yt_dlp, environ"
+    if py is None:
         try:
-            import yt_dlp  # noqa: F401
+            exec(code, {})
         except ImportError:
-            print("Installation de yt-dlp dans .venv…")
-            pip_install(Path(sys.executable))
+            return False
+        return True
+    return subprocess.run([str(py), "-c", code], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def ensure_environment() -> None:
+    """S'assure que les dépendances du projet sont là ; sinon crée .venv, les y installe et relance.
+
+    Si l'interpréteur courant a déjà Django et yt-dlp (environnement du projet activé), il est utilisé
+    tel quel."""
+    if _dependencies_available():
+        return
+    if in_project_venv():
+        print("Installation des dépendances dans .venv…")
+        pip_install(Path(sys.executable))
         return
 
     py = venv_python()
@@ -105,13 +123,8 @@ def ensure_yt_dlp() -> None:
                 f"Création de .venv impossible : {exc}\n"
                 "Sous Xubuntu / Ubuntu : sudo apt install python3-venv"
             )
-    ok = subprocess.run(
-        [str(py), "-c", "import yt_dlp"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    if ok.returncode:
-        print("Installation de yt-dlp dans .venv…")
+    if not _dependencies_available(py):
+        print("Installation des dépendances dans .venv…")
         pip_install(py)
 
     argv = [str(py), str(Path(__file__).resolve()), *sys.argv[1:]]
@@ -120,8 +133,6 @@ def ensure_yt_dlp() -> None:
     os.execv(str(py), argv)
 
 
-# Options communes à tous les appels de yt-dlp (moteur JS, cookies), remplies dans main().
-COMMON_ARGS: list[str] = []
 JS_RUNTIMES = ("deno", "node", "bun", "quickjs")
 
 
@@ -166,18 +177,6 @@ def common_args(
             raise YTMovieError(f"Fichier de cookies introuvable : {cookies}")
         args += ["--cookies", str(cookies)]
     return args
-
-
-def run_ytdlp(
-    args: list[str], capture: bool = False
-) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, "-m", "yt_dlp", *COMMON_ARGS, *args],
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        capture_output=capture,
-    )
 
 
 def ffmpeg_available() -> bool:
@@ -226,19 +225,23 @@ def choose(prompt: str, options: list[str], default: str | None = None) -> str:
         print("Choix invalide.")
 
 
-def languages(prompt: str, available: list[str]) -> list[str]:
+def languages(prompt: str, available: list[str], default: list[str] | None = None) -> list[str]:
+    """Choix de langues. Entrée : `default` (la sélection préparée par l'analyse), sinon aucune."""
     if not available:
         print(f"\n{prompt} : aucune langue disponible.")
         return []
+    default = [lang for lang in (default or []) if lang in available]
     print(f"\n{prompt}")
     for i, lang in enumerate(available, 1):
-        print(f"  {i}. {lang}")
+        print(f"  {i}. {lang}" + (" (défaut)" if lang in default else ""))
     print("  A. Toutes\n  N. Aucune")
     while True:
         value = ask("Sélection (ex. 1,2 / A / N) : ").lower()
         if value == "a":
             return available[:]
-        if value in ("", "n"):
+        if value == "":
+            return default[:]
+        if value == "n":
             return []
         try:
             indexes = sorted({int(x.strip()) for x in value.split(",")})
@@ -252,28 +255,6 @@ def languages(prompt: str, available: list[str]) -> list[str]:
 # --------------------------------------------------------------------------
 # Informations vidéo et formats
 # --------------------------------------------------------------------------
-def video_info(url: str) -> dict[str, Any]:
-    print("\nAnalyse de la vidéo et des langues…")
-    result = run_ytdlp(
-        [
-            "--no-warnings",
-            "--no-playlist",
-            "--skip-download",
-            "--dump-single-json",
-            url,
-        ],
-        True,
-    )
-    if result.returncode or not result.stdout.strip():
-        raise SystemExit(
-            result.stderr.strip() or "Impossible de récupérer les informations."
-        )
-    try:
-        return json.loads(result.stdout)
-    except json.JSONDecodeError:
-        raise SystemExit("Informations reçues illisibles.")
-
-
 def lang_key(code: str) -> tuple[bool, str]:
     return (not code.lower().startswith("fr"), code.lower())
 
@@ -291,19 +272,6 @@ def audio_languages(info: dict[str, Any]) -> list[str]:
         if f.get("language") and f.get("acodec") not in (None, "none")
     }
     return sorted(found, key=lang_key)
-
-
-def select_audio(info: dict[str, Any]) -> str | None:
-    available = audio_languages(info)
-    if not available:
-        print("\nLangue audio non indiquée par YouTube : meilleure piste automatique.")
-        return None
-    selected = languages("Langue audio (français en premier)", available)
-    if not selected or len(selected) == len(available):
-        return None
-    if len(selected) > 1:
-        print("Une seule langue sera priorisée : la première sélectionnée.")
-    return selected[0]
 
 
 @dataclass(frozen=True)
@@ -389,22 +357,6 @@ def build_subtitle_args(manual: list[str], automatic: list[str]) -> list[str]:
     if automatic:
         args.append("--write-auto-subs")
     return args
-
-
-def subtitle_arguments(info: dict[str, Any]) -> list[str]:
-    manual, automatic = subtitle_languages(info)
-    mode = choose(
-        "Type de sous-titres",
-        ["Aucun", "Manuels", "Automatiques", "Manuels et automatiques"],
-        "Manuels",
-    )
-    chosen_manual: list[str] = []
-    chosen_auto: list[str] = []
-    if mode in ("Manuels", "Manuels et automatiques"):
-        chosen_manual = languages("Sous-titres manuels", manual)
-    if mode in ("Automatiques", "Manuels et automatiques"):
-        chosen_auto = languages("Sous-titres automatiques", automatic)
-    return build_subtitle_args(chosen_manual, chosen_auto)
 
 
 def check_destination(path: Path) -> None:
@@ -640,153 +592,38 @@ def download_arguments(
 # --------------------------------------------------------------------------
 # Programme principal
 # --------------------------------------------------------------------------
-def choose_stem(download_dir: Path, title: str, requested: str | None = None) -> str:
-    """Nom du fichier : le titre original sans identifiant (« Titre (2) » s'il est déjà pris),
-    modifiable par l'utilisateur (option --name, ou saisie quand on tape autre chose qu'Entrée)."""
-    limit = stem_limit(download_dir)
-    proposal = free_stem(download_dir, suggest_stem(title, limit), limit)
-    raw = requested if requested is not None else ask(f"\nNom du fichier (Entrée = « {proposal} ») : ")
-    if not raw:
-        return proposal
-    chosen = normalize_stem(raw, limit)
-    if chosen.changes:
-        print("Le nom a été ajusté (caractères interdits, extension ou longueur).")
-    if files_with_stem(download_dir, chosen.stem):
-        raise SystemExit(
-            f"Un fichier nommé « {chosen.stem} » existe déjà dans {download_dir} : choisissez un autre nom."
-        )
-    return chosen.stem
+def bootstrap_django() -> None:
+    """Charge l'application Django du projet (réglages, .env, base) pour la CLI.
 
+    La CLI n'a pas de logique propre : elle utilise les services de l'interface web (`downloader/`),
+    donc la même configuration (.env), les mêmes cookies (importés dans l'interface ou indiqués dans
+    .env), les mêmes noms de fichiers et les mêmes messages d'erreur."""
+    root = SCRIPT_DIR.parent
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+    os.environ.setdefault("YTMOVIE_CLI", "1")  # pas de serveur web : la clé secrète n'est pas exigée
+    import django
 
-def ensure_mp4_files(download_dir: Path, stem: str) -> None:
-    """Vérifie les vidéos téléchargées et les convertit en MP4 (H.264 + AAC) au besoin."""
-    for name in files_with_stem(download_dir, stem):
-        path = download_dir / name
-        if path.suffix.lower().lstrip(".") not in ("mp4", "webm", "mkv", "mov", "m4v", "flv", "avi"):
-            continue
-        try:
-            outcome = mediacheck.ensure_mp4(
-                path,
-                on_conversion=lambda problems: print(
-                    "\nConversion en MP4 (H.264 + AAC) pour la compatibilité : " + ", ".join(problems) + "…"
-                ),
-            )
-        except mediacheck.MediaToolMissing as exc:
-            print(f"\nCompatibilité non vérifiée : {exc}")
-            return
-        except mediacheck.MediaError as exc:
-            raise SystemExit(f"\nÉchec de la conversion : {exc}\nLe fichier d'origine est conservé : {path}")
-        for note in outcome.notes:
-            print(note)
+    django.setup()
+    from django.core.management import call_command
+    from django.db import connection
+    from django.db.migrations.executor import MigrationExecutor
 
-
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Télécharge une vidéo YouTube ou Facebook en MP4 (H.264/AAC) avec sous-titres SRT."
-    )
-    parser.add_argument(
-        "url", nargs="?", help="URL de la vidéo (sinon demandée au lancement)"
-    )
-    parser.add_argument(
-        "-o",
-        "--output",
-        type=Path,
-        help="dossier de destination (défaut : selon le système, ou $YTMOVIE_DIR)",
-    )
-    parser.add_argument(
-        "-n",
-        "--name",
-        help="nom du fichier, sans extension (défaut : le titre original de la vidéo, sans identifiant)",
-    )
-    auth = parser.add_mutually_exclusive_group()
-    auth.add_argument(
-        "--cookies-from-browser",
-        metavar="NAVIGATEUR",
-        help="lit les cookies d'un navigateur (firefox, chrome, chromium, brave, edge…) ; "
-        "utile si YouTube demande de confirmer que vous n'êtes pas un robot, ou si une vidéo "
-        "Facebook exige une connexion",
-    )
-    auth.add_argument(
-        "--cookies",
-        type=Path,
-        metavar="FICHIER",
-        help="fichier de cookies au format Netscape (cookies.txt)",
-    )
-    return parser.parse_args()
+    executor = MigrationExecutor(connection)
+    if executor.migration_plan(executor.loader.graph.leaf_nodes()):
+        print("Initialisation de la base de données (migrate)…")
+        call_command("migrate", interactive=False, verbosity=0)
 
 
 def run_cli() -> None:
     if sys.version_info < MIN_PYTHON:
         raise SystemExit("Python %d.%d ou supérieur est requis." % MIN_PYTHON)
-    args_cli = parse_args()
-    ensure_yt_dlp()
-    require_ffmpeg()
+    ensure_environment()
+    bootstrap_django()
+    from downloader import cli
 
-    COMMON_ARGS.extend(
-        common_args(
-            cookies_from_browser=args_cli.cookies_from_browser,
-            cookies=args_cli.cookies,
-        )
-    )
-
-    download_dir = (
-        args_cli.output.expanduser() if args_cli.output else default_download_dir()
-    )
-    print("=" * 58 + f"\n Téléchargeur {platforms.names()} — MP4 compatible\n" + "=" * 58)
-    url = args_cli.url or ask(f"\nURL de la vidéo ({platforms.names()}) : ")
-    if not url:
-        raise SystemExit("URL vide.")
-    platform_key = None
-    site = platforms.detect(url)
-    if site:
-        platform_key = site.key
-        print(f"\nPlateforme détectée : {site.label}")
-    else:  # la CLI a toujours accepté n'importe quelle URL : on laisse yt-dlp trancher
-        print(
-            f"\nAttention : adresse non reconnue comme {platforms.names()} ; "
-            "yt-dlp va essayer quand même, avec les réglages par défaut."
-        )
-    info = video_info(url)
-    print(f"\nTitre : {info.get('title', 'Sans titre')}")
-    quality = choose("Résolution maximale", QUALITIES, "480")
-    audio_lang = select_audio(info)
-    subtitle_args = subtitle_arguments(info)
-
-    check_destination(download_dir)
-    print(f"\nDestination : {download_dir}")
-    stem = choose_stem(download_dir, info.get("title") or "video", args_cli.name)
-    print(f"Nom du fichier : {stem}")
-    print("Priorité : MP4 H.264 + AAC pour une bonne compatibilité.")
-    print(
-        "Si ces codecs ne sont pas disponibles, yt-dlp peut utiliser une solution de repli."
-    )
-    if ask("\nLancer le téléchargement ? [O/n] : ").lower() not in (
-        "",
-        "o",
-        "oui",
-        "y",
-        "yes",
-    ):
-        print("Annulé.")
-        return
-
-    # --newline : une seule ligne de progression en terminal, sinon une par mise à jour
-    cmd = download_arguments(
-        url,
-        download_dir,
-        quality,
-        audio_lang,
-        subtitle_args,
-        newline=not sys.stdout.isatty(),
-        filename=stem,
-        platform_key=platform_key,
-    )
-    print("\nTéléchargement en cours…\n")
-    if run_ytdlp(cmd).returncode:
-        raise SystemExit("\nÉchec. Consulte les messages affichés ci-dessus.")
-    if site and site.ensure_mp4:
-        ensure_mp4_files(download_dir, stem)
-    print(f"\nTerminé. Fichiers enregistrés dans : {download_dir}")
+    raise SystemExit(cli.main())
 
 
 def main() -> None:

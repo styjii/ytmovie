@@ -3,7 +3,7 @@
 Téléchargeur **YouTube et Facebook** multiplateforme (Windows, Linux, Xubuntu) avec deux interfaces qui partagent le même code de téléchargement :
 
 - une **application web Django** : on colle une URL, la vidéo est analysée, on choisit résolution, format, langue audio et sous-titres, on confirme, puis on suit la progression réelle ;
-- la **ligne de commande interactive** d'origine (`core/ytmovie.py`), inchangée dans son fonctionnement.
+- une **ligne de commande** (`core/ytmovie.sh`, ou `python manage.py ytmovie`) qui offre les mêmes fonctions, avec le même code et la même configuration.
 
 ![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)
 ![Django](https://img.shields.io/badge/Django-6.1-0C4B33?logo=django&logoColor=white)
@@ -60,7 +60,7 @@ Ouvrir ensuite <http://127.0.0.1:8000/>.
 
 | Outil | Version | Rôle |
 |---|---|---|
-| Python | 3.12 ou supérieur (exigé par Django 6.1) ; la CLI seule fonctionne dès 3.10 | Exécute l'application |
+| Python | 3.12 ou supérieur (exigé par Django 6.1) | Exécute l'application et la CLI |
 | FFmpeg | toute version récente | Fusion audio/vidéo, conversion des sous-titres en SRT |
 | Node.js ou Deno (Bun, QuickJS acceptés) | Node.js 20+ recommandé | Permet à yt-dlp de déchiffrer les formats YouTube ; sans lui, des qualités manquent |
 | Connexion Internet | | Accès à YouTube et à Facebook |
@@ -175,7 +175,7 @@ ytmovie_multiplatform/
     └── tests/                # tests de l'application
 ```
 
-**Aucune logique de téléchargement n'est dupliquée.** `core/ytmovie.py` expose des fonctions pures (`format_selector`, `download_arguments`, `build_subtitle_args`, `audio_languages`, `subtitle_languages`, `common_args`, `check_destination`...). La CLI les utilise pour lancer yt-dlp en sous-processus ; Django construit **la même ligne d'arguments**, la convertit avec `yt_dlp.parse_options` et l'exécute avec l'API Python pour obtenir des hooks de progression. Analyse (`/api/analyze/`) et téléchargement (`/api/downloads/`) sont deux étapes distinctes.
+**Aucune logique de téléchargement n'est dupliquée, ni entre YouTube et Facebook, ni entre le web et la CLI.** `core/` contient les fonctions pures (`platforms`, `format_selector`, `download_arguments`, `free_stem`, `mediacheck`…). `downloader/services/` enchaîne le traitement : `validators` (URL), `analysis` (options autorisées), `options` (validation du choix), `naming`, `cookies`, puis `runner.execute_download`, qui télécharge, collecte les fichiers, garantit le MP4 H.264 + AAC et produit les avertissements. Deux adaptateurs seulement : `runner.run_job` (progression et résultat enregistrés en base, pour la page web) et `downloader/cli.py` (questions et progression dans le terminal). Analyse (`/api/analyze/`) et téléchargement (`/api/downloads/`) sont deux étapes distinctes.
 
 ## API JSON
 
@@ -292,7 +292,7 @@ Les échecs d'authentification donnent un conseil adapté à la source utilisée
 python manage.py test
 ```
 
-Les tests n'ont besoin ni d'Internet ni de YouTube : l'analyse est testée sur des fiches vidéo réalistes, et le téléchargement réel par yt-dlp est testé contre un petit serveur HTTP local (progression, erreur réseau, annulation, reprise, parcours complet URL, analyse, choix, confirmation, téléchargement, accès au fichier). Les tests de `core/` vérifient que la ligne de commande de la CLI est identique à celle d'origine.
+Les tests n'ont besoin ni d'Internet ni de YouTube : l'analyse est testée sur des fiches vidéo réalistes, et le téléchargement réel par yt-dlp est testé contre un petit serveur HTTP local (progression, erreur réseau, annulation, reprise, parcours complet URL, analyse, choix, confirmation, téléchargement, accès au fichier). Les tests de `core/` vérifient la ligne de commande yt-dlp (identique à celle d'origine pour YouTube) et la conversion MP4 avec de vraies vidéos FFmpeg ; ceux de la CLI (`downloader/tests/test_cli.py`) vérifient qu'elle fait les mêmes choix que la page web (options par défaut, cookies, noms, erreurs).
 
 ```bash
 python manage.py check                       # configuration et prérequis
@@ -301,21 +301,34 @@ python manage.py makemigrations --check      # migrations à jour
 
 ## Ligne de commande (CLI)
 
-La CLI interactive est conservée. Elle produit des **MP4 en H.264 + AAC** avec choix de la résolution, de la langue audio et des sous-titres SRT. Elle utilise son propre environnement `core/.venv`, créé et réparé automatiquement au premier lancement (aucun `pip install` manuel nécessaire).
+La CLI est un second écran pour **les mêmes services que l'interface web** : mêmes plateformes (YouTube et Facebook, détectées d'après l'URL), mêmes options (format, résolution, langue audio, sous-titres) proposées d'après ce que la vidéo offre réellement, même choix du nom du fichier, même garantie MP4 H.264 + AAC pour Facebook, mêmes messages d'erreur, et **les mêmes cookies**.
 
 ```bash
 ./core/ytmovie.sh                          # mode interactif, l'URL est demandée
-./core/ytmovie.sh "https://youtu.be/XXXX"  # URL passée directement (YouTube ou Facebook)
+./core/ytmovie.sh "https://youtu.be/XXXX"  # YouTube ou Facebook, détecté automatiquement
 ./core/ytmovie.sh "URL" -o ~/Videos/Cours  # dossier de destination
-./core/ytmovie.sh "URL" --cookies-from-browser firefox
-./core/ytmovie.sh "URL" --cookies cookies.txt
+./core/ytmovie.sh "URL" -n "Cours partie 1"   # nom du fichier (sinon : titre original, sans identifiant)
+./core/ytmovie.sh "URL" -y                 # aucune question : valeurs par défaut de la page web
+./core/ytmovie.sh "URL" -y --profile mp4 -q 720 --audio-lang fr-FR --subs fr,en --auto-subs fr
+./core/ytmovie.sh "URL" --cookies-from-browser firefox   # remplace les cookies habituels, une fois
+./core/ytmovie.sh "URL" --cookies cookies.txt            # idem avec un fichier
 ./core/ytmovie.sh --update                 # met à jour yt-dlp
 ./core/ytmovie.sh --reset                  # supprime core/.venv
+python manage.py ytmovie "URL" -y          # même programme, depuis l'environnement du projet
 ```
 
-Sous Windows : `py core\ytmovie.py [URL] [-o DOSSIER]`.
+Sous Windows : `py core\ytmovie.py [URL] [options]`. Toutes les options : `./core/ytmovie.sh URL -h`.
 
-Le dossier de destination suit l'ordre : option `-o`, variable d'environnement `YTMOVIE_DIR`, dossier par défaut du système. Le sélecteur de formats essaie, dans l'ordre : MP4/H.264 avec audio AAC de la langue choisie, puis sans préférence de langue, puis tout audio, puis des replis sans contrainte de codec, toujours dans la limite de résolution.
+**Ce qui est partagé avec l'interface web**
+- **Configuration** : le fichier `.env` (`YTMOVIE_DIR`, `YTMOVIE_COOKIES_FILE`, `YTMOVIE_COOKIES_FROM_BROWSER`, `YTMOVIE_DATA_DIR`…) et la base `db.sqlite3` du projet. Au premier lancement, la CLI crée la base si besoin (`migrate`) ; aucun `DJANGO_SECRET_KEY` n'est exigé pour elle. Dossier de destination : option `-o`, sinon `YTMOVIE_DIR`, sinon le dossier par défaut du système.
+- **Cookies** : même sélection que la page *Cookies* (mode choisi dans l'interface, sinon `.env`, sinon navigateur détecté, sinon le `cookies.txt` importé, chiffré dans `YTMOVIE_DATA_DIR`). Un `cookies.txt` importé depuis l'interface (ou par l'extension) sert donc à la CLI sans rien refaire, et inversement les cookies renouvelés par yt-dlp sont remis à jour dans le magasin commun. La source utilisée est affichée avant le téléchargement. `--cookies` et `--cookies-from-browser` ne remplacent la configuration que pour la commande en cours et ne la modifient pas.
+- **Noms de fichiers** : titre original sans identifiant, `Titre (2)` si le nom existe déjà, nom saisi nettoyé et refusé s'il est déjà pris, jamais écrasé.
+- **MP4 H.264 + AAC** : pour Facebook, vérification puis conversion après le téléchargement, avec progression (voir plus haut). `--profile webm|mkv|auto` désactive la conversion.
+- **Erreurs** : même classification et mêmes messages (« Facebook exige une connexion… », « YouTube limite temporairement… ») avec les détails techniques en dessous ; code de sortie 0 (réussi), 1 (erreur), 2 (adresse ou option invalide), 130 (interrompu : les fichiers partiels sont conservés et repris à la relance).
+
+Le sélecteur de formats (commun au web et à la CLI) essaie, dans l'ordre : MP4/H.264 avec audio AAC de la langue choisie, puis sans préférence de langue, puis tout audio, puis des replis sans contrainte de codec, toujours dans la limite de résolution.
+
+Prérequis : les mêmes que l'application (Python 3.12+, FFmpeg). Si l'interpréteur courant n'a pas Django et yt-dlp, le lanceur crée `core/.venv` et y installe `requirements.txt`.
 
 ## Mise à jour
 

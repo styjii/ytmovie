@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# ytmovie.sh — lanceur de YouTube Downloader (Linux, Xubuntu, macOS ; bash ou zsh)
+# ytmovie.sh — lanceur du téléchargeur YouTube et Facebook (Linux, Xubuntu, macOS ; bash ou zsh)
 #
 # Usage :
-#   ./ytmovie.sh [URL] [-o DOSSIER]   lance le téléchargeur
-#   ./ytmovie.sh URL --cookies-from-browser firefox   utilise les cookies du navigateur
-#   ./ytmovie.sh URL --cookies cookies.txt            utilise un fichier de cookies
+#   ./ytmovie.sh [URL] [-o DOSSIER] [-n NOM]   lance le téléchargeur (questions dans le terminal)
+#   ./ytmovie.sh URL -y [--profile mp4] [-q 720]   sans question, options en ligne de commande
+#   ./ytmovie.sh URL --cookies-from-browser firefox   cookies d'un navigateur (une seule fois)
+#   ./ytmovie.sh URL --cookies cookies.txt            fichier de cookies (une seule fois)
 #   ./ytmovie.sh --update             met à jour yt-dlp dans .venv
 #   ./ytmovie.sh --reset              supprime .venv (recréé au prochain lancement)
 #   ./ytmovie.sh --help               affiche cette aide
 #
-# Le script vérifie Python (>= 3.10), le module venv et FFmpeg, puis lance
-# ytmovie.py. Le dossier .venv et yt-dlp sont créés automatiquement.
+# Même configuration (.env) et mêmes cookies que l'interface web. Le script vérifie Python (>= 3.12),
+# le module venv et FFmpeg, puis lance ytmovie.py : .venv et les dépendances du projet sont créés
+# automatiquement. Toutes les options : ./ytmovie.sh URL -h (ou python manage.py ytmovie -h).
 
 set -euo pipefail
 
@@ -27,7 +29,7 @@ VENV_DIR="$SCRIPT_DIR/.venv"
 
 die() { printf 'Erreur : %s\n' "$*" >&2; exit 1; }
 
-usage() { sed -n '2,13p' "${BASH_SOURCE[0]:-$0}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,15p' "${BASH_SOURCE[0]:-$0}" | sed 's/^# \{0,1\}//'; }
 
 [ -f "$MAIN" ] || die "ytmovie.py introuvable dans $SCRIPT_DIR"
 
@@ -39,16 +41,16 @@ case "${1:-}" in
         exit 0 ;;
 esac
 
-# --- Python >= 3.10 ---------------------------------------------------------
+# --- Python >= 3.12 ---------------------------------------------------------
 PYTHON=""
 for candidate in python3 python; do
     if command -v "$candidate" >/dev/null 2>&1 \
-       && "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; then
+       && "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 12))' 2>/dev/null; then
         PYTHON="$candidate"
         break
     fi
 done
-[ -n "$PYTHON" ] || die "Python 3.10 ou supérieur est requis.
+[ -n "$PYTHON" ] || die "Python 3.12 ou supérieur est requis (Django 6.1).
   Xubuntu / Ubuntu : sudo apt install python3 python3-venv
   macOS            : brew install python"
 

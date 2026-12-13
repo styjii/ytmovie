@@ -198,10 +198,3 @@ class FreeNameTests(TestCase):
         stem = ytmovie.free_stem(self.tmp, "T" * 20, 20)
         self.assertEqual(stem, "T" * 16 + " (2)")
         self.assertLessEqual(len(stem), 20)
-
-    def test_cli_name_is_the_original_title_and_can_be_changed(self):
-        (self.tmp / "Mon film.mp4").write_bytes(b"x")
-        self.assertEqual(ytmovie.choose_stem(self.tmp, "Mon film", ""), "Mon film (2)")
-        self.assertEqual(ytmovie.choose_stem(self.tmp, "Mon film", "Cours: partie 1.mp4"), "Cours - partie 1")
-        with self.assertRaises(SystemExit):  # nom choisi déjà pris : refusé, jamais écrasé
-            ytmovie.choose_stem(self.tmp, "Mon film", "Mon film")

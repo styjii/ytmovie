@@ -16,7 +16,8 @@ import logging
 import re
 import threading
 import time
-from typing import Any
+from dataclasses import dataclass, field
+from typing import Any, Callable
 
 from django.conf import settings
 from django.db import connections
@@ -45,6 +46,20 @@ Status = DownloadJob.Status
 # --------------------------------------------------------------------------
 # Suivi de progression
 # --------------------------------------------------------------------------
+# Un « sink » reçoit les champs de progression (phase, progress, downloaded_bytes, total_bytes,
+# speed, eta) à chaque mise à jour.
+Sink = Callable[[dict[str, Any]], None]
+
+
+def database_sink(job_id: Any) -> Sink:
+    """Enregistre la progression dans la tâche (tant qu'elle est « en cours »)."""
+
+    def write(fields: dict[str, Any]) -> None:
+        DownloadJob.objects.filter(pk=job_id, status=Status.RUNNING).update(**fields)
+
+    return write
+
+
 class ProgressTracker:
     """Transforme les événements de yt-dlp en progression globale persistée.
 
@@ -52,9 +67,13 @@ class ProgressTracker:
     progression est calculée sur l'ensemble, et ne recule jamais.
     """
 
-    def __init__(self, job_id: Any, cancel: threading.Event | None = None) -> None:
+    def __init__(
+        self, job_id: Any, cancel: threading.Event | None = None, sink: "Sink | None" = None
+    ) -> None:
         self.job_id = job_id
         self.cancel = cancel
+        # Où va la progression : la base (interface web) ou le terminal (CLI), au choix de l'appelant.
+        self.sink = sink or database_sink(job_id)
         self._files: dict[str, dict[str, Any]] = {}
         self._expected: int | None = None
         self._progress = 0.0
@@ -135,13 +154,15 @@ class ProgressTracker:
             return
         self._last_flush = now
         downloaded, total = self.totals()
-        DownloadJob.objects.filter(pk=self.job_id, status=Status.RUNNING).update(
-            phase=self.phase,
-            progress=round(self._progress, 1),
-            downloaded_bytes=downloaded,
-            total_bytes=total,
-            speed=self.speed,
-            eta=int(self.eta) if self.eta is not None else None,
+        self.sink(
+            {
+                "phase": self.phase,
+                "progress": round(self._progress, 1),
+                "downloaded_bytes": downloaded,
+                "total_bytes": total,
+                "speed": self.speed,
+                "eta": int(self.eta) if self.eta is not None else None,
+            }
         )
 
 
@@ -201,7 +222,7 @@ def result_warnings(logger: Any, options: DownloadOptions, files: list[dict[str,
 
 
 def _ensure_mp4(
-    job_id: Any, files: list[dict[str, Any]], cancel: threading.Event | None
+    sink: Sink, files: list[dict[str, Any]], cancel: threading.Event | None
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Vérifie chaque vidéo téléchargée et la convertit en MP4 (H.264 + AAC) si elle ne l'est pas.
 
@@ -214,18 +235,14 @@ def _ensure_mp4(
     last_flush = 0.0
 
     def start(_problems: list[str]) -> None:
-        DownloadJob.objects.filter(pk=job_id, status=Status.RUNNING).update(
-            phase="converting", progress=0, speed=None, eta=None
-        )
+        sink({"phase": "converting", "progress": 0, "speed": None, "eta": None})
 
     def progress(percent: float) -> None:
         nonlocal last_flush
         now = time.monotonic()
         if now - last_flush >= PROGRESS_THROTTLE_SECONDS:
             last_flush = now
-            DownloadJob.objects.filter(pk=job_id, status=Status.RUNNING).update(
-                phase="converting", progress=round(percent, 1)
-            )
+            sink({"phase": "converting", "progress": round(percent, 1)})
 
     for entry in files:
         path = resolve_download_file(entry["name"]) if entry["kind"] == "video" else None
@@ -254,11 +271,111 @@ def _ensure_mp4(
     return result, notes
 
 
+@dataclass(frozen=True)
+class DownloadSpec:
+    """Tout ce qu'il faut pour télécharger : indépendant de la base et de l'interface."""
+
+    url: str
+    platform: str
+    video_id: str
+    title: str
+    options: DownloadOptions
+
+
+@dataclass
+class Execution:
+    files: list[dict[str, Any]]
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def total_bytes(self) -> int | None:
+        return sum(f["size"] for f in self.files if f["kind"] == "video") or None
+
+
+def execute_download(
+    spec: DownloadSpec,
+    sink: Sink,
+    cancel: threading.Event | None = None,
+    cookie_notes: list[str] | None = None,
+) -> Execution:
+    """Télécharge, collecte les fichiers, garantit le MP4 H.264 + AAC si la plateforme l'exige.
+
+    C'est LE traitement commun à l'interface web (`run_job`) et à la CLI : mêmes arguments yt-dlp,
+    mêmes cookies, mêmes noms de fichiers, mêmes vérifications, mêmes avertissements. Il ne touche
+    pas à la base : la progression part vers `sink`, les erreurs sont levées (AppError, YTMovieError,
+    erreurs yt-dlp, DownloadCancelled) pour que l'appelant les présente à sa façon.
+    `cookie_notes` : liste que l'appelant garde pour y retrouver les cookies ignorés, même en cas d'échec.
+    """
+    import yt_dlp
+
+    started = time.time()
+    notes = cookie_notes if cookie_notes is not None else []
+    options, platform = spec.options, spec.platform
+    download_dir = settings.YTMOVIE_DIR
+    ytmovie.check_destination(download_dir)
+    filename = options.filename
+    if filename is None:  # tâche ancienne, sans nom choisi : nom original, sans identifiant
+        limit = ytmovie.stem_limit(download_dir)
+        filename = ytmovie.free_stem(
+            download_dir, ytmovie.suggest_stem(spec.title or "video", limit), limit
+        )
+    args = ytmovie.download_arguments(
+        spec.url,
+        download_dir,
+        options.cap,
+        options.audio_language,
+        ytmovie.build_subtitle_args(list(options.manual_subtitles), list(options.auto_subtitles)),
+        profile=options.profile,
+        filename=filename,
+        platform_key=platform,
+    )
+
+    def run(source):
+        opts, logger = build_ydl_opts(args, source)
+        tracker = ProgressTracker(None, cancel, sink)
+        opts["progress_hooks"] = [tracker.hook]
+        opts["postprocessor_hooks"] = [tracker.postprocessor_hook]
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            return ydl.sanitize_info(ydl.extract_info(spec.url, download=True)), logger
+
+    info, logger = cookies.run_with_cookies(run, notes, platform)
+    files = collect_files(info or {}, spec.video_id, started, filename)
+    if not files:
+        if logger.lines:  # yt-dlp a signalé la cause sans lever d'exception
+            raise classify_error(" ".join(logger.lines[-3:]), platform)
+        raise AppError(
+            "no_output",
+            "Le téléchargement s'est terminé sans produire de fichier.",
+            status=500,
+            retryable=True,
+            detail="yt-dlp n'a signalé ni fichier ni erreur.",
+        )
+    conversion_notes: list[str] = []
+    if platforms.get(platform).ensure_mp4 and options.profile == "mp4":
+        files, conversion_notes = _ensure_mp4(sink, files, cancel)
+    warnings = [*notes, *conversion_notes, *result_warnings(logger, options, files)][:MAX_WARNINGS]
+    return Execution(files, warnings)
+
+
+def failure_from(exc: BaseException, platform: str | None, notes: list[str]) -> AppError:
+    """Erreur présentable (message, code, détail) pour n'importe quelle exception d'un téléchargement.
+    Même classification dans l'interface web et dans la CLI."""
+    import yt_dlp
+
+    if isinstance(exc, AppError):
+        return _annotate(exc, notes)
+    if isinstance(exc, ytmovie.YTMovieError):
+        return AppError("destination_error", clean_message(exc), 500, True, describe_exception(exc))
+    if isinstance(exc, yt_dlp.utils.YoutubeDLError):
+        return _annotate(classify_exception(exc, platform), notes)
+    log.exception("Échec inattendu du téléchargement", exc_info=exc)
+    return _annotate(classify_exception(exc, platform), notes)
+
+
 def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
     """Exécute la tâche jusqu'au bout (synchrone) et enregistre le résultat. Ne lève jamais."""
     import yt_dlp
 
-    started = time.time()
     cookie_notes: list[str] = []  # cookies ignorés ou illisibles : jamais passés sous silence
     platform = None  # plateforme de la vidéo, connue dès que la tâche est lue (messages d'erreur)
     try:
@@ -276,51 +393,9 @@ def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
             warnings=[],
             retryable=False,
         )
-        download_dir = settings.YTMOVIE_DIR
-        ytmovie.check_destination(download_dir)
-        filename = options.filename
-        if filename is None:  # tâche ancienne, sans nom choisi : nom original, sans identifiant
-            limit = ytmovie.stem_limit(download_dir)
-            filename = ytmovie.free_stem(
-                download_dir, ytmovie.suggest_stem(job.title or "video", limit), limit
-            )
-        args = ytmovie.download_arguments(
-            job.url,
-            download_dir,
-            options.cap,
-            options.audio_language,
-            ytmovie.build_subtitle_args(
-                list(options.manual_subtitles), list(options.auto_subtitles)
-            ),
-            profile=options.profile,
-            filename=filename,
-            platform_key=platform,
-        )
-
-        def run(source):
-            opts, logger = build_ydl_opts(args, source)
-            tracker = ProgressTracker(job_id, cancel)
-            opts["progress_hooks"] = [tracker.hook]
-            opts["postprocessor_hooks"] = [tracker.postprocessor_hook]
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                return ydl.sanitize_info(ydl.extract_info(job.url, download=True)), logger
-
-        info, logger = cookies.run_with_cookies(run, cookie_notes, platform)
-        files = collect_files(info or {}, job.video_id, started, filename)
-        if not files:
-            if logger.lines:  # yt-dlp a signalé la cause sans lever d'exception
-                raise classify_error(" ".join(logger.lines[-3:]), platform)
-            raise AppError(
-                "no_output",
-                "Le téléchargement s'est terminé sans produire de fichier.",
-                status=500,
-                retryable=True,
-                detail="yt-dlp n'a signalé ni fichier ni erreur.",
-            )
-        conversion_notes: list[str] = []
-        if platforms.get(platform).ensure_mp4 and options.profile == "mp4":
-            files, conversion_notes = _ensure_mp4(job_id, files, cancel)
-        total = sum(f["size"] for f in files if f["kind"] == "video") or None
+        spec = DownloadSpec(job.url, job.platform, job.video_id, job.title, options)
+        result = execute_download(spec, database_sink(job_id), cancel, cookie_notes)
+        total = result.total_bytes
         _finish(
             job_id,
             status=Status.DONE,
@@ -330,23 +405,13 @@ def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
             total_bytes=total,
             speed=None,
             eta=None,
-            files=files,
-            warnings=[*cookie_notes, *conversion_notes, *result_warnings(logger, options, files)][:MAX_WARNINGS],
+            files=result.files,
+            warnings=result.warnings,
         )
     except yt_dlp.utils.DownloadCancelled:
         _finish(job_id, status=Status.CANCELLED, phase="", speed=None, eta=None, retryable=True)
-    except AppError as exc:
-        _fail(job_id, _annotate(exc, cookie_notes))
-    except ytmovie.YTMovieError as exc:
-        _fail(
-            job_id,
-            AppError("destination_error", clean_message(exc), 500, True, describe_exception(exc)),
-        )
-    except yt_dlp.utils.YoutubeDLError as exc:
-        _fail(job_id, _annotate(classify_exception(exc, platform), cookie_notes))
     except (Exception, SystemExit) as exc:
-        log.exception("Échec inattendu du téléchargement %s", job_id)
-        _fail(job_id, _annotate(classify_exception(exc, platform), cookie_notes))
+        _fail(job_id, failure_from(exc, platform, cookie_notes))
     return DownloadJob.objects.get(pk=job_id)
 
 
