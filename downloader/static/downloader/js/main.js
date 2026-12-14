@@ -12,9 +12,13 @@ const PROFILE_NOTES = {
 };
 const PHASES = {
   starting: "Préparation", video: "Téléchargement de la vidéo", audio: "Téléchargement de l'audio",
-  media: "Téléchargement", subtitles: "Téléchargement des sous-titres", processing: "Assemblage et conversion", converting: "Conversion en MP4 (H.264 + AAC)",
+  media: "Téléchargement", subtitles: "Téléchargement des sous-titres", processing: "Finalisation du fichier", merging: "Fusion de la vidéo et de l'audio",
+  extracting_audio: "Extraction de l'audio", recoding: "Conversion du format", converting: "Conversion en MP4 (H.264 + AAC)",
   cancelling: "Annulation en cours",
 };
+// Phases où des octets sont reçus : seules elles ont une taille, une vitesse et un temps restant.
+// « converting » a un vrai pourcentage (ffmpeg) ; les autres post-traitements n'en ont pas.
+const DOWNLOAD_PHASES = new Set(["video", "audio", "media", "subtitles"]);
 const STATUS_LABELS = { pending: "En attente", running: "En cours", done: "Terminé", failed: "Échec", cancelled: "Annulé" };
 const SUB_MODES = [
   { key: "none", label: "Aucun" }, { key: "manual", label: "Manuels" },
@@ -459,16 +463,20 @@ function renderJob(job) {
   const sub = [job.platform?.label, job.video.channel, job.attempts > 1 ? `tentative ${job.attempts}` : ""].filter(Boolean).join(", ");
   el.jobSub.textContent = sub;
 
-  const indeterminate = job.active && (["starting", "processing", "cancelling"].includes(job.phase) || (job.progress === 0 && !job.total_bytes));
+  const downloading = job.active && DOWNLOAD_PHASES.has(job.phase);
+  const measurable = downloading || (job.active && job.phase === "converting");
+  const indeterminate = job.active && (!measurable || job.progress === 0 && !job.total_bytes);
   el.reel.dataset.state = indeterminate ? "indeterminate" : job.status === "running" || job.status === "pending" ? "running" : job.status;
   el.reelFill.style.width = `${job.status === "done" ? 100 : job.progress}%`;
   el.reel.setAttribute("aria-valuenow", String(Math.round(job.status === "done" ? 100 : job.progress)));
+  if (indeterminate) el.reel.removeAttribute("aria-valuenow");
 
+  const approx = job.total_estimated ? "~" : "";
   el.phase.textContent = job.active ? (PHASES[job.phase] || "Téléchargement") : STATUS_LABELS[job.status];
-  el.percent.textContent = job.active && job.progress > 0 ? `${job.progress.toFixed(1).replace(".", ",")} %` : "";
-  el.bytes.textContent = job.active && job.downloaded_bytes ? `${formatBytes(job.downloaded_bytes)}${job.total_bytes ? ` sur ${formatBytes(job.total_bytes)}` : ""}` : "";
-  el.speed.textContent = job.active && job.speed ? `${formatBytes(job.speed)}/s` : "";
-  el.eta.textContent = job.active && job.eta != null ? `reste ${formatEta(job.eta)}` : "";
+  el.percent.textContent = measurable && job.progress > 0 ? `${approx}${job.progress.toFixed(1).replace(".", ",")} %` : "";
+  el.bytes.textContent = downloading && job.downloaded_bytes ? `${formatBytes(job.downloaded_bytes)}${job.total_bytes ? ` sur ${approx}${formatBytes(job.total_bytes)}` : ""}` : "";
+  el.speed.textContent = downloading && job.speed ? `${formatBytes(job.speed)}/s` : "";
+  el.eta.textContent = downloading && job.eta != null && job.total_bytes ? `reste ${approx}${formatEta(job.eta)}` : "";
 
   if (job.error) fillError(el.jobError, job.error); else clear(el.jobError);
   show(el.jobError, Boolean(job.error));

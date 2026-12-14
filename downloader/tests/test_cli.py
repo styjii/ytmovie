@@ -374,6 +374,33 @@ class CliProgressTests(TestCase):
         self.assertTrue(out.getvalue().endswith("\n"))
 
 
+class CliProgressAccuracyTests(TestCase):
+    def line(self, **fields):
+        out = io.StringIO()
+        cli.TerminalProgress(out)(fields)
+        return out.getvalue().strip()
+
+    def test_estimated_total_is_marked_with_a_tilde(self):
+        line = self.line(phase="audio", progress=40.0, downloaded_bytes=40_000_000, total_bytes=100_000_000,
+                         total_estimated=True, speed=2e6, eta=30)
+        self.assertIn("~ 40.0 %", line)
+        self.assertIn("/ ~100,0 Mo", line)
+        self.assertIn("reste ~0:30", line)
+
+    def test_unknown_total_shows_bytes_without_percent_or_eta(self):
+        line = self.line(phase="video", progress=0, downloaded_bytes=40_000_000, total_bytes=None, speed=2e6, eta=None)
+        self.assertNotIn("%", line)
+        self.assertNotIn("reste", line)
+        self.assertIn("40,0 Mo", line)
+
+    def test_merge_phase_has_no_percentage_speed_or_bytes(self):
+        line = self.line(phase="merging", progress=100.0, downloaded_bytes=295_000_000, total_bytes=295_000_000,
+                         speed=None, eta=None)
+        self.assertIn("Fusion", line)
+        self.assertNotIn("%", line)
+        self.assertNotIn("Mo", line)
+
+
 class ManagementCommandTests(CliBase):
     def test_manage_py_ytmovie_runs_the_same_cli(self):
         with mock.patch.object(analysis_service, "extract_video_info") as extract, \

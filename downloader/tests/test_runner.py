@@ -317,3 +317,183 @@ class FacebookRunJobTests(RunnerTestCase):
         self.assertEqual(result.error_code, "network")
         self.assertIn("Facebook", result.error_message)
         self.assertNotIn("YouTube", result.error_message)
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+def make_tracker(clock=None):
+    """Suivi branché sur une liste : chaque `flush` enregistre les champs envoyés."""
+    sent = []
+    tracker = runner.ProgressTracker(None, None, sent.append, clock=clock or FakeClock())
+    tracker.flush = lambda force=False, _real=tracker.flush: _real(force=True)  # sans limitation de débit
+    return tracker, sent
+
+
+def event(fmt, status="downloading", done=0, total=None, **extra):
+    info = {"format_id": fmt, "vcodec": "avc1" if fmt.startswith("v") else "none",
+            "acodec": "none" if fmt.startswith("v") else "mp4a", "ext": "mp4"}
+    return {"status": status, "downloaded_bytes": done, "total_bytes": total, "filename": f"x.f{fmt}.mp4",
+            "info_dict": info, **extra}
+
+
+MB = 1_000_000
+
+
+class ProgressTrackerTests(unittest.TestCase):
+    def plan(self, tracker, video=233 * MB, audio=62 * MB, exact=True):
+        key = "filesize" if exact else "filesize_approx"
+        tracker.plan({"requested_formats": [
+            {"format_id": "v1", "vcodec": "avc1", "acodec": "none", key: video},
+            {"format_id": "a1", "vcodec": "none", "acodec": "mp4a", key: audio}]})
+
+    def test_total_covers_every_planned_file_so_downloaded_never_exceeds_it(self):
+        # Régression : le total restait figé à la taille de la vidéo (« 295 Mo sur 233 Mo »).
+        tracker, sent = make_tracker()
+        self.plan(tracker)
+        tracker.hook(event("v1", done=233 * MB, total=233 * MB))
+        tracker.hook(event("v1", "finished", 233 * MB, 233 * MB))
+        tracker.hook(event("a1", done=62 * MB, total=62 * MB))
+        for fields in sent:
+            self.assertEqual(fields["total_bytes"], 295 * MB)
+            self.assertLessEqual(fields["downloaded_bytes"], fields["total_bytes"])
+            self.assertLessEqual(fields["progress"], 100)
+        video_done = next(f for f in sent if f["downloaded_bytes"] == 233 * MB)
+        self.assertAlmostEqual(video_done["progress"], 233 / 295 * 100, delta=0.1)  # pas 99,9 ni 100
+        self.assertFalse(sent[-1]["total_estimated"])
+
+    def test_progress_is_not_100_while_a_file_remains(self):
+        tracker, sent = make_tracker()
+        self.plan(tracker)
+        tracker.hook(event("v1", "finished", 233 * MB, 233 * MB))
+        self.assertLess(sent[-1]["progress"], 100)
+        tracker.hook(event("a1", "finished", 62 * MB, 62 * MB))
+        self.assertEqual(sent[-1]["progress"], 100)
+
+    def test_approximate_sizes_are_flagged_and_corrected_by_the_real_size(self):
+        tracker, sent = make_tracker()
+        self.plan(tracker, video=200 * MB, audio=60 * MB, exact=False)
+        tracker.hook(event("v1", done=MB))
+        self.assertTrue(sent[-1]["total_estimated"])
+        self.assertEqual(sent[-1]["total_bytes"], 260 * MB)
+        tracker.hook(event("v1", done=2 * MB, total=233 * MB))  # le serveur donne la vraie taille
+        self.assertEqual(sent[-1]["total_bytes"], 233 * MB + 60 * MB)
+
+    def test_stale_estimate_below_received_bytes_is_not_used(self):
+        tracker, sent = make_tracker()
+        # flux sans taille exacte, estimation de yt-dlp dépassée par les octets reçus
+        tracker.hook(event("v1", done=300 * MB, total_bytes_estimate=233 * MB))
+        self.assertIsNone(sent[-1]["total_bytes"])
+        self.assertEqual(sent[-1]["progress"], 0)  # barre indéterminée, pas « 100 % »
+
+    def test_lying_content_length_is_not_trusted(self):
+        tracker, sent = make_tracker()
+        tracker.hook(event("v1", done=12 * MB, total=10 * MB))
+        self.assertIsNone(sent[-1]["total_bytes"])
+        self.assertEqual(sent[-1]["progress"], 0)
+
+    def test_unknown_size_of_one_file_makes_total_and_percent_unknown(self):
+        tracker, sent = make_tracker()
+        tracker.plan({"requested_formats": [
+            {"format_id": "v1", "vcodec": "avc1", "acodec": "none", "filesize": 233 * MB},
+            {"format_id": "a1", "vcodec": "none", "acodec": "mp4a"}]})
+        tracker.hook(event("v1", done=100 * MB, total=233 * MB))
+        self.assertIsNone(sent[-1]["total_bytes"])
+        self.assertEqual(sent[-1]["progress"], 0)
+        self.assertEqual(sent[-1]["downloaded_bytes"], 100 * MB)  # les octets reçus restent affichés
+
+    def test_fragmented_stream_uses_fragment_count_not_a_moving_byte_estimate(self):
+        tracker, sent = make_tracker()
+        for index, done, estimate in ((1, 10 * MB, 20 * MB), (5, 52 * MB, 30 * MB), (10, 100 * MB, 90 * MB)):
+            tracker.hook(event("v1", done=done, total=None, total_bytes_estimate=estimate,
+                               fragment_index=index, fragment_count=20))
+            self.assertAlmostEqual(sent[-1]["progress"], index / 20 * 100, delta=0.1)
+            self.assertGreaterEqual(sent[-1]["total_bytes"], done)
+            self.assertTrue(sent[-1]["total_estimated"])
+        tracker.hook(event("v1", "finished", 190 * MB, 190 * MB))
+        self.assertEqual(sent[-1]["progress"], 100)
+        self.assertEqual(sent[-1]["total_bytes"], 190 * MB)
+        self.assertFalse(sent[-1]["total_estimated"])
+
+    def test_speed_and_eta_come_from_real_traffic_across_files(self):
+        clock = FakeClock()
+        tracker, sent = make_tracker(clock)
+        self.plan(tracker, video=40 * MB, audio=20 * MB)
+        tracker.hook(event("v1", done=MB, total=40 * MB))
+        clock.now += 2
+        tracker.hook(event("v1", done=11 * MB, total=40 * MB))  # 10 Mo en 2 s
+        self.assertAlmostEqual(sent[-1]["speed"], 5 * MB, delta=1)
+        # reste = 60 - 11 Mo, y compris l'audio à venir (yt-dlp ne donnerait que la vidéo)
+        self.assertEqual(sent[-1]["eta"], int(49 * MB / (5 * MB)))
+
+    def test_stalled_transfer_has_no_eta(self):
+        clock = FakeClock()
+        tracker, sent = make_tracker(clock)
+        self.plan(tracker, video=40 * MB, audio=20 * MB)
+        tracker.hook(event("v1", done=MB, total=40 * MB))
+        clock.now += 30
+        tracker.hook(event("v1", done=MB, total=40 * MB))
+        self.assertIsNone(sent[-1]["eta"])
+
+    def test_resumed_partial_file_does_not_count_as_speed(self):
+        clock = FakeClock()
+        tracker, sent = make_tracker(clock)
+        self.plan(tracker, video=40 * MB, audio=20 * MB)
+        tracker.hook(event("v1", done=30 * MB, total=40 * MB))  # reprise d'un .part de 30 Mo
+        clock.now += 1
+        tracker.hook(event("v1", done=31 * MB, total=40 * MB))
+        self.assertAlmostEqual(sent[-1]["speed"], MB, delta=1)
+
+    def test_prior_postprocessor_does_not_end_the_download(self):
+        # Régression : la conversion des sous-titres (avant téléchargement) forçait « 100 % ».
+        tracker, sent = make_tracker()
+        self.plan(tracker)
+        tracker.postprocessor_hook({"status": "started", "postprocessor": "FFmpegSubtitlesConvertor"})
+        tracker.hook(event("v1", done=MB, total=233 * MB))
+        self.assertEqual(sent[-1]["phase"], "video")
+        self.assertLess(sent[-1]["progress"], 5)
+
+    def test_postprocessing_is_a_separate_phase_after_the_downloads(self):
+        tracker, sent = make_tracker()
+        self.plan(tracker)
+        tracker.hook(event("v1", "finished", 233 * MB, 233 * MB))
+        tracker.hook(event("a1", "finished", 62 * MB, 62 * MB))
+        tracker.postprocessor_hook({"status": "started", "postprocessor": "Merger"})
+        self.assertEqual(sent[-1]["phase"], "merging")
+        self.assertEqual(sent[-1]["progress"], 100)
+        self.assertIsNone(sent[-1]["speed"])
+        self.assertIsNone(sent[-1]["eta"])
+        tracker.postprocessor_hook({"status": "started", "postprocessor": "ExtractAudio"})
+        self.assertEqual(sent[-1]["phase"], "extracting_audio")
+        tracker.postprocessor_hook({"status": "started", "postprocessor": "FormatPlanner"})
+        self.assertEqual(sent[-1]["phase"], "extracting_audio")  # notre propre PP est ignoré
+
+    def test_subtitles_are_not_part_of_the_media_total(self):
+        tracker, sent = make_tracker()
+        self.plan(tracker)
+        sub = {"status": "finished", "downloaded_bytes": 5_000, "total_bytes": 5_000, "filename": "x.fr.vtt",
+               "info_dict": {"format_id": "fr", "ext": "vtt", "vcodec": "none", "acodec": "none"}}
+        tracker.hook(sub)
+        self.assertEqual(sent[-1]["total_bytes"], 295 * MB)
+        self.assertEqual(sent[-1]["downloaded_bytes"], 0)
+
+
+class PlannerIntegrationTests(RunnerTestCase):
+    def test_real_download_goes_through_the_planner_with_consistent_totals(self):
+        sent = []
+        original = runner.ProgressTracker.plan
+
+        def spy(tracker, info):
+            sent.append(("plan", [f.get("format_id") for f in info.get("requested_formats") or [info]]))
+            original(tracker, info)
+
+        with LocalMediaServer(delay=0.02) as server, mock.patch.object(runner.ProgressTracker, "plan", spy):
+            result = runner.run_job(self.make_job(server.url()).id)
+        self.assertEqual(result.status, "done", result.error_message)
+        self.assertEqual(len(sent), 1, "le plan des formats doit être transmis avant le téléchargement")
+        self.assertFalse(result.total_estimated)

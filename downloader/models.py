@@ -61,6 +61,9 @@ class DownloadJob(models.Model):
     progress = models.FloatField(default=0, help_text="Pourcentage, de 0 à 100.")
     downloaded_bytes = models.BigIntegerField(default=0)
     total_bytes = models.BigIntegerField(null=True, blank=True)
+    total_estimated = models.BooleanField(
+        default=False, help_text="La taille totale est une estimation (flux fragmenté, taille annoncée approximative)."
+    )
     speed = models.FloatField(null=True, blank=True, help_text="Octets par seconde.")
     eta = models.PositiveIntegerField(null=True, blank=True, help_text="Secondes.")
 

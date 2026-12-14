@@ -166,6 +166,7 @@ def job_payload(job: DownloadJob) -> dict:
         "progress": job.progress,
         "downloaded_bytes": job.downloaded_bytes,
         "total_bytes": job.total_bytes,
+        "total_estimated": job.total_estimated,
         "speed": job.speed,
         "eta": job.eta,
         "video": {

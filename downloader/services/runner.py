@@ -65,27 +65,116 @@ def database_sink(job_id: Any) -> Sink:
     return write
 
 
-class ProgressTracker:
-    """Transforme les événements de yt-dlp en progression globale persistée.
+# Phases où des octets sont téléchargés (le reste est du post-traitement ou de l'attente).
+DOWNLOAD_PHASES = frozenset({"video", "audio", "media", "subtitles"})
+# Post-traitements de yt-dlp, par nom : ils n'ont pas de progression mesurable (fusion, extraction…).
+POST_PHASES = {
+    "Merger": "merging",
+    "FFmpegMerger": "merging",
+    "ExtractAudio": "extracting_audio",
+    "FFmpegExtractAudio": "extracting_audio",
+    "VideoConvertor": "recoding",
+    "FFmpegVideoConvertor": "recoding",
+    "VideoRemuxer": "recoding",
+    "FFmpegVideoRemuxer": "recoding",
+}
+PLANNER_NAME = "FormatPlanner"
+SPEED_WINDOW_SECONDS = 5.0
+MIN_SPEED_SPAN_SECONDS = 0.5
 
-    Une vidéo MP4 + AAC se télécharge en deux fichiers (vidéo puis audio) : la
-    progression est calculée sur l'ensemble, et ne recule jamais.
-    """
+
+class _Stream:
+    """Un fichier téléchargé par yt-dlp (vidéo, audio, flux unique) et ce qu'on en sait."""
+
+    __slots__ = (
+        "key", "kind", "downloaded", "hook_total", "hook_estimate", "frag_index", "frag_count",
+        "planned", "planned_exact", "finished", "contradicted", "_seen",
+    )
+
+    def __init__(self, key: str, kind: str) -> None:
+        self.key, self.kind = key, kind
+        self.downloaded = 0
+        self.hook_total: int | None = None  # taille exacte annoncée par le serveur
+        self.hook_estimate: int | None = None  # estimation de yt-dlp (flux sans taille exacte)
+        self.frag_index: int | None = None  # fragments terminés
+        self.frag_count: int | None = None
+        self.planned: int | None = None  # taille annoncée par l'extracteur, avant le transfert
+        self.planned_exact = False
+        self.finished = False
+        self.contradicted = False  # une source de taille s'est révélée inférieure aux octets reçus
+        self._seen = False
+
+    def measure(self) -> tuple[float, int, bool] | None:
+        """(fraction faite 0-1, taille totale, taille exacte ?) ou None si rien de fiable.
+
+        Chaque source de taille n'est retenue que si elle est compatible avec les octets déjà
+        reçus : une taille inférieure est une estimation périmée, pas une vérité à plafonner.
+        On passe alors à la source suivante, ou on déclare la taille inconnue."""
+        done = self.downloaded
+        if self.finished:
+            return 1.0, done, True
+        if self.hook_total:
+            if self.hook_total >= done:
+                return done / self.hook_total, self.hook_total, True
+            self.contradicted = True
+        if self.frag_count and self.frag_index is not None and 0 <= self.frag_index <= self.frag_count:
+            fraction = self.frag_index / self.frag_count
+            if fraction >= 0.05:  # extrapolation fiable : les fragments ont une durée comparable
+                return fraction, max(done, round(done / fraction)), False
+            if self.planned and self.planned >= done:  # début : l'annonce vaut mieux qu'une extrapolation
+                return fraction, self.planned, self.planned_exact
+            if fraction > 0:
+                return fraction, max(done, round(done / fraction)), False
+        if self.hook_estimate:
+            if self.hook_estimate >= done:
+                return done / self.hook_estimate, int(self.hook_estimate), False
+            self.contradicted = True
+        if self.planned:
+            if self.planned >= done:
+                return done / self.planned, self.planned, self.planned_exact
+            self.contradicted = True
+        return None
+
+
+class ProgressTracker:
+    """Transforme les événements de yt-dlp en progression persistée.
+
+    Un téléchargement MP4 se fait en plusieurs fichiers (vidéo, audio…) et chaque fichier a sa
+    propre taille, exacte (Content-Length), fragmentée (HLS/DASH : estimation) ou inconnue. La
+    progression globale est la somme pondérée par les tailles de chaque fichier : si l'une des
+    tailles est inconnue, le pourcentage et le total le sont aussi (barre indéterminée), au lieu
+    d'afficher un chiffre faux. La vitesse et le temps restant sont calculés ici, sur le trafic
+    réellement reçu, et non repris de yt-dlp (qui les donne par fichier, pas pour l'ensemble).
+
+    Le post-traitement (fusion, extraction audio…) est une phase à part, sans pourcentage."""
 
     def __init__(
-        self, job_id: Any, cancel: threading.Event | None = None, sink: "Sink | None" = None
+        self, job_id: Any, cancel: threading.Event | None = None, sink: "Sink | None" = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.job_id = job_id
         self.cancel = cancel
         # Où va la progression : la base (interface web) ou le terminal (CLI), au choix de l'appelant.
         self.sink = sink or database_sink(job_id)
-        self._files: dict[str, dict[str, Any]] = {}
-        self._expected: int | None = None
+        self._clock = clock
+        self._streams: dict[str, _Stream] = {}
+        self._transferred = 0  # octets réellement reçus (hors reprise d'un fichier partiel)
+        self._samples: list[tuple[float, int]] = []
         self._progress = 0.0
         self._last_flush = 0.0
         self.phase = "starting"
         self.speed: float | None = None
         self.eta: int | None = None
+
+    # -- plan : formats choisis par yt-dlp, connus avant le premier octet ---------
+    def plan(self, info: dict[str, Any]) -> None:
+        for fmt in info.get("requested_formats") or [info]:
+            kind = self._kind(fmt)
+            key = str(fmt.get("format_id") or fmt.get("id") or "?")
+            stream = self._streams.setdefault(key, _Stream(key, kind))
+            exact, approx = fmt.get("filesize"), fmt.get("filesize_approx")
+            stream.planned = int(exact or approx or 0) or None
+            stream.planned_exact = bool(exact)
 
     # -- hooks yt-dlp -------------------------------------------------------
     def hook(self, d: dict[str, Any]) -> None:
@@ -94,31 +183,47 @@ class ProgressTracker:
 
             raise yt_dlp.utils.DownloadCancelled()
         info = d.get("info_dict") or {}
-        key = str(d.get("filename") or d.get("tmpfilename") or info.get("id") or "?")
-        kind = self._kind(info)
-        entry = self._files.setdefault(key, {"kind": kind, "downloaded": 0, "total": None})
-        self._expected = self._expected or self._expected_total(info)
+        key = str(info.get("format_id") or d.get("filename") or d.get("tmpfilename") or info.get("id") or "?")
+        stream = self._streams.get(key)
+        if stream is None:
+            stream = self._streams[key] = _Stream(key, self._kind(info))
+            # Sans plan, `info` décrit ce seul fichier. (Avec plan, `filesize_approx` d'un événement
+            # peut être la somme de tous les formats : on ne s'en sert pas.)
+            if not any(s.planned for s in self._streams.values()):
+                size = info.get("filesize") or info.get("filesize_approx")
+                stream.planned, stream.planned_exact = (int(size) if size else None), bool(info.get("filesize"))
 
         status = d.get("status")
-        if status == "downloading":
-            entry["downloaded"] = int(d.get("downloaded_bytes") or 0)
-            entry["total"] = d.get("total_bytes") or d.get("total_bytes_estimate") or entry["total"]
-            self.speed = d.get("speed")
-            self.eta = d.get("eta")
-        elif status == "finished":
-            size = d.get("total_bytes") or d.get("downloaded_bytes") or entry["downloaded"]
-            entry["downloaded"] = entry["total"] = int(size or 0)
-            self.speed, self.eta = None, None
-        self.phase = {"video": "video", "audio": "audio", "subtitle": "subtitles"}.get(kind, "media")
+        downloaded = int(d.get("downloaded_bytes") or 0)
+        if status in ("downloading", "finished"):
+            self._count_traffic(stream, downloaded)
+            stream.downloaded = downloaded
+            total = d.get("total_bytes")
+            stream.hook_total = int(total) if total else stream.hook_total
+            estimate = d.get("total_bytes_estimate")
+            stream.hook_estimate = int(estimate) if estimate else None
+            if d.get("fragment_count"):
+                stream.frag_count = int(d["fragment_count"])
+                stream.frag_index = int(d.get("fragment_index") or 0)
+        if status == "finished":
+            stream.finished = True
+            stream.downloaded = downloaded or stream.downloaded
+        self.phase = {"video": "video", "audio": "audio", "subtitle": "subtitles"}.get(stream.kind, "media")
         self._update_progress()
+        self._update_rates()
         self.flush()
 
     def postprocessor_hook(self, d: dict[str, Any]) -> None:
-        if d.get("status") == "started":
-            self.phase = "processing"
-            self._progress = 100.0
-            self.speed, self.eta = None, None
-            self.flush(force=True)
+        name = str(d.get("postprocessor") or "")
+        if d.get("status") != "started" or name == PLANNER_NAME:
+            return
+        # Certains post-traitements tournent AVANT le téléchargement (ex. conversion des
+        # sous-titres) : ils ne signifient pas que le téléchargement est fini.
+        if not self.downloads_complete():
+            return
+        self.phase = POST_PHASES.get(name, "processing")
+        self.speed, self.eta = None, None
+        self.flush(force=True)
 
     # -- calculs --------------------------------------------------------------
     @staticmethod
@@ -132,25 +237,60 @@ class ProgressTracker:
             return "subtitle"
         return "media"
 
-    @staticmethod
-    def _expected_total(info: dict[str, Any]) -> int | None:
-        formats = info.get("requested_formats") or [info]
-        sizes = [f.get("filesize") or f.get("filesize_approx") for f in formats]
-        return int(sum(sizes)) if sizes and all(sizes) else None
+    def _media(self) -> list[_Stream]:
+        return [s for s in self._streams.values() if s.kind != "subtitle"]
 
-    def _media(self) -> list[dict[str, Any]]:
-        return [f for f in self._files.values() if f["kind"] != "subtitle"]
-
-    def totals(self) -> tuple[int, int | None]:
+    def downloads_complete(self) -> bool:
         media = self._media()
-        downloaded = sum(f["downloaded"] for f in media)
-        seen = sum(f["total"] or 0 for f in media)
-        return downloaded, (self._expected or seen or None)
+        return bool(media) and all(s.finished for s in media)
+
+    def _count_traffic(self, stream: _Stream, downloaded: int) -> None:
+        if stream._seen and downloaded > stream.downloaded:
+            self._transferred += downloaded - stream.downloaded
+        stream._seen = True  # le premier événement fixe la base (reprise d'un .part comprise)
+
+    def totals(self) -> tuple[int, int | None, bool]:
+        """(octets reçus, taille totale ou None si inconnue, la taille est-elle une estimation ?).
+        Une taille inconnue pour un seul des fichiers rend le total inconnu : jamais de somme partielle."""
+        media = self._media()
+        done = sum(s.downloaded for s in media)
+        measures = [s.measure() for s in media]
+        if not media or any(m is None for m in measures):
+            return done, None, False
+        return done, sum(m[1] for m in measures), not all(m[2] for m in measures)
+
+    def percent(self) -> float | None:
+        media = self._media()
+        measures = [s.measure() for s in media]
+        if not media or any(m is None for m in measures):
+            return None
+        total = sum(m[1] for m in measures)
+        if not total:
+            return None
+        value = sum(m[0] * m[1] for m in measures) / total * 100
+        # 100 % est réservé au moment où chaque fichier est terminé ; avant, l'estimation
+        # (fragments comptés, dernier octet pas encore reçu) reste sous la barre.
+        return value if self.downloads_complete() else min(value, 99.9)
 
     def _update_progress(self) -> None:
-        downloaded, total = self.totals()
-        if total:
-            self._progress = max(self._progress, min(99.9, downloaded / total * 100))
+        value = self.percent()
+        self._progress = 0.0 if value is None else value
+
+    def _update_rates(self) -> None:
+        now = self._clock()
+        self._samples.append((now, self._transferred))
+        while len(self._samples) > 2 and now - self._samples[1][0] >= SPEED_WINDOW_SECONDS:
+            self._samples.pop(0)
+        first_time, first_bytes = self._samples[0]
+        span = now - first_time
+        if span < MIN_SPEED_SPAN_SECONDS:
+            return
+        self.speed = (self._transferred - first_bytes) / span
+        done, total, _ = self.totals()
+        if total is not None and self.speed >= 1:
+            self.eta = int(max(0, total - done) / self.speed)
+        else:  # taille inconnue ou transfert arrêté : pas de temps restant plutôt qu'un temps faux
+            self.eta = None
 
     # -- persistance ------------------------------------------------------------
     def flush(self, force: bool = False) -> None:
@@ -158,19 +298,31 @@ class ProgressTracker:
         if not force and now - self._last_flush < PROGRESS_THROTTLE_SECONDS:
             return
         self._last_flush = now
-        downloaded, total = self.totals()
+        downloaded, total, estimated = self.totals()
         self.sink(
             {
                 "phase": self.phase,
                 "progress": round(self._progress, 1),
                 "downloaded_bytes": downloaded,
                 "total_bytes": total,
+                "total_estimated": estimated,
                 "speed": self.speed,
-                "eta": int(self.eta) if self.eta is not None else None,
+                "eta": self.eta,
             }
         )
 
 
+def planner_postprocessor(tracker: ProgressTracker):
+    """Post-traitement « avant téléchargement » qui transmet au suivi les formats choisis par
+    yt-dlp (`requested_formats`), absents des événements de progression."""
+    from yt_dlp.postprocessor.common import PostProcessor
+
+    class FormatPlanner(PostProcessor):
+        def run(self, info):
+            tracker.plan(info)
+            return [], info
+
+    return FormatPlanner()
 
 
 # --------------------------------------------------------------------------
@@ -240,7 +392,7 @@ def _ensure_mp4(
     last_flush = 0.0
 
     def start(_problems: list[str]) -> None:
-        sink({"phase": "converting", "progress": 0, "speed": None, "eta": None})
+        sink({"phase": "converting", "progress": 0, "total_estimated": False, "speed": None, "eta": None})
 
     def progress(percent: float) -> None:
         nonlocal last_flush
@@ -340,6 +492,7 @@ def execute_download(
         opts["progress_hooks"] = [tracker.hook]
         opts["postprocessor_hooks"] = [tracker.postprocessor_hook]
         with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.add_post_processor(planner_postprocessor(tracker), when="before_dl")
             return ydl.sanitize_info(ydl.extract_info(spec.url, download=True)), logger
 
     info, logger = cookies.run_with_cookies(run, notes, platform)
@@ -407,6 +560,7 @@ def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
             progress=100,
             downloaded_bytes=total or 0,
             total_bytes=total,
+            total_estimated=False,
             speed=None,
             eta=None,
             files=result.files,
@@ -547,6 +701,7 @@ def retry_job(job: DownloadJob, filename: str | None = None) -> DownloadJob:
             progress=0,
             downloaded_bytes=0,
             total_bytes=None,
+            total_estimated=False,
             speed=None,
             eta=None,
             error_code="",

@@ -47,7 +47,10 @@ PHASES = {
     "audio": "Audio",
     "media": "Téléchargement",
     "subtitles": "Sous-titres",
-    "processing": "Assemblage",
+    "processing": "Finalisation du fichier",
+    "merging": "Fusion de la vidéo et de l'audio",
+    "extracting_audio": "Extraction de l'audio",
+    "recoding": "Conversion du format",
     "converting": "Conversion en MP4 (H.264 + AAC)",
 }
 AUTOMATIC = "Automatique"
@@ -123,14 +126,19 @@ class TerminalProgress:
         self.state.update(fields)
         phase = self.state.get("phase") or "media"
         progress = float(self.state.get("progress") or 0)
-        parts = [f"{PHASES.get(phase, 'Téléchargement')} {progress:5.1f} %"]
+        measurable = phase in ("video", "audio", "media", "subtitles", "converting")
+        label = PHASES.get(phase, "Téléchargement")
+        approx = "~" if self.state.get("total_estimated") else ""
+        # Post-traitement sans mesure (fusion, extraction audio…) : pas de pourcentage, il serait faux.
+        parts = [f"{label} {approx}{progress:5.1f} %" if measurable and progress > 0 else label]
         done, total = self.state.get("downloaded_bytes"), self.state.get("total_bytes")
-        if phase in ("video", "audio", "media") and done:
-            parts.append(f"{_human_bytes(done)} / {_human_bytes(total)}" if total else _human_bytes(done))
-        if self.state.get("speed"):
+        downloading = phase in ("video", "audio", "media")
+        if downloading and done:
+            parts.append(f"{_human_bytes(done)} / {approx}{_human_bytes(total)}" if total else _human_bytes(done))
+        if downloading and self.state.get("speed"):
             parts.append(f"{_human_bytes(self.state['speed'])}/s")
-        if self.state.get("eta") is not None:
-            parts.append(f"reste {_duration(self.state['eta']) or '0:00'}")
+        if downloading and total and self.state.get("eta") is not None:
+            parts.append(f"reste {approx}{_duration(self.state['eta']) or '0:00'}")
         line = "  ".join(parts)
         if self.tty:
             self._width = max(self._width, len(line))
