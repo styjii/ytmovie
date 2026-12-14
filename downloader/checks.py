@@ -8,14 +8,14 @@ from pathlib import Path
 from django.conf import settings
 from django.core.checks import Error, Warning, register
 
-from core import ytmovie
+from core.tools import ffmpeg_available, find_js_runtime
 
 
 @register()
 def check_ytmovie(app_configs, **kwargs):
     problems = []
 
-    if not ytmovie.ffmpeg_available():
+    if not ffmpeg_available():
         problems.append(
             Warning(
                 "FFmpeg est introuvable : les téléchargements seront refusés.",
@@ -24,7 +24,7 @@ def check_ytmovie(app_configs, **kwargs):
                 id="downloader.W001",
             )
         )
-    if not ytmovie.find_js_runtime():
+    if not find_js_runtime():
         problems.append(
             Warning(
                 "Aucun moteur JavaScript (deno, node, bun, quickjs) trouvé : YouTube peut "

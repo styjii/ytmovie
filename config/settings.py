@@ -15,7 +15,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.utils.csp import CSP
 
 from core import platforms
-from core.ytmovie import default_download_dir
+from core.filenames import DestinationDirectory
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -70,9 +70,9 @@ CSRF_FAILURE_VIEW = "downloader.views.csrf_failure"
 # YTMovie
 # --------------------------------------------------------------------------
 # Dossier des vidéos et sous-titres. Même règle que la CLI : YTMOVIE_DIR, sinon
-# le dossier par défaut du système (core.ytmovie.default_download_dir).
+# le dossier par défaut du système (core.filenames.DestinationDirectory.default).
 _download_dir = env.str("YTMOVIE_DIR", default="").strip()
-YTMOVIE_DIR = _absolute(_download_dir) if _download_dir else default_download_dir()
+YTMOVIE_DIR = _absolute(_download_dir) if _download_dir else DestinationDirectory.default().path
 
 # Cookies pour la vérification anti-robot de YouTube et les vidéos Facebook réservées aux comptes
 # connectés (au choix, jamais les deux).

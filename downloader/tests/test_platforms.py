@@ -11,7 +11,8 @@ from unittest import mock
 from django.conf import settings
 from django.test import Client, SimpleTestCase, TestCase, override_settings
 
-from core import platforms, ytmovie
+from core import platforms
+from core.command import DownloadCommand
 from downloader.errors import AppError, classify_error
 from downloader.models import DownloadJob, VideoAnalysis
 from downloader.services import analysis as analysis_service
@@ -127,10 +128,10 @@ class RegistryTests(SimpleTestCase):
 
     def test_historical_youtube_pacing_is_unchanged_and_facebook_has_its_own(self):
         out = Path("/tmp/dl")
-        yt = ytmovie.download_arguments("u", out, 480, None, [])
-        self.assertEqual(yt, ytmovie.download_arguments("u", out, 480, None, [], platform_key="youtube"))
+        yt = DownloadCommand("u", out, 480).arguments()
+        self.assertEqual(yt, DownloadCommand("u", out, 480, platform_key="youtube").arguments())
         self.assertIn("--sleep-subtitles", yt)
-        fb = ytmovie.download_arguments("u", out, 480, None, [], platform_key="facebook")
+        fb = DownloadCommand("u", out, 480, platform_key="facebook").arguments()
         self.assertNotIn("--sleep-subtitles", fb)
         self.assertEqual(fb[fb.index("--sleep-requests") + 1], "1")
 
@@ -378,7 +379,7 @@ class FacebookApiTests(TestCase):
             raise AppError("stop", "arrêt voulu", 500)
 
         with mock.patch("downloader.services.runner.build_ydl_opts", side_effect=fake_opts), \
-                mock.patch("downloader.services.runner.ytmovie.check_destination"):
+                mock.patch("core.filenames.DestinationDirectory.check_writable"):
             runner.run_job(job.id)
         self.assertNotIn("--sleep-subtitles", seen["args"])
         self.assertIn(FB_CANON, seen["args"])

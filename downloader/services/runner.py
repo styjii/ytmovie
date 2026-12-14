@@ -23,7 +23,12 @@ from django.conf import settings
 from django.db import connections
 from django.utils import timezone
 
-from core import mediacheck, platforms, ytmovie
+from core import mediacheck
+from core import platforms
+from core.command import DownloadCommand
+from core.errors import YTMovieError
+from core.filenames import DestinationDirectory, suggest_stem
+from core.formats import build_subtitle_args
 
 from ..errors import AppError, classify_error, classify_exception, clean_message, describe_exception
 from ..models import DownloadJob, VideoAnalysis
@@ -312,23 +317,22 @@ def execute_download(
     notes = cookie_notes if cookie_notes is not None else []
     options, platform = spec.options, spec.platform
     download_dir = settings.YTMOVIE_DIR
-    ytmovie.check_destination(download_dir)
+    destination = DestinationDirectory(download_dir)
+    destination.check_writable()
     filename = options.filename
     if filename is None:  # tâche ancienne, sans nom choisi : nom original, sans identifiant
-        limit = ytmovie.stem_limit(download_dir)
-        filename = ytmovie.free_stem(
-            download_dir, ytmovie.suggest_stem(spec.title or "video", limit), limit
-        )
-    args = ytmovie.download_arguments(
+        limit = destination.stem_limit()
+        filename = destination.free_stem(suggest_stem(spec.title or "video", limit), limit)
+    args = DownloadCommand(
         spec.url,
         download_dir,
         options.cap,
         options.audio_language,
-        ytmovie.build_subtitle_args(list(options.manual_subtitles), list(options.auto_subtitles)),
+        build_subtitle_args(list(options.manual_subtitles), list(options.auto_subtitles)),
         profile=options.profile,
         filename=filename,
         platform_key=platform,
-    )
+    ).arguments()
 
     def run(source):
         opts, logger = build_ydl_opts(args, source)
@@ -364,7 +368,7 @@ def failure_from(exc: BaseException, platform: str | None, notes: list[str]) -> 
 
     if isinstance(exc, AppError):
         return _annotate(exc, notes)
-    if isinstance(exc, ytmovie.YTMovieError):
+    if isinstance(exc, YTMovieError):
         return AppError("destination_error", clean_message(exc), 500, True, describe_exception(exc))
     if isinstance(exc, yt_dlp.utils.YoutubeDLError):
         return _annotate(classify_exception(exc, platform), notes)

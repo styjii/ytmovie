@@ -9,7 +9,7 @@ from pathlib import Path
 
 from django.conf import settings
 
-from core import ytmovie
+from core.tools import ffmpeg_available, find_js_runtime
 
 _CACHE_SECONDS = 30
 _lock = threading.Lock()
@@ -35,10 +35,10 @@ def system_status(force: bool = False) -> dict:
         now = time.monotonic()
         if not force and _cache and now - _cache[0] < _CACHE_SECONDS:
             return _cache[1]
-        runtime = ytmovie.find_js_runtime()
+        runtime = find_js_runtime()
         status = {
-            "ffmpeg": ytmovie.ffmpeg_available(),
-            "js_runtime": runtime[0] if runtime else None,
+            "ffmpeg": ffmpeg_available(),
+            "js_runtime": runtime.name if runtime else None,
             "download_dir": str(settings.YTMOVIE_DIR),
             "download_dir_writable": download_dir_writable(),
             "max_concurrent_downloads": settings.YTMOVIE_MAX_CONCURRENT_DOWNLOADS,

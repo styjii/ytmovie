@@ -21,7 +21,8 @@ from django.utils import timezone
 from django.views.csrf import csrf_failure as default_csrf_failure
 from django.views.decorators.http import require_GET
 
-from core import platforms, ytmovie
+from core import platforms
+from core.filenames import name_unit, suggest_stem
 
 from .errors import AppError, describe_exception
 from .models import DownloadJob, VideoAnalysis
@@ -130,9 +131,9 @@ def job_filename(job: DownloadJob) -> dict:
     try:
         limit = naming.name_limit()
     except AppError:
-        return {"stem": (job.options or {}).get("filename"), "limit": None, "unit": ytmovie.name_unit()}
-    stem = (job.options or {}).get("filename") or ytmovie.suggest_stem(job.title or "video", limit)
-    return {"stem": stem, "limit": limit, "unit": ytmovie.name_unit()}
+        return {"stem": (job.options or {}).get("filename"), "limit": None, "unit": name_unit()}
+    stem = (job.options or {}).get("filename") or suggest_stem(job.title or "video", limit)
+    return {"stem": stem, "limit": limit, "unit": name_unit()}
 
 
 def job_payload(job: DownloadJob) -> dict:

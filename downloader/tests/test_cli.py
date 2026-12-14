@@ -17,7 +17,7 @@ from django.core.cache import cache
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 
-from core import mediacheck, ytmovie
+from core import mediacheck
 from downloader import cli
 from downloader.errors import AppError
 from downloader.models import CookieSettings

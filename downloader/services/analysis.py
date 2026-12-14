@@ -14,7 +14,9 @@ import re
 from typing import Any
 from urllib.parse import urlsplit
 
-from core import platforms, ytmovie
+from core import platforms
+from core.command import QUALITIES
+from core.formats import PROFILES, audio_languages, subtitle_languages
 
 from ..errors import AppError, classify_exception, clean_message
 from ..validators import ParsedVideoUrl
@@ -52,7 +54,7 @@ CONVERSION_NOTE = (
     "téléchargement, ce qui allonge l'opération."
 )
 UNSUPPORTED_LIVE_STATUSES = {"is_live", "is_upcoming", "post_live"}
-DEFAULT_MAX_HEIGHT = int(ytmovie.QUALITIES[1])  # défaut de la CLI : 480
+DEFAULT_MAX_HEIGHT = int(QUALITIES[1])  # défaut de la CLI : 480
 
 
 def extract_video_info(url: str) -> dict[str, Any]:
@@ -235,7 +237,7 @@ def build_analysis(info: dict[str, Any], parsed: ParsedVideoUrl) -> dict[str, An
 
     profiles = []
     converted = False
-    for key, prof in ytmovie.PROFILES.items():
+    for key, prof in PROFILES.items():
         if key == "auto":
             subset, audio_family, label = videos, None, prof.label
             video_label, audio_label = None, None
@@ -266,8 +268,8 @@ def build_analysis(info: dict[str, Any], parsed: ParsedVideoUrl) -> dict[str, An
             }
         )
 
-    languages = ytmovie.audio_languages(info)
-    manual, automatic = ytmovie.subtitle_languages(info)
+    languages = audio_languages(info)
+    manual, automatic = subtitle_languages(info)
     manual_entries = _language_entries(manual, info.get("subtitles") or {})
     auto_entries = _language_entries(automatic, info.get("automatic_captions") or {})
     default_audio = languages[0] if len(languages) > 1 and languages[0].lower().startswith("fr") else None

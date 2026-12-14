@@ -152,11 +152,19 @@ ytmovie_multiplatform/
 ├── requirements.txt
 ├── .env.example              # modèle de configuration (sans secret)
 ├── config/                   # réglages Django (lecture de .env), URLs, WSGI/ASGI
-├── core/
+├── core/                     # logique partagée (sans Django ni yt-dlp)
+│   ├── errors.py             # YTMovieError, FilenameError
 │   ├── platforms.py          # registre des plateformes (hôtes, cookies, miniatures, options yt-dlp)
-│   ├── ytmovie.py            # logique de téléchargement partagée + CLI
+│   ├── formats.py            # profils de format (Profile abstraite), langues, sous-titres
+│   ├── filenames.py          # règles de nommage, DestinationDirectory
+│   ├── command.py            # options communes et DownloadCommand (arguments yt-dlp)
+│   ├── tools.py              # FFmpeg, moteur JavaScript
+│   ├── mediacheck.py         # vérification et conversion MP4 (H.264 + AAC)
+│   ├── console.py            # questions dans le terminal
+│   ├── environment.py        # .venv, démarrage de Django
+│   ├── ytmovie.py            # point d'entrée de la CLI
 │   ├── ytmovie.sh            # lanceur bash de la CLI
-│   └── test_ytmovie.py       # non-régression de la CLI
+│   └── test_*.py             # non-régression de core/
 └── downloader/               # application Django
     ├── validators.py         # validation des URL : détection de la plateforme, un analyseur par site
     ├── errors.py             # erreurs classées, messages nettoyés des secrets
@@ -175,7 +183,7 @@ ytmovie_multiplatform/
     └── tests/                # tests de l'application
 ```
 
-**Aucune logique de téléchargement n'est dupliquée, ni entre YouTube et Facebook, ni entre le web et la CLI.** `core/` contient les fonctions pures (`platforms`, `format_selector`, `download_arguments`, `free_stem`, `mediacheck`…). `downloader/services/` enchaîne le traitement : `validators` (URL), `analysis` (options autorisées), `options` (validation du choix), `naming`, `cookies`, puis `runner.execute_download`, qui télécharge, collecte les fichiers, garantit le MP4 H.264 + AAC et produit les avertissements. Deux adaptateurs seulement : `runner.run_job` (progression et résultat enregistrés en base, pour la page web) et `downloader/cli.py` (questions et progression dans le terminal). Analyse (`/api/analyze/`) et téléchargement (`/api/downloads/`) sont deux étapes distinctes.
+**Aucune logique de téléchargement n'est dupliquée, ni entre YouTube et Facebook, ni entre le web et la CLI.** `core/` contient la logique pure : des fonctions de module, et des classes là où il y a un état ou des variantes (`Profile` et ses spécialisations, `DestinationDirectory`, `DownloadCommand`). `downloader/services/` enchaîne le traitement : `validators` (URL), `analysis` (options autorisées), `options` (validation du choix), `naming`, `cookies`, puis `runner.execute_download`, qui télécharge, collecte les fichiers, garantit le MP4 H.264 + AAC et produit les avertissements. Deux adaptateurs seulement : `runner.run_job` (progression et résultat enregistrés en base, pour la page web) et `downloader/cli.py` (questions et progression dans le terminal). Analyse (`/api/analyze/`) et téléchargement (`/api/downloads/`) sont deux étapes distinctes.
 
 ## API JSON
 
@@ -220,7 +228,7 @@ yt-dlp est lancé avec `--ignore-config` : un `yt-dlp.conf` personnel n'est pas 
 | Moteur JavaScript | utile | inutile |
 | Format privilégié | MP4 (H.264 + AAC) s'il existe, sinon repli yt-dlp | MP4 (H.264 + AAC) **toujours proposé et par défaut** ; fichier vérifié après le téléchargement, converti si nécessaire |
 
-L'URL est toujours reconstruite sous une forme canonique avant d'être donnée à yt-dlp. Pour un lien court Facebook (`fb.watch`, `/share/…`), l'identifiant réel est lu par yt-dlp après l'analyse : il sert à retrouver les fichiers produits, mais n'apparaît pas dans leur nom. Ajouter un site que yt-dlp sait lire revient à ajouter une entrée dans `core/platforms.py` et son analyseur d'URL dans `downloader/validators.py`.
+L'URL est toujours reconstruite sous une forme canonique avant d'être donnée à yt-dlp. Pour un lien court Facebook (`fb.watch`, `/share/…`), l'identifiant réel est lu par yt-dlp après l'analyse : il sert à retrouver les fichiers produits, mais n'apparaît pas dans leur nom. Ajouter un site que yt-dlp sait lire revient à ajouter une entrée dans `core/platforms.py` et à ajouter son analyseur d'URL dans `downloader/validators.py`.
 
 ### Compatibilité des fichiers Facebook (MP4 H.264 + AAC)
 

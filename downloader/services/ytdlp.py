@@ -1,6 +1,6 @@
 """Passerelle vers yt-dlp : options communes, journal silencieux, hooks.
 
-Les arguments viennent de `core.ytmovie` (la même ligne de commande que la CLI) ;
+Les arguments viennent de `core.command` (la même ligne de commande que la CLI) ;
 `yt_dlp.parse_options` les convertit en options pour l'API Python, ce qui permet
 d'y brancher des hooks de progression sans dupliquer la logique de téléchargement.
 """
@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from django.conf import settings
 
-from core import ytmovie
+from core.command import common_args
+from core.errors import YTMovieError
 
 from ..errors import AppError, clean_message
 
@@ -52,12 +53,12 @@ def build_ydl_opts(args: list[str], source=None) -> tuple[dict, CollectingLogger
     import yt_dlp
 
     try:
-        common = ytmovie.common_args(
+        common = common_args(
             cookies_from_browser=getattr(source, "browser_spec", None),
             cookies=getattr(source, "file_path", None),
             warn_no_js=False,
         )
-    except ytmovie.YTMovieError:
+    except YTMovieError:
         raise AppError(
             "config_error",
             "Le fichier de cookies indiqué dans .env est introuvable.",

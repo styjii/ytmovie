@@ -23,7 +23,9 @@ from typing import Any
 
 from django.conf import settings
 
-from core import platforms, ytmovie
+from core import console, platforms
+from core.formats import PROFILES
+from core.tools import ffmpeg_available, js_runtime_args
 
 from .errors import AppError
 from .services import analysis as analysis_service
@@ -38,7 +40,7 @@ ARGUMENT_NAMES = (
     "url", "output", "name", "profile", "quality", "audio_lang", "subs", "auto_subs", "yes",
     "cookies_from_browser", "cookies",
 )
-PROFILE_KEYS = tuple(ytmovie.PROFILES)
+PROFILE_KEYS = tuple(PROFILES)
 PHASES = {
     "starting": "Démarrage",
     "video": "Vidéo",
@@ -183,7 +185,7 @@ def pick_profile(data: dict[str, Any], requested: str | None, interactive: bool)
     if not interactive or len(profiles) == 1:
         return default
     by_label = {p["label"]: p for p in profiles.values()}
-    return by_label[ytmovie.choose("Format", list(by_label), default["label"])]
+    return by_label[console.choose("Format", list(by_label), default["label"])]
 
 
 def _resolution_text(entry: dict[str, Any]) -> str:
@@ -211,7 +213,7 @@ def pick_resolution(profile: dict[str, Any], requested: str | None, interactive:
         return default
     labels = {_resolution_text(e): e["value"] for e in entries}
     default_label = _resolution_text(by_value[default])
-    return labels[ytmovie.choose("Résolution maximale", list(labels), default_label)]
+    return labels[console.choose("Résolution maximale", list(labels), default_label)]
 
 
 def pick_audio(data: dict[str, Any], requested: str | None, interactive: bool) -> str | None:
@@ -231,7 +233,7 @@ def pick_audio(data: dict[str, Any], requested: str | None, interactive: bool) -
     default = data.get("default_audio_language") or AUTOMATIC
     if not interactive:
         return data.get("default_audio_language")
-    choice = ytmovie.choose("Langue audio", [AUTOMATIC, *languages], default)
+    choice = console.choose("Langue audio", [AUTOMATIC, *languages], default)
     return None if choice == AUTOMATIC else choice
 
 
@@ -254,7 +256,7 @@ def pick_subtitles(data: dict[str, Any], args: argparse.Namespace, interactive: 
         print("Aucun sous-titre disponible.")
         return {"manual": [], "automatic": []}
     kinds = ["Aucun", "Manuels", "Automatiques", "Manuels et automatiques"]
-    mode = ytmovie.choose("Type de sous-titres", kinds, "Manuels" if manual else "Aucun")
+    mode = console.choose("Type de sous-titres", kinds, "Manuels" if manual else "Aucun")
     chosen: dict[str, list[str]] = {"manual": [], "automatic": []}
     for key, title, entries, wanted in (
         ("manual", "Sous-titres manuels", manual, mode in ("Manuels", "Manuels et automatiques")),
@@ -263,7 +265,7 @@ def pick_subtitles(data: dict[str, Any], args: argparse.Namespace, interactive: 
         if wanted:
             labels = _language_labels(entries)
             defaults = [labels[c] for c in subtitles["default_manual"] if c in labels] if key == "manual" else []
-            picked = ytmovie.languages(title, list(labels.values()), defaults)
+            picked = console.languages(title, list(labels.values()), defaults)
             by_label = {label: code for code, label in labels.items()}
             chosen[key] = [by_label[label] for label in picked]
     return chosen
@@ -276,7 +278,7 @@ def pick_filename(data: dict[str, Any], requested: str | None, interactive: bool
     raw = requested
     while True:
         if raw is None:
-            raw = ytmovie.ask(f"\nNom du fichier (Entrée = « {suggested} ») : ") if interactive else ""
+            raw = console.ask(f"\nNom du fichier (Entrée = « {suggested} ») : ") if interactive else ""
         try:
             stem, notes = naming.normalize(raw or suggested)
             naming.ensure_free(stem, video["id"])
@@ -328,9 +330,19 @@ def describe(data: dict[str, Any], options: DownloadOptions) -> None:
     )
 
 
+def require_ffmpeg() -> None:
+    if not ffmpeg_available():
+        print(
+            "\nFFmpeg est requis.\n"
+            "Windows : installe FFmpeg et ajoute son dossier bin au PATH.\n"
+            "Xubuntu : sudo apt update && sudo apt install ffmpeg"
+        )
+        raise SystemExit(1)
+
+
 def run(args: argparse.Namespace) -> int:
     """Exécute une commande. Renvoie le code de sortie (0 : réussite)."""
-    ytmovie.require_ffmpeg()
+    require_ffmpeg()
     # Les erreurs inattendues sont journalisées pour le serveur web ; dans le terminal on n'affiche
     # que le message présentable (jamais une trace d'appels), sauf si YTMOVIE_DEBUG est défini.
     if not os.environ.get("YTMOVIE_DEBUG"):
@@ -358,19 +370,19 @@ def run(args: argparse.Namespace) -> int:
 
 
 def _run(args: argparse.Namespace, interactive: bool) -> int:
-    raw_url = args.url or ytmovie.ask(f"\nURL de la vidéo ({platforms.names()}) : ")
+    raw_url = args.url or console.ask(f"\nURL de la vidéo ({platforms.names()}) : ")
     parsed = parse_media_url(raw_url)
     site = platforms.get(parsed.platform)
     print(f"\nPlateforme détectée : {site.label}")
     if site.key == "youtube":
-        ytmovie.js_runtime_args(warn=True)  # même avertissement qu'avant : sans moteur JS, qualité réduite
+        js_runtime_args(warn=True)  # même avertissement qu'avant : sans moteur JS, qualité réduite
     print("Analyse de la vidéo…")
     data = analysis_service.build_analysis(analysis_service.extract_video_info(parsed.canonical_url), parsed)
     video = data["video"]
 
     options = choose_options(data, args, interactive)
     describe(data, options)
-    if interactive and ytmovie.ask("\nLancer le téléchargement ? [O/n] : ").lower() not in ("", "o", "oui", "y", "yes"):
+    if interactive and console.ask("\nLancer le téléchargement ? [O/n] : ").lower() not in ("", "o", "oui", "y", "yes"):
         print("Annulé.")
         return EXIT_OK
 
