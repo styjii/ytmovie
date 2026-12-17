@@ -129,6 +129,11 @@
       <div class="progress" id="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Progression du téléchargement">
         <div class="progress__fill" id="progress-fill"></div>
       </div>
+      <div class="postproc" id="job-post" role="status" hidden>
+        <span class="postproc__icon" aria-hidden="true"><svg class="icon"><use href="#i-merge"/></svg></span>
+        <div class="postproc__text"><strong id="post-title"></strong><span id="post-detail"></span></div>
+        <span class="postproc__elapsed" id="post-elapsed" aria-hidden="true">00:00</span>
+      </div>
       <dl class="metrics" id="job-metrics">
         <div class="metric"><dt>Téléchargé</dt><dd id="job-bytes">—</dd></div>
         <div class="metric"><dt>Vitesse</dt><dd id="job-speed">—</dd></div>

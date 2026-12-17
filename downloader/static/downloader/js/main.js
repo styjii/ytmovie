@@ -2,6 +2,7 @@ import { api, ApiError } from "./api.js";
 import { $, clear, describeError, fillError, h, icon, toast } from "./dom.js";
 import { fit, measure, unitLabel } from "./filename.js";
 import { formatBytes, formatDate, formatDuration, formatEta, formatViews, languageName } from "./format.js";
+import { DOWNLOAD_PHASES, JobStore, POST_INFO, formatClock, isPostProcessing, listDue, listLabel, nextDelay, pillLabel, uiState } from "./jobs.js";
 import { initTheme } from "./theme.js";
 
 const PROFILE_NOTES = {
@@ -16,17 +17,10 @@ const PHASES = {
   extracting_audio: "Extraction de l'audio", recoding: "Conversion du format", converting: "Conversion en MP4 (H.264 + AAC)",
   cancelling: "Annulation en cours",
 };
-// Phases où des octets sont reçus : seules elles ont une taille, une vitesse et un temps restant.
-// « converting » a un vrai pourcentage (ffmpeg) ; les autres post-traitements n'en ont pas.
-const DOWNLOAD_PHASES = new Set(["video", "audio", "media", "subtitles"]);
-const STATUS_LABELS = { pending: "En attente", running: "En cours", done: "Terminé", failed: "Échec", cancelled: "Annulé" };
-// État visuel d'une tâche : le statut du serveur, sauf pendant l'annulation (tâche encore active).
-const UI_LABELS = { pending: "En attente", running: "En cours", cancelling: "Annulation...", done: "Terminé", failed: "Échec", cancelled: "Annulé" };
 const END_LABELS = { done: "Téléchargement terminé", failed: "Téléchargement interrompu", cancelled: "Téléchargement annulé" };
 const PILL_ICONS = { pending: "clock", done: "check", failed: "alert", cancelled: "ban" };
 // Étapes affichées : 0 préparation, 1 téléchargement, 2 finalisation.
 const STEP_OF = { starting: 0, video: 1, audio: 1, media: 1, subtitles: 1, processing: 2, merging: 2, extracting_audio: 2, recoding: 2, converting: 2 };
-const uiState = (job) => (job.active && job.phase === "cancelling" ? "cancelling" : job.status);
 const SUB_MODES = [
   { key: "none", label: "Aucun" }, { key: "manual", label: "Manuels" },
   { key: "auto", label: "Automatiques" }, { key: "both", label: "Manuels et automatiques" },
@@ -34,11 +28,14 @@ const SUB_MODES = [
 
 const state = {
   analysis: null, profile: null, resolution: null, audio: "", subsMode: "none",
-  manual: new Set(), auto: new Set(), job: null, poll: null, system: null,
+  manual: new Set(), auto: new Set(), job: null, poll: null, pollStopped: null, listDirty: true, lastListAt: null, phaseSince: null, system: null,
   nameLimit: null, nameUnit: "bytes", checkedName: null, platforms: [], step: null,
 };
 // Erreurs qui concernent le nom du fichier : affichées sous le champ, qui reprend le focus.
 const NAME_ERRORS = new Set(["invalid_filename", "file_exists", "filename_too_long", "filename_invalid"]);
+
+// Registre unique des tâches : la liste, la carte ouverte et le suivi y puisent.
+const store = new JobStore();
 
 const el = {
   urlForm: $("#url-form"), url: $("#url"), urlError: $("#url-error"), analyzeBtn: $("#analyze-btn"),
@@ -52,7 +49,7 @@ const el = {
   subsBlock: $("#subs-block"), summary: $("#summary"), resetBtn: $("#reset-btn"), reviewBtn: $("#review-btn"),
   job: $("#job"), jobThumb: $("#job-thumb"), jobTitle: $("#job-title"), jobSub: $("#job-sub"),
   jobPill: $("#job-pill"), pillIcon: $("#job-pill-icon"), pillText: $("#job-pill-text"), steps: $("#job-steps"), metrics: $("#job-metrics"),
-  progress: $("#progress"), progressFill: $("#progress-fill"), phase: $("#job-phase"), percent: $("#job-percent"),
+  progress: $("#progress"), progressFill: $("#progress-fill"), post: $("#job-post"), postTitle: $("#post-title"), postDetail: $("#post-detail"), postElapsed: $("#post-elapsed"), phase: $("#job-phase"), percent: $("#job-percent"),
   bytes: $("#job-bytes"), speed: $("#job-speed"), eta: $("#job-eta"), jobError: $("#job-error"),
   files: $("#job-files"), cancelBtn: $("#cancel-btn"), retryBtn: $("#retry-btn"), newBtn: $("#new-btn"),
   recent: $("#recent"), recentList: $("#recent-list"),
@@ -153,8 +150,9 @@ async function analyze(event) {
   const value = el.url.value.trim();
   if (!value) { showUrlError("Collez l'URL d'une vidéo YouTube ou Facebook."); el.url.focus(); return; }
   showUrlError("");
-  stopPolling();
+  state.job = null;
   show(el.analysis, false); show(el.job, false);
+  markOpenRow();
   show(el.loading, true);
   setBusy(el.analyzeBtn, true);
   const detected = detectPlatform(value);
@@ -441,7 +439,8 @@ async function startDownload() {
     });
     if (data.already_running) toast("Cette vidéo est déjà en cours de téléchargement : voici sa progression.", "info");
     (data.filename_notes || []).forEach((note) => toast(note.message, "info", 10000));
-    openJob(data.job);
+    openJob(adopt(data.job));
+    requestList();
   } catch (error) {
     if (error.code === "analysis_expired") { show(el.analysis, false); showUrlError(describeError(error)); el.url.focus(); }
     else if (NAME_ERRORS.has(error.code)) showNameError(describeError(error));
@@ -454,14 +453,14 @@ async function startDownload() {
 
 // ---------------------------------------------------------------- tâche
 function openJob(job) {
-  stopPolling();
-  state.job = job;
+  state.job = store.get(job.id) || adopt(job);
+  state.pollStopped = null;
   hideJobAlert(); pollFailures = 0;
   show(el.analysis, false); show(el.loading, false); show(el.job, true);
-  renderJob(job);
+  renderJob(state.job);
+  markOpenRow();
   el.job.scrollIntoView({ behavior: "smooth", block: "start" });
-  if (job.active) schedulePoll();
-  loadRecent();
+  scheduleSync();
 }
 
 function renderJob(job) {
@@ -472,24 +471,40 @@ function renderJob(job) {
   el.jobSub.textContent = sub;
 
   const ui = uiState(job);
+  if (state.phaseSince?.id !== job.id || state.phaseSince.phase !== job.phase) state.phaseSince = { id: job.id, phase: job.phase, at: Date.now() };
   renderState(job, ui);
 
   const downloading = job.active && DOWNLOAD_PHASES.has(job.phase);
+  const post = isPostProcessing(job);
   const measurable = downloading || (job.active && job.phase === "converting");
-  const indeterminate = job.active && (!measurable || job.progress === 0 && !job.total_bytes);
-  const pct = job.status === "done" ? 100 : job.progress;
+  // Post-traitement sans pourcentage (fusion, extraction...) : le transfert est fini, la barre est
+  // pleine et un balayage indique que le travail continue. Pas de pourcentage inventé.
+  const processing = post && job.phase !== "converting";
+  const indeterminate = job.active && !processing && (!measurable || job.progress === 0 && !job.total_bytes);
+  const pct = job.status === "done" || processing ? 100 : job.progress;
+  el.progress.dataset.processing = String(processing);
   el.progress.dataset.indeterminate = String(indeterminate);
+  el.progress.setAttribute("aria-busy", String(job.active));
   el.progressFill.style.width = `${pct}%`;
-  el.progress.setAttribute("aria-valuenow", String(Math.round(pct)));
-  if (indeterminate) el.progress.removeAttribute("aria-valuenow");
+  if (indeterminate || processing) el.progress.removeAttribute("aria-valuenow");
+  else el.progress.setAttribute("aria-valuenow", String(Math.round(pct)));
 
   const approx = job.total_estimated ? "~" : "";
-  el.phase.textContent = job.active ? (job.status === "pending" ? UI_LABELS.pending : PHASES[job.phase] || "Téléchargement") : END_LABELS[job.status];
+  el.phase.textContent = job.active ? (job.status === "pending" ? "En attente" : post ? "Transfert terminé, traitement en cours" : PHASES[job.phase] || "Téléchargement") : END_LABELS[job.status];
   const showPercent = job.active ? measurable && job.progress > 0 : pct > 0;
   el.percent.textContent = showPercent ? `${job.active ? approx : ""}${pct.toFixed(job.active ? 1 : 0).replace(".", ",")} %` : "";
 
+  // Indicateur dédié au post-traitement (fusion vidéo/audio...) : activité + durée écoulée.
+  show(el.post, post);
+  if (post) {
+    const info = POST_INFO[job.phase];
+    el.postTitle.textContent = info.title;
+    el.postDetail.textContent = info.detail + (job.downloaded_bytes ? ` ${formatBytes(job.downloaded_bytes)} téléchargés.` : "");
+    tickPostClock();
+  }
+
   // Taille, vitesse et temps restant n'ont de sens que pendant le transfert d'octets.
-  show(el.metrics, job.active);
+  show(el.metrics, job.active && !post);
   const setMetric = (node, value, sub) => {
     node.replaceChildren(...[value || "—", sub ? h("small", { text: sub }) : null].filter(Boolean));
     node.dataset.empty = String(!value);
@@ -530,10 +545,12 @@ function renderJob(job) {
 // pour ne pas relancer les animations à chaque interrogation du serveur.
 function renderState(job, ui) {
   el.job.dataset.ui = ui;
+  const label = pillLabel(job);
+  if (el.pillText.textContent !== label) el.pillText.textContent = label;
   if (el.jobPill.dataset.ui !== ui) {
     el.jobPill.dataset.ui = ui;
-    el.pillText.textContent = UI_LABELS[ui];
-    el.pillIcon.replaceChildren(PILL_ICONS[ui] ? icon(PILL_ICONS[ui]) : h("span", { class: "status-pill__dot" }));
+    el.pillIcon.replaceChildren(ui === "merging" ? h("span", { class: "status-pill__ring" })
+      : PILL_ICONS[ui] ? icon(PILL_ICONS[ui]) : h("span", { class: "status-pill__dot" }));
   }
   let current = STEP_OF[job.phase];
   if (job.status === "pending") current = 0;
@@ -605,50 +622,115 @@ function showJobAlert(error) {
 }
 function hideJobAlert() { clear(el.jobAlert); show(el.jobAlert, false); }
 
-function schedulePoll() {
-  stopPolling();
-  state.poll = setTimeout(pollJob, 1000);
-}
-function stopPolling() { clearTimeout(state.poll); state.poll = null; }
+// ---------------------------------------------------------------- synchronisation
+// Une seule boucle suit tout : le détail de la tâche ouverte (chaque seconde) et la liste des
+// récents (pour les autres tâches actives, après un changement important, et de temps en temps
+// pour voir un autre onglet). Les réponses passent toutes par `store`, qui ignore une réponse
+// plus ancienne que ce que l'on sait déjà : ni donnée périmée, ni retour en arrière.
+let pollFailures = 0, listFailures = 0, recentFailed = false;
+let listInFlight = null, ticking = false, rerun = false, lastTickError = "";
 
-let pollFailures = 0;
-async function pollJob() {
-  const current = state.job;
-  if (!current) return;
+const adopt = (job) => store.apply(job, store.ticket()).job;
+const openId = () => (state.job && !el.job.hidden ? state.job.id : null);
+const openActive = () => Boolean(state.job && state.job.active && !el.job.hidden && state.pollStopped !== state.job.id);
+const othersActive = () => store.order.some((id) => id !== state.job?.id && store.get(id)?.active);
+
+function scheduleSync() {
+  clearTimeout(state.poll);
+  state.poll = null;
+  const delay = nextDelay({ openActive: openActive(), othersActive: othersActive(), hidden: document.hidden, failures: Math.max(pollFailures, listFailures) });
+  if (delay != null) state.poll = setTimeout(syncTick, delay);
+}
+
+async function syncTick() {
+  if (ticking) { rerun = true; return; }
+  ticking = true;
+  clearTimeout(state.poll);
+  state.poll = null;
   try {
-    const { job } = await api.getDownload(current.id);
+    const work = [];
+    const open = openActive();
+    if (open) work.push(refreshOpen(state.job.id));
+    if (listDue({ now: Date.now(), lastListAt: state.lastListAt, dirty: state.listDirty, openActive: open, othersActive: othersActive(), hidden: document.hidden })) work.push(requestList());
+    await Promise.all(work);
+  } catch (error) {
+    if (error?.message !== lastTickError) { lastTickError = error?.message; reportClientError(error); }
+  } finally {
+    ticking = false;
+  }
+  if (rerun) { rerun = false; syncTick(); return; }
+  tickPostClock();
+  scheduleSync();
+}
+
+// Retour sur un onglet masqué, reconnexion : on relit tout de suite plutôt que d'attendre.
+function syncNow() { state.listDirty = true; syncTick(); }
+
+// Durée écoulée de l'étape de post-traitement en cours (mesurée par le navigateur : le serveur
+// n'enregistre pas l'heure de début de l'étape, donc après un rechargement elle repart de zéro).
+function tickPostClock() {
+  const job = state.job;
+  if (job && isPostProcessing(job) && state.phaseSince?.id === job.id) el.postElapsed.textContent = formatClock(Date.now() - state.phaseSince.at);
+}
+
+async function refreshOpen(id) {
+  const ticket = store.ticket();
+  try {
+    const { job } = await api.getDownload(id);
     if (pollFailures) hideJobAlert();
     pollFailures = 0;
-    if (!state.job || state.job.id !== job.id) return;
-    state.job = job;
-    renderJob(job);
-    if (job.active) schedulePoll();
-    else {
-      loadRecent();
-      if (job.status === "done") toast("Téléchargement terminé.", "success");
-      else if (job.status === "cancelled") toast("Téléchargement annulé.", "info");
-      else if (job.status === "failed") toast(`Le téléchargement a échoué${job.error?.message ? ` : ${job.error.message}` : "."}`, "error");
-    }
+    reflect(store.apply(job, ticket));
   } catch (error) {
-    if (!state.job || state.job.id !== current.id) return;
+    if (!state.job || state.job.id !== id) return;
     if (error.status === 404) {
       showJobAlert({ ...describeError(error), message: "Ce téléchargement n'existe plus sur le serveur : le suivi est arrêté." });
       toast("Ce téléchargement n'existe plus sur le serveur : le suivi est arrêté.", "error");
+      state.pollStopped = id;
+      // Plus rien à annuler ni à suivre : on laisse l'utilisateur repartir, et la liste se remet à jour.
+      show(el.cancelBtn, false); show(el.newBtn, true);
+      requestList();
       return;
     }
     pollFailures += 1;
     showJobAlert({ ...describeError(error), message: `${error.message} Nouvelle tentative en cours (échec n° ${pollFailures}).` });
     if (pollFailures === 3) toast("Connexion au serveur perdue : le suivi reprendra dès qu'elle revient.", "error");
-    schedulePoll();
   }
 }
 
-async function job_action(fn) {
+// Répercute une version plus récente d'une tâche : sa ligne dans les récents, puis la carte si elle est ouverte.
+function reflect({ stale, changed, job }) {
+  if (stale || !changed) return;
+  const row = rows.get(job.id);
+  if (row) patchRow(row, job);
+  reflectOpen(job);
+}
+
+function reflectOpen(job) {
+  const current = state.job;
+  if (!current || current.id !== job.id || current === job) return;
+  const wasActive = current.active;
+  state.job = job;
+  renderJob(job);
+  if (wasActive && !job.active) { announceEnd(job); requestList(); }
+}
+
+function announceEnd(job) {
+  if (job.status === "done") toast("Téléchargement terminé.", "success");
+  else if (job.status === "cancelled") toast("Téléchargement annulé.", "info");
+  else if (job.status === "failed") toast(`Le téléchargement a échoué${job.error?.message ? ` : ${job.error.message}` : "."}`, "error");
+}
+
+async function jobAction(fn, id = state.job.id, onSuccess = null) {
   hideJobAlert();
+  const ticket = store.ticket();
   try {
-    const { job } = await fn(state.job.id);
-    state.job = job; renderJob(job);
-    if (job.active) schedulePoll();
+    const { job, filename_notes: notes } = await fn(id);
+    (notes || []).forEach((note) => toast(note.message, "info", 10000));
+    if (onSuccess) onSuccess();
+    state.pollStopped = null; pollFailures = 0;
+    reflect(store.apply(job, ticket));
+    requestList();
+    scheduleSync();
   } catch (error) {
     showJobAlert(error);
     toast(error.message, "error");
@@ -657,58 +739,115 @@ async function job_action(fn) {
 
 async function renameAndRetry(event) {
   event.preventDefault();
-  hideJobAlert();
   setBusy(el.renameBtn, true);
+  const id = state.job.id;
+  const value = el.renameInput.value;
   try {
-    const { job, filename_notes: notes } = await api.retryDownload(state.job.id, { filename: el.renameInput.value });
-    (notes || []).forEach((note) => toast(note.message, "info", 10000));
-    state.job = job; el.rename.dataset.job = ""; renderJob(job);
-    if (job.active) schedulePoll();
-  } catch (error) {
-    showJobAlert(error);
-    toast(error.message, "error");
+    await jobAction((jobId) => api.retryDownload(jobId, { filename: value }), id, () => { el.rename.dataset.job = ""; });
   } finally {
     setBusy(el.renameBtn, false);
   }
 }
 
 function resetAll() {
-  stopPolling();
   state.job = null; state.analysis = null;
   hideJobAlert(); pollFailures = 0;
   show(el.job, false); show(el.analysis, false); show(el.loading, false);
   el.url.value = ""; showUrlError("");
+  markOpenRow();
+  scheduleSync();
   el.url.focus(); window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 // ---------------------------------------------------------------- récents
-let recentFailed = false;
-async function loadRecent(resume = false) {
+// Lecture de la liste : une seule requête à la fois (les demandes simultanées en partagent une).
+function requestList({ resume = false } = {}) {
+  if (listInFlight) return listInFlight;
+  listInFlight = fetchList(resume).finally(() => { listInFlight = null; });
+  return listInFlight;
+}
+
+async function fetchList(resume) {
+  const ticket = store.ticket();
+  state.listDirty = false;
   let jobs;
   try {
     ({ jobs } = await api.listDownloads());
-    recentFailed = false;
+    recentFailed = false; listFailures = 0;
   } catch (error) {
+    state.listDirty = true; listFailures += 1;
     if (!recentFailed) toast(`Impossible de charger l'historique des téléchargements : ${error.message}`, "error");
     recentFailed = true;
     return;
   }
-  clear(el.recentList);
-  show(el.recent, jobs.length > 0);
-  jobs.forEach((job) => {
-    const ui = uiState(job);
-    const bar = job.active ? h("span", { class: "mini-progress", "aria-hidden": "true" }, h("i")) : null;
-    if (bar) bar.firstChild.style.width = `${job.progress || 0}%`;
-    el.recentList.append(h("li", {}, h("button", { type: "button", class: "recent-item", "data-ui": ui, onclick: () => openJob(job) },
-      h("img", { src: job.video.thumbnail || "", alt: "", referrerpolicy: "no-referrer", loading: "lazy" }),
-      h("span", { class: "recent-item__text" }, h("span", { class: "recent-item__title", text: job.video.title }),
-        h("span", { class: "recent-item__sub", text: [job.platform?.label, job.video.channel, job.options.resolution ? `${job.options.resolution}p max` : ""].filter(Boolean).join(", ") }), bar),
-      h("span", { class: "badge", "data-ui": ui, text: job.active && job.progress ? `${Math.round(job.progress)} %` : UI_LABELS[ui] }))));
-  });
+  state.lastListAt = Date.now();
+  const result = store.applyList(jobs, ticket, state.job?.id);
+  if (!result.stale) renderRecent(store.listed());
+  const open = state.job && result.changedIds.includes(state.job.id) ? store.get(state.job.id) : null;
+  if (open) reflectOpen(open);
   if (resume && !state.job) {
-    const running = jobs.find((j) => j.active);
+    const running = store.listed().find((j) => j.active);
     if (running) openJob(running);
   }
+}
+
+// Les lignes sont créées une fois par tâche puis modifiées en place : pas de doublon, pas de
+// miniature rechargée, pas de focus perdu, et rien n'est touché quand rien n'a changé.
+const rows = new Map();
+
+function createRow(id) {
+  const img = h("img", { alt: "", referrerpolicy: "no-referrer", loading: "lazy" });
+  const title = h("span", { class: "recent-item__title" });
+  const sub = h("span", { class: "recent-item__sub" });
+  const fill = h("i");
+  const bar = h("span", { class: "mini-progress", "aria-hidden": "true", hidden: true }, fill);
+  const badge = h("span", { class: "badge" });
+  const btn = h("button", { type: "button", class: "recent-item", onclick: () => { const job = store.get(id); if (job) openJob(job); } },
+    img, h("span", { class: "recent-item__text" }, title, sub, bar), badge);
+  const row = { li: h("li", {}, btn), btn, img, title, sub, bar, fill, badge, sig: "" };
+  rows.set(id, row);
+  return row;
+}
+
+function patchRow(row, job) {
+  const ui = uiState(job);
+  const sub = [job.platform?.label, job.video.channel, job.options.resolution ? `${job.options.resolution}p max` : ""].filter(Boolean).join(", ");
+  const label = listLabel(job);
+  const thumb = job.video.thumbnail || "";
+  const sig = [ui, label, job.progress, job.video.title, sub, thumb].join("|");
+  if (sig === row.sig) return;
+  row.sig = sig;
+  row.btn.dataset.ui = ui;
+  row.badge.dataset.ui = ui;
+  row.badge.textContent = label;
+  row.title.textContent = job.video.title;
+  row.sub.textContent = sub;
+  if (thumb) { if (row.img.getAttribute("src") !== thumb) row.img.src = thumb; } else row.img.removeAttribute("src");
+  row.bar.hidden = !job.active;
+  row.bar.dataset.processing = String(isPostProcessing(job) && job.phase !== "converting");
+  row.fill.style.width = `${job.progress || 0}%`;
+}
+
+function renderRecent(jobs) {
+  show(el.recent, jobs.length > 0);
+  const wanted = new Set(jobs.map((job) => job.id));
+  let cursor = el.recentList.firstElementChild;
+  jobs.forEach((job) => {
+    const row = rows.get(job.id) || createRow(job.id);
+    patchRow(row, job);
+    if (row.li === cursor) cursor = cursor.nextElementSibling;
+    else el.recentList.insertBefore(row.li, cursor);
+  });
+  rows.forEach((row, id) => { if (!wanted.has(id)) { row.li.remove(); rows.delete(id); } });
+  markOpenRow();
+}
+
+// Repère dans la liste la tâche dont la carte est affichée.
+function markOpenRow() {
+  const id = openId();
+  rows.forEach((row, rowId) => {
+    if (rowId === id) row.btn.setAttribute("aria-current", "true"); else row.btn.removeAttribute("aria-current");
+  });
 }
 
 // ---------------------------------------------------------------- démarrage
@@ -737,9 +876,11 @@ el.url.addEventListener("input", () => { showUrlError(""); updatePlatformHint();
 el.options.addEventListener("submit", openConfirm);
 el.resetBtn.addEventListener("click", resetAll);
 el.newBtn.addEventListener("click", resetAll);
-el.cancelBtn.addEventListener("click", () => job_action(api.cancelDownload));
-el.retryBtn.addEventListener("click", () => job_action(api.retryDownload));
+el.cancelBtn.addEventListener("click", () => jobAction(api.cancelDownload));
+el.retryBtn.addEventListener("click", () => jobAction(api.retryDownload));
 el.dialog.addEventListener("click", (event) => { if (event.target === el.dialog) el.dialog.close(); });
 el.dialog.addEventListener("close", () => { if (el.dialog.returnValue === "ok") startDownload(); el.dialog.returnValue = ""; });
 loadPlatforms().then(updatePlatformHint);
-loadSystem().then(() => loadRecent(true));
+document.addEventListener("visibilitychange", () => { if (document.hidden) scheduleSync(); else syncNow(); });
+window.addEventListener("online", syncNow);
+loadSystem().then(() => requestList({ resume: true })).then(scheduleSync);
