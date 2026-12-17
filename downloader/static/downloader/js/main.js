@@ -1,5 +1,5 @@
 import { api, ApiError } from "./api.js";
-import { $, clear, describeError, fillError, h, toast } from "./dom.js";
+import { $, clear, describeError, fillError, h, icon, toast } from "./dom.js";
 import { fit, measure, unitLabel } from "./filename.js";
 import { formatBytes, formatDate, formatDuration, formatEta, formatViews, languageName } from "./format.js";
 import { initTheme } from "./theme.js";
@@ -20,6 +20,13 @@ const PHASES = {
 // « converting » a un vrai pourcentage (ffmpeg) ; les autres post-traitements n'en ont pas.
 const DOWNLOAD_PHASES = new Set(["video", "audio", "media", "subtitles"]);
 const STATUS_LABELS = { pending: "En attente", running: "En cours", done: "Terminé", failed: "Échec", cancelled: "Annulé" };
+// État visuel d'une tâche : le statut du serveur, sauf pendant l'annulation (tâche encore active).
+const UI_LABELS = { pending: "En attente", running: "En cours", cancelling: "Annulation...", done: "Terminé", failed: "Échec", cancelled: "Annulé" };
+const END_LABELS = { done: "Téléchargement terminé", failed: "Téléchargement interrompu", cancelled: "Téléchargement annulé" };
+const PILL_ICONS = { pending: "clock", done: "check", failed: "alert", cancelled: "ban" };
+// Étapes affichées : 0 préparation, 1 téléchargement, 2 finalisation.
+const STEP_OF = { starting: 0, video: 1, audio: 1, media: 1, subtitles: 1, processing: 2, merging: 2, extracting_audio: 2, recoding: 2, converting: 2 };
+const uiState = (job) => (job.active && job.phase === "cancelling" ? "cancelling" : job.status);
 const SUB_MODES = [
   { key: "none", label: "Aucun" }, { key: "manual", label: "Manuels" },
   { key: "auto", label: "Automatiques" }, { key: "both", label: "Manuels et automatiques" },
@@ -28,7 +35,7 @@ const SUB_MODES = [
 const state = {
   analysis: null, profile: null, resolution: null, audio: "", subsMode: "none",
   manual: new Set(), auto: new Set(), job: null, poll: null, system: null,
-  nameLimit: null, nameUnit: "bytes", checkedName: null, platforms: [],
+  nameLimit: null, nameUnit: "bytes", checkedName: null, platforms: [], step: null,
 };
 // Erreurs qui concernent le nom du fichier : affichées sous le champ, qui reprend le focus.
 const NAME_ERRORS = new Set(["invalid_filename", "file_exists", "filename_too_long", "filename_invalid"]);
@@ -44,7 +51,8 @@ const el = {
   audioHint: $("#audio-hint"), subsMode: $("#subs-mode"), subsPanels: $("#subs-panels"),
   subsBlock: $("#subs-block"), summary: $("#summary"), resetBtn: $("#reset-btn"), reviewBtn: $("#review-btn"),
   job: $("#job"), jobThumb: $("#job-thumb"), jobTitle: $("#job-title"), jobSub: $("#job-sub"),
-  reel: $("#reel"), reelFill: $("#reel-fill"), phase: $("#job-phase"), percent: $("#job-percent"),
+  jobPill: $("#job-pill"), pillIcon: $("#job-pill-icon"), pillText: $("#job-pill-text"), steps: $("#job-steps"), metrics: $("#job-metrics"),
+  progress: $("#progress"), progressFill: $("#progress-fill"), phase: $("#job-phase"), percent: $("#job-percent"),
   bytes: $("#job-bytes"), speed: $("#job-speed"), eta: $("#job-eta"), jobError: $("#job-error"),
   files: $("#job-files"), cancelBtn: $("#cancel-btn"), retryBtn: $("#retry-btn"), newBtn: $("#new-btn"),
   recent: $("#recent"), recentList: $("#recent-list"),
@@ -463,22 +471,36 @@ function renderJob(job) {
   const sub = [job.platform?.label, job.video.channel, job.attempts > 1 ? `tentative ${job.attempts}` : ""].filter(Boolean).join(", ");
   el.jobSub.textContent = sub;
 
+  const ui = uiState(job);
+  renderState(job, ui);
+
   const downloading = job.active && DOWNLOAD_PHASES.has(job.phase);
   const measurable = downloading || (job.active && job.phase === "converting");
   const indeterminate = job.active && (!measurable || job.progress === 0 && !job.total_bytes);
-  el.reel.dataset.state = indeterminate ? "indeterminate" : job.status === "running" || job.status === "pending" ? "running" : job.status;
-  el.reelFill.style.width = `${job.status === "done" ? 100 : job.progress}%`;
-  el.reel.setAttribute("aria-valuenow", String(Math.round(job.status === "done" ? 100 : job.progress)));
-  if (indeterminate) el.reel.removeAttribute("aria-valuenow");
+  const pct = job.status === "done" ? 100 : job.progress;
+  el.progress.dataset.indeterminate = String(indeterminate);
+  el.progressFill.style.width = `${pct}%`;
+  el.progress.setAttribute("aria-valuenow", String(Math.round(pct)));
+  if (indeterminate) el.progress.removeAttribute("aria-valuenow");
 
   const approx = job.total_estimated ? "~" : "";
-  el.phase.textContent = job.active ? (PHASES[job.phase] || "Téléchargement") : STATUS_LABELS[job.status];
-  el.percent.textContent = measurable && job.progress > 0 ? `${approx}${job.progress.toFixed(1).replace(".", ",")} %` : "";
-  el.bytes.textContent = downloading && job.downloaded_bytes ? `${formatBytes(job.downloaded_bytes)}${job.total_bytes ? ` sur ${approx}${formatBytes(job.total_bytes)}` : ""}` : "";
-  el.speed.textContent = downloading && job.speed ? `${formatBytes(job.speed)}/s` : "";
-  el.eta.textContent = downloading && job.eta != null && job.total_bytes ? `reste ${approx}${formatEta(job.eta)}` : "";
+  el.phase.textContent = job.active ? (job.status === "pending" ? UI_LABELS.pending : PHASES[job.phase] || "Téléchargement") : END_LABELS[job.status];
+  const showPercent = job.active ? measurable && job.progress > 0 : pct > 0;
+  el.percent.textContent = showPercent ? `${job.active ? approx : ""}${pct.toFixed(job.active ? 1 : 0).replace(".", ",")} %` : "";
+
+  // Taille, vitesse et temps restant n'ont de sens que pendant le transfert d'octets.
+  show(el.metrics, job.active);
+  const setMetric = (node, value, sub) => {
+    node.replaceChildren(...[value || "—", sub ? h("small", { text: sub }) : null].filter(Boolean));
+    node.dataset.empty = String(!value);
+  };
+  setMetric(el.bytes, downloading && job.downloaded_bytes ? formatBytes(job.downloaded_bytes) : "",
+    downloading && job.downloaded_bytes && job.total_bytes ? `sur ${approx}${formatBytes(job.total_bytes)}` : "");
+  setMetric(el.speed, downloading && job.speed ? `${formatBytes(job.speed)}/s` : "");
+  setMetric(el.eta, downloading && job.eta != null && job.total_bytes ? `${approx}${formatEta(job.eta)}` : "");
 
   if (job.error) fillError(el.jobError, job.error); else clear(el.jobError);
+  el.jobError.classList.toggle("notice--error", job.status !== "cancelled");
   show(el.jobError, Boolean(job.error));
   renderRename(job);
   renderWarnings(job);
@@ -486,9 +508,12 @@ function renderJob(job) {
   clear(el.files);
   job.files.forEach((f) => {
     const problem = h("p", { class: "file-list__error", role: "alert", hidden: true });
-    const link = h("a", { href: f.url, text: "Télécharger le fichier", download: f.name, onclick: (event) => { event.preventDefault(); fetchFile(job, f, problem); } });
+    const link = h("a", { class: "btn btn--primary", href: f.url, download: f.name, "aria-label": `Télécharger ${f.name}`,
+      onclick: (event) => { event.preventDefault(); fetchFile(job, f, problem); } }, icon("download"), "Télécharger");
     el.files.append(h("li", {},
-      h("div", {}, h("span", { class: "file-list__name", text: f.name }), h("div", { class: "file-list__meta", text: `${f.kind === "subtitle" ? "Sous-titres" : "Vidéo"}, ${formatBytes(f.size)}` }), problem),
+      h("span", { class: "file-list__icon" }, icon(f.kind === "subtitle" ? "captions" : "video")),
+      h("div", { class: "file-list__info" }, h("span", { class: "file-list__name", text: f.name }),
+        h("div", { class: "file-list__meta", text: `${f.kind === "subtitle" ? "Sous-titres" : "Vidéo"}, ${formatBytes(f.size)}` }), problem),
       link));
   });
   show(el.files, job.status === "done" && job.files.length > 0);
@@ -499,6 +524,26 @@ function renderJob(job) {
   show(el.cancelBtn, job.active && job.phase !== "cancelling");
   show(el.retryBtn, !job.active && (job.status === "failed" || job.status === "cancelled"));
   show(el.newBtn, !job.active);
+}
+
+// Pastille d'état, couleur de la carte et étapes. Le DOM n'est touché que si l'état change,
+// pour ne pas relancer les animations à chaque interrogation du serveur.
+function renderState(job, ui) {
+  el.job.dataset.ui = ui;
+  if (el.jobPill.dataset.ui !== ui) {
+    el.jobPill.dataset.ui = ui;
+    el.pillText.textContent = UI_LABELS[ui];
+    el.pillIcon.replaceChildren(PILL_ICONS[ui] ? icon(PILL_ICONS[ui]) : h("span", { class: "status-pill__dot" }));
+  }
+  let current = STEP_OF[job.phase];
+  if (job.status === "pending") current = 0;
+  if (current === undefined) current = state.step?.id === job.id ? state.step.value : (job.progress > 0 ? 1 : 0);
+  if (job.active && STEP_OF[job.phase] !== undefined) state.step = { id: job.id, value: current };
+  [...el.steps.children].forEach((li, index) => {
+    const stage = ui === "done" || index < current ? "done" : index === current ? "current" : "todo";
+    li.dataset.state = stage;
+    if (stage === "current") li.setAttribute("aria-current", "step"); else li.removeAttribute("aria-current");
+  });
 }
 
 // Avant de lancer le transfert, on vérifie que le fichier est lisible : un fichier supprimé ou
@@ -578,7 +623,12 @@ async function pollJob() {
     state.job = job;
     renderJob(job);
     if (job.active) schedulePoll();
-    else { loadRecent(); if (job.status === "done") toast("Téléchargement terminé.", "success"); }
+    else {
+      loadRecent();
+      if (job.status === "done") toast("Téléchargement terminé.", "success");
+      else if (job.status === "cancelled") toast("Téléchargement annulé.", "info");
+      else if (job.status === "failed") toast(`Le téléchargement a échoué${job.error?.message ? ` : ${job.error.message}` : "."}`, "error");
+    }
   } catch (error) {
     if (!state.job || state.job.id !== current.id) return;
     if (error.status === 404) {
@@ -646,11 +696,14 @@ async function loadRecent(resume = false) {
   clear(el.recentList);
   show(el.recent, jobs.length > 0);
   jobs.forEach((job) => {
-    el.recentList.append(h("li", {}, h("button", { type: "button", class: "recent-item", onclick: () => openJob(job) },
+    const ui = uiState(job);
+    const bar = job.active ? h("span", { class: "mini-progress", "aria-hidden": "true" }, h("i")) : null;
+    if (bar) bar.firstChild.style.width = `${job.progress || 0}%`;
+    el.recentList.append(h("li", {}, h("button", { type: "button", class: "recent-item", "data-ui": ui, onclick: () => openJob(job) },
       h("img", { src: job.video.thumbnail || "", alt: "", referrerpolicy: "no-referrer", loading: "lazy" }),
-      h("span", {}, h("span", { class: "recent-item__title", text: job.video.title }),
-        h("span", { class: "recent-item__sub", text: [job.platform?.label, job.video.channel, job.options.resolution ? `${job.options.resolution}p max` : ""].filter(Boolean).join(", ") })),
-      h("span", { class: "badge", "data-status": job.status, text: job.active && job.progress ? `${Math.round(job.progress)} %` : STATUS_LABELS[job.status] }))));
+      h("span", { class: "recent-item__text" }, h("span", { class: "recent-item__title", text: job.video.title }),
+        h("span", { class: "recent-item__sub", text: [job.platform?.label, job.video.channel, job.options.resolution ? `${job.options.resolution}p max` : ""].filter(Boolean).join(", ") }), bar),
+      h("span", { class: "badge", "data-ui": ui, text: job.active && job.progress ? `${Math.round(job.progress)} %` : UI_LABELS[ui] }))));
   });
   if (resume && !state.job) {
     const running = jobs.find((j) => j.active);
@@ -686,6 +739,7 @@ el.resetBtn.addEventListener("click", resetAll);
 el.newBtn.addEventListener("click", resetAll);
 el.cancelBtn.addEventListener("click", () => job_action(api.cancelDownload));
 el.retryBtn.addEventListener("click", () => job_action(api.retryDownload));
+el.dialog.addEventListener("click", (event) => { if (event.target === el.dialog) el.dialog.close(); });
 el.dialog.addEventListener("close", () => { if (el.dialog.returnValue === "ok") startDownload(); el.dialog.returnValue = ""; });
 loadPlatforms().then(updatePlatformHint);
 loadSystem().then(() => loadRecent(true));

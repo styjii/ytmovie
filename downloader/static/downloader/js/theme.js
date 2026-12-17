@@ -2,6 +2,10 @@ const THEMES = ["dark", "light", "nord"];
 
 function apply(theme) {
   document.documentElement.setAttribute("data-theme", theme);
+  // La barre du navigateur mobile suit la couleur de fond du thème.
+  const meta = document.querySelector('meta[name="theme-color"]');
+  const bg = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
+  if (meta && bg) meta.setAttribute("content", bg);
   document.querySelectorAll("[data-theme-choice]").forEach((btn) => {
     btn.setAttribute("aria-checked", String(btn.dataset.themeChoice === theme));
     btn.tabIndex = btn.dataset.themeChoice === theme ? 0 : -1;

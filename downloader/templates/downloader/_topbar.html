@@ -1,0 +1,19 @@
+<header class="topbar">
+  <div class="topbar__inner">
+    <a class="brand" href="{% url 'downloader:index' %}" aria-label="YTMovie, accueil">
+      <span class="brand__mark" aria-hidden="true"><svg class="icon"><use href="#i-play"/></svg></span>
+      <span class="brand__name">YTMovie</span>
+    </a>
+
+    <nav class="nav" aria-label="Navigation principale">
+      <a class="nav__link" href="{% url 'downloader:index' %}"{% if active == "index" %} aria-current="page"{% endif %}>Télécharger</a>
+      <a class="nav__link" href="{% url 'downloader:cookies' %}"{% if active == "cookies" %} aria-current="page"{% endif %}>Cookies</a>
+    </nav>
+
+    <div class="theme-switch" role="radiogroup" aria-label="Thème de l'interface" id="theme-switch">
+      <button type="button" role="radio" aria-checked="false" data-theme-choice="dark"><span class="swatch swatch--dark" aria-hidden="true"></span><span class="theme-switch__label">Dark</span></button>
+      <button type="button" role="radio" aria-checked="false" data-theme-choice="light"><span class="swatch swatch--light" aria-hidden="true"></span><span class="theme-switch__label">Light</span></button>
+      <button type="button" role="radio" aria-checked="false" data-theme-choice="nord"><span class="swatch swatch--nord" aria-hidden="true"></span><span class="theme-switch__label">Nord</span></button>
+    </div>
+  </div>
+</header>

@@ -1,5 +1,5 @@
 import { api } from "./api.js";
-import { $, clear, describeError, fillError, h, toast } from "./dom.js";
+import { $, clear, confirmDialog, describeError, fillError, h, toast } from "./dom.js";
 import { initTheme } from "./theme.js";
 
 const app = $("#cookies-app");
@@ -130,10 +130,13 @@ function importPanel(o) {
       file.value = ""; state.draft = null; await load();
       toast(`${summary.cookies} cookie(s) importés. Ce fichier est maintenant la source utilisée.`, "info");
     }) }),
-    imp ? h("button", { type: "button", class: "btn btn--danger", text: "Supprimer", onclick: (e) => guarded(e.currentTarget, async () => {
-      if (!window.confirm("Supprimer définitivement les cookies importés du serveur ?")) return;
+    imp ? h("button", { type: "button", class: "btn btn--danger", text: "Supprimer", onclick: async (e) => {
+      const button = e.currentTarget;
+      const ok = await confirmDialog({ title: "Supprimer les cookies importés ?", message: "Le fichier chiffré sera supprimé définitivement du serveur.", confirmLabel: "Supprimer", danger: true });
+      if (ok) guarded(button, async () => {
       await api.cookieDelete(); state.draft = null; await load(); toast("Cookies supprimés du serveur.", "info");
-    }) }) : null));
+      });
+    } }) : null));
   parts.push(note(`Taille maximale : ${Math.round(o.limits.max_bytes / 1024)} Ko. Chiffrement : ${o.encryption.ok ? `AES-256-GCM, clé ${o.encryption.key_source}` : "indisponible"}.`));
   return panel("Importer un fichier cookies.txt", ...parts);
 }
