@@ -23,7 +23,7 @@ from django.conf import settings
 from django.db import connections
 from django.utils import timezone
 
-from core import mediacheck
+from core import hardware, mediacheck
 from core import platforms
 from core.command import DownloadCommand
 from core.errors import YTMovieError
@@ -34,7 +34,7 @@ from ..errors import AppError, classify_error, classify_exception, clean_message
 from ..models import DownloadJob, VideoAnalysis
 from .files import collect_files, file_entry, resolve_download_file
 from .options import DownloadOptions
-from . import cookies
+from . import cookies, info_cache
 from .ytdlp import build_ydl_opts
 
 log = logging.getLogger("ytmovie")
@@ -378,6 +378,17 @@ def result_warnings(logger: Any, options: DownloadOptions, files: list[dict[str,
     return warnings[:MAX_WARNINGS]
 
 
+def conversion_threads() -> int:
+    """Fils FFmpeg d'une conversion : fixés dans .env, sinon les cœurs divisés entre les tâches actives
+    (la conversion qui démarre compte déjà parmi elles), pour que plusieurs conversions ne se disputent pas
+    le processeur et ne multiplient pas la mémoire."""
+    if settings.YTMOVIE_FFMPEG_THREADS:
+        return settings.YTMOVIE_FFMPEG_THREADS
+    with _lock:
+        active = len(_active)
+    return hardware.ffmpeg_threads(settings.YTMOVIE_RESOURCES, max(1, active))
+
+
 def _ensure_mp4(
     sink: Sink, files: list[dict[str, Any]], cancel: threading.Event | None
 ) -> tuple[list[dict[str, Any]], list[str]]:
@@ -407,7 +418,9 @@ def _ensure_mp4(
             result.append(entry)
             continue
         try:
-            outcome = mediacheck.ensure_mp4(path, progress, cancel, start)
+            outcome = mediacheck.ensure_mp4(
+                path, progress, cancel, start, threads=conversion_threads(), preset=settings.YTMOVIE_X264_PRESET
+            )
         except mediacheck.MediaCancelled:
             raise yt_dlp.utils.DownloadCancelled() from None
         except mediacheck.MediaToolMissing as exc:
@@ -484,16 +497,40 @@ def execute_download(
         profile=options.profile,
         filename=filename,
         platform_key=platform,
+        concurrent_fragments=settings.YTMOVIE_FRAGMENT_THREADS,
     ).arguments()
 
-    def run(source):
+    def download(source, analysis):
+        """Un passage de yt-dlp. `analysis` : extraction déjà faite (None : on interroge le site)."""
         opts, logger = build_ydl_opts(args, source)
         tracker = ProgressTracker(None, cancel, sink)
         opts["progress_hooks"] = [tracker.hook]
         opts["postprocessor_hooks"] = [tracker.postprocessor_hook]
         with yt_dlp.YoutubeDL(opts) as ydl:
             ydl.add_post_processor(planner_postprocessor(tracker), when="before_dl")
-            return ydl.sanitize_info(ydl.extract_info(spec.url, download=True)), logger
+            if analysis is not None:
+                result = ydl.process_ie_result(analysis, download=True)  # sans nouvelle extraction
+            else:
+                result = ydl.extract_info(spec.url, download=True)
+            return ydl.sanitize_info(result), logger
+
+    reusable = [settings.YTMOVIE_REUSE_ANALYSIS]
+
+    def run(source):
+        analysis = None
+        if reusable[0]:
+            reusable[0] = False  # une autre source de cookies (nouvel essai) repart d'une extraction neuve
+            analysis = info_cache.recall(platform, spec.video_id)
+        if analysis is not None:
+            try:
+                return download(source, analysis)
+            except yt_dlp.utils.DownloadCancelled:
+                raise
+            except (yt_dlp.utils.DownloadError, yt_dlp.utils.ExtractorError) as exc:
+                # Adresse refusée ou expirée, réseau : l'extraction habituelle reprend la main.
+                info_cache.forget(platform, spec.video_id)
+                log.info("Analyse mémorisée inutilisable (%s) : nouvelle extraction.", clean_message(exc))
+        return download(source, None)
 
     info, logger = cookies.run_with_cookies(run, notes, platform)
     files = collect_files(info or {}, spec.video_id, started, filename)

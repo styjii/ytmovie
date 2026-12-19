@@ -9,10 +9,13 @@ choix de l'utilisateur au moment de confirmer le téléchargement.
 
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import re
 from typing import Any
 from urllib.parse import urlsplit
+
+from django.conf import settings
 
 from core import platforms
 from core.command import QUALITIES
@@ -20,6 +23,7 @@ from core.formats import PROFILES, audio_languages, subtitle_languages
 
 from ..errors import AppError, classify_exception, clean_message
 from ..validators import ParsedVideoUrl
+from . import info_cache
 from .ytdlp import build_ydl_opts
 
 VIDEO_FAMILIES = {
@@ -76,11 +80,15 @@ def extract_video_info(url: str) -> dict[str, Any]:
             return ydl.sanitize_info(info)
 
     try:
-        return cookies.run_with_cookies(run, platform=site.key)
+        info = cookies.run_with_cookies(run, platform=site.key)
     except AppError:
         raise
     except Exception as exc:  # yt-dlp, réseau, plantage d'un extracteur…
         raise classify_exception(exc, site.key) from None
+    if settings.YTMOVIE_REUSE_ANALYSIS:
+        # Le téléchargement qui suivra n'aura pas à refaire cette extraction (voir info_cache).
+        info_cache.remember(site.key, info.get("id"), copy.deepcopy(info))
+    return info
 
 
 def _int(value: Any) -> int | None:

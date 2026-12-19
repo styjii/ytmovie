@@ -23,6 +23,7 @@ Téléchargeur **YouTube et Facebook** multiplateforme (Windows, Linux, Xubuntu)
 - [Sécurité](#sécurité)
 - [Plateformes prises en charge](#plateformes-prises-en-charge)
 - [Cookies YouTube et Facebook](#cookies-youtube-et-facebook)
+- [Performances](#performances)
 - [Tests](#tests)
 - [Ligne de commande (CLI)](#ligne-de-commande-cli)
 - [Mise à jour](#mise-à-jour)
@@ -91,6 +92,10 @@ Tous les paramètres sensibles ou propres à la machine sont dans `.env` (ignor�
 | `YTMOVIE_COOKIES_FROM_BROWSER` | Navigateur dont lire les cookies (`firefox`, `chrome`, `brave`, `edge`...). Incompatible avec `YTMOVIE_COOKIES_FILE`. | vide |
 | `YTMOVIE_MAX_CONCURRENT_DOWNLOADS` | Téléchargements simultanés autorisés | `2` |
 | `YTMOVIE_MODE` | `auto`, `local` ou `remote` : le serveur tourne-t-il sur votre machine ? (détection des navigateurs) | `auto` |
+| `YTMOVIE_FRAGMENT_THREADS` | Fragments HLS/DASH téléchargés en parallèle par téléchargement (1 à 16). Voir [Performances](#performances). | `auto` (4 avec 2 téléchargements simultanés) |
+| `YTMOVIE_FFMPEG_THREADS` | Fils FFmpeg d'une conversion H.264 (1 à 16) | `auto` (cœurs ÷ tâches actives, 8 au plus) |
+| `YTMOVIE_X264_PRESET` | Réglage de l'encodeur x264 pour la conversion (`ultrafast` à `veryslow`) | `auto` (`veryfast`) |
+| `YTMOVIE_REUSE_ANALYSIS` | Le téléchargement réutilise l'analyse faite quelques minutes plus tôt au lieu d'interroger de nouveau le site | `True` |
 | `YTMOVIE_DATA_DIR` | Dossier privé du serveur : cookies importés (chiffrés) et clé. Ne jamais le versionner. | `data/` |
 | `YTMOVIE_COOKIES_KEY` | Clé de chiffrement des cookies importés (32 octets en base64 URL-safe). Sans elle, `data/cookies.key` est créé. | vide |
 | `YTMOVIE_COOKIES_MAX_BYTES` | Taille maximale d'un fichier de cookies importé | `524288` |
@@ -160,6 +165,7 @@ ytmovie_multiplatform/
 │   ├── command.py            # options communes et DownloadCommand (arguments yt-dlp)
 │   ├── tools.py              # FFmpeg, moteur JavaScript
 │   ├── mediacheck.py         # vérification et conversion MP4 (H.264 + AAC)
+│   ├── hardware.py           # cœurs et mémoire de la machine, réglages de performance qui en découlent
 │   ├── console.py            # questions dans le terminal
 │   ├── environment.py        # .venv, démarrage de Django
 │   ├── ytmovie.py            # point d'entrée de la CLI
@@ -174,6 +180,7 @@ ytmovie_multiplatform/
     ├── services/
     │   ├── ytdlp.py          # passerelle yt-dlp (options, journal silencieux)
     │   ├── analysis.py       # extract_info et description des options disponibles
+    │   ├── info_cache.py     # mémoire courte des analyses, réutilisées par le téléchargement
     │   ├── options.py        # validation du choix de l'utilisateur
     │   ├── runner.py         # téléchargements en arrière-plan, progression, annulation
     │   ├── files.py          # fichiers produits, accès sécurisé
@@ -293,6 +300,33 @@ Les échecs d'authentification donnent un conseil adapté à la source utilisée
 | `POST /api/cookies/check/` `{"live"}` | Vérifie la source |
 | `POST /api/cookies/tokens/` `{"label"}` / `DELETE /api/cookies/tokens/<id>/` | Crée / révoque un jeton |
 | `POST /api/cookies/agent-import/` | Import avec `Authorization: Bearer <jeton>` (sans session ni CSRF) |
+
+## Performances
+
+Les réglages de vitesse ont été décidés après mesure, pas à l'intuition. Tout est automatique, d'après les cœurs et la mémoire de la machine (voir `core/hardware.py`), et chaque réglage peut être forcé dans `.env` (voir [Configuration](#configuration-env)). Dans les mesures ci-dessous, le serveur de test plafonne le débit **par connexion**, comme le font de nombreux CDN.
+
+**1. Réutilisation de l'analyse (téléchargement).** Sans elle, chaque téléchargement refaisait l'extraction complète déjà faite par l'analyse, avec les pauses entre requêtes qui protègent contre le blocage (`--sleep-requests 2` pour YouTube). Chaque extraction coûte `(requêtes − 1) × 2 s` d'attente pure, avant le premier octet. Mesuré avec le vrai code de pauses de yt-dlp : 3 requêtes d'extraction = 4,0 s, 5 = 8,1 s, 8 = 14,2 s, tout économisé quand l'analyse est réutilisée. Le nombre réel de requêtes de YouTube n'a pas pu être mesuré (pas d'accès au site depuis l'environnement de test) : d'après le code de yt-dlp, une extraction YouTube interroge au moins 2 clients (`tv_samsung` et `visionos`) en plus des requêtes annexes : le gain est probablement de plusieurs secondes par téléchargement, sans que je puisse le chiffrer. L'analyse est gardée 10 minutes, en mémoire du processus seulement (jamais sur disque ni en base : elle contient des adresses signées). Si elle manque, a expiré, ou si le site refuse l'adresse (HTTP 403, expiration), le téléchargement refait l'extraction habituelle : il n'y a pas de cas où cette mémoire fait échouer un téléchargement. Une annulation n'est jamais interprétée comme un échec.
+
+**2. Fragments en parallèle (téléchargement).** `--concurrent-fragments` télécharge plusieurs fragments HLS/DASH à la fois (Facebook, flux DASH). Flux HLS de 31 Mo, 1,5 Mo/s par connexion :
+
+| Fragments en parallèle | 1 | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|---|
+| Durée (yt-dlp seul) | 25,4 s | 13,2 s | 7,3 s | 4,2 s | 2,7 s |
+| Mémoire du processus | 59,5 Mo | 62,4 Mo | 65,5 Mo | 71,3 Mo | 77,0 Mo |
+
+Par le vrai chemin de l'application (`execute_download`, qui inclut ~5 s de pauses d'extraction) : 30,6 s, 17,4 s, 11,5 s, 8,4 s pour 1, 2, 4, 8 fragments. Le processeur ne bouge pas (≈ 0,8 s). Le budget est de 8 connexions **partagées** entre les téléchargements simultanés (4 chacun avec la valeur par défaut de deux tâches ; 2 si la machine a moins de 1,5 Go de mémoire) : plus n'apporterait qu'à un lien très rapide, et multiplierait les requêtes envoyées au site. Ce réglage n'a **aucun effet** sur un fichier non fragmenté : les formats YouTube classiques sont téléchargés en un flux, et leur vitesse est celle de votre connexion.
+
+**3. Fusion vidéo + audio : rien à régler.** yt-dlp fusionne par copie de flux (`-c copy`), sans décodage ni encodage : aucun codec ni thread à optimiser, la durée est celle d'une copie du fichier (0,3 s pour 374 Mo, 1080p H.264 + AAC, en cache disque ; elle dépend de votre disque). yt-dlp ajoute déjà `-movflags +faststart`, et `mediacheck` constate que le fichier est conforme sans le réécrire (0,04 s). Ces deux points ont été vérifiés et laissés tels quels.
+
+**4. Conversion H.264 (seulement quand elle est nécessaire).** Le ré-encodage ne se produit que si la vidéo n'est pas déjà H.264 en yuv420p (par exemple une vidéo Facebook dans un autre codec) ; sinon les flux sont copiés. Pour cette conversion :
+
+- *Préréglage* : `veryfast` remplace `fast`, à la même qualité (CRF 20). Mesuré sur deux contenus de 720p, 6 s (médiane de 3 passes entrelacées) : durée −5 %, fichier **−32 %** et **−28 %**, SSIM 0,9256 contre 0,9245 et 0,9301 contre 0,9302 (qualité identique). Le gain de vitesse est modeste sur cette machine ; avec un build x264 plus courant il est généralement plus net, mais je ne l'ai pas mesuré. `YTMOVIE_X264_PRESET=fast` rétablit l'ancien réglage.
+- *Fils* : par défaut FFmpeg en prend autant qu'il veut. Or la mémoire croît avec le nombre de fils, sans gain de vitesse au-delà des cœurs : en 1080p, 222 Mo à 1 fil, 274 Mo à 2, 318 Mo à 4, 401 Mo à 8, 581 Mo à 16. L'application borne désormais les fils à `cœurs ÷ tâches actives` (8 au plus, 2 si la mémoire est faible), pour que plusieurs conversions ne se disputent pas le processeur.
+- Les cœurs et la mémoire tiennent compte de l'affinité du processus et des limites d'un conteneur (Docker `--cpus`, `--memory`).
+
+**Ce qui n'a pas été changé, volontairement.** Les pauses `--sleep-requests` et `--sleep-subtitles` protègent contre les blocages (HTTP 429) : elles restent, et la réutilisation de l'analyse en évite l'essentiel pour le téléchargement. Pas de `aria2c` : dépendance externe, et gain nul sur les formats YouTube classiques déjà servis par morceaux.
+
+**Limites des mesures.** Environnement de test : 1 cœur, 4 Go de RAM, sans accès à YouTube ni à Facebook. Le gain des fils FFmpeg sur plusieurs cœurs n'a donc pas pu être mesuré (le plafond de mémoire, lui, l'a été), la détection de la mémoire sous Windows n'a pas pu être testée, et le gain réel de la réutilisation sur YouTube est une estimation (le mécanisme, lui, est mesuré). Pour mesurer chez vous : relevez la durée d'un téléchargement avec `YTMOVIE_REUSE_ANALYSIS=False` puis `True`, et `YTMOVIE_FRAGMENT_THREADS=1` puis `auto`.
 
 ## Tests
 

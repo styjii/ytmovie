@@ -32,6 +32,9 @@ COMPATIBLE_VIDEO = "h264"
 COMPATIBLE_PIXEL_FORMATS = frozenset({"yuv420p", "yuvj420p"})
 COMPATIBLE_AUDIO = "aac"
 PROBE_TIMEOUT = 60
+# Réglage x264 : « veryfast » est aussi bon que « fast » à qualité égale (CRF 20) et plus rapide,
+# avec des fichiers plus petits (mesures dans le README, section « Performances »).
+DEFAULT_PRESET = "veryfast"
 PARTIAL_SUFFIX = ".part"  # ignoré par la collecte des fichiers : un fichier en cours n'est jamais proposé
 
 ProgressCallback = Callable[[float], None]
@@ -186,18 +189,32 @@ def check(path: Path, info: MediaInfo | None = None) -> Verdict:
     return _codec_verdict(info, container_ok, has_faststart(path) if container_ok else False)
 
 
-def _command(source: Path, target: Path, info: MediaInfo, verdict: Verdict) -> list[str]:
-    command = [_tool("ffmpeg"), "-hide_banner", "-nostdin", "-y", "-v", "error", "-i", str(source)]
+def _command(
+    source: Path,
+    target: Path,
+    info: MediaInfo,
+    verdict: Verdict,
+    threads: int | None = None,
+    preset: str = DEFAULT_PRESET,
+) -> list[str]:
+    """Commande FFmpeg. `threads` borne les fils du décodage et de l'encodage H.264 (None : FFmpeg
+    choisit, ce qui peut dépasser le nombre de cœurs et coûter de la mémoire pour rien)."""
+    command = [_tool("ffmpeg"), "-hide_banner", "-nostdin", "-y", "-v", "error"]
+    if threads and not verdict.video_ok:  # placé avant -i : concerne le décodeur
+        command += ["-threads", str(threads)]
+    command += ["-i", str(source)]
     command += ["-map", "0:v:0", "-map", "0:a:0?"]  # une image, une piste audio : ce que lit tout le monde
     if verdict.video_ok:
         command += ["-c:v", "copy"]
     else:
         command += [
-            "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-profile:v", "high",
+            "-c:v", "libx264", "-preset", preset, "-crf", "20", "-profile:v", "high",
             "-pix_fmt", "yuv420p",
             # H.264 en 4:2:0 exige des dimensions paires
             "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
         ]
+        if threads:
+            command += ["-threads", str(threads)]  # après -i : concerne l'encodeur
     if info.audio_codec is not None:
         command += ["-c:a", "copy"] if verdict.audio_ok else ["-c:a", "aac", "-b:a", "192k"]
     command += ["-movflags", "+faststart", "-f", "mp4", "-progress", "pipe:1", "-nostats", str(target)]
@@ -255,12 +272,16 @@ def ensure_mp4(
     progress: ProgressCallback | None = None,
     cancel: threading.Event | None = None,
     on_conversion: Callable[[list[str]], None] | None = None,
+    *,
+    threads: int | None = None,
+    preset: str = DEFAULT_PRESET,
 ) -> Outcome:
     """Garantit un MP4 H.264 + AAC. Renvoie le fichier final (même nom, extension `.mp4`).
 
     `on_conversion(problèmes)` est appelé juste avant une conversion qui prend du temps ;
     `progress(pourcentage)` pendant celle-ci. Si le fichier est déjà conforme, il est laissé tel
     quel (ou remballé sans perte, seulement pour placer l'index au début).
+    `threads` et `preset` règlent l'encodage H.264 (voir `_command`) ; sans effet sur une simple copie.
     """
     info = probe(path)
     verdict = check(path, info)
@@ -273,7 +294,7 @@ def ensure_mp4(
     target = path.with_suffix(".mp4")
     partial = target.with_name(target.name + ".convert" + PARTIAL_SUFFIX)
     try:
-        _run_ffmpeg(_command(path, partial, info, verdict), info.duration if heavy else None, progress, cancel)
+        _run_ffmpeg(_command(path, partial, info, verdict, threads, preset), info.duration if heavy else None, progress, cancel)
         # On ne remplace le fichier d'origine que si le résultat est bien conforme.
         result = _codec_verdict(probe(partial), True, True)
         if not result.compatible:

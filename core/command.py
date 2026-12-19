@@ -44,6 +44,8 @@ class DownloadCommand:
     `platform_key` : plateforme de l'URL (voir `platforms`) ; elle règle les pauses entre
     requêtes. Sans elle, ce sont les valeurs historiques (YouTube).
     `subtitle_args` : voir `formats.build_subtitle_args`.
+    `concurrent_fragments` : fragments HLS/DASH téléchargés en parallèle (`hardware.fragment_threads`) ;
+    1 = comportement historique, sans option. Sans effet sur un fichier non fragmenté.
     """
 
     url: str
@@ -55,6 +57,7 @@ class DownloadCommand:
     newline: bool = False
     filename: str | None = None
     platform_key: str | None = None
+    concurrent_fragments: int = 1
 
     def output(self) -> str:
         """Modèle de sortie yt-dlp : dossier, nom et extension du format."""
@@ -80,6 +83,7 @@ class DownloadCommand:
             "10",
             "--fragment-retries",
             "10",
+            *(["--concurrent-fragments", str(self.concurrent_fragments)] if self.concurrent_fragments > 1 else []),
             *(["--newline"] if self.newline else []),
             *self.subtitle_args,
             self.url,

@@ -63,6 +63,35 @@ class MediaCheckTests(unittest.TestCase):
         self.assertEqual(built[built.index("-c:a") + 1], "aac")
         self.assertEqual(self.streams(outcome.path), ("h264", "yuv420p", "aac"))
 
+    def build(self, name, *args, **kwargs):
+        path = self.make(name, *args)
+        info = mediacheck.probe(path)
+        return mediacheck._command(path, self.dir / "out.mp4", info, mediacheck.check(path, info), **kwargs)
+
+    def test_threads_and_preset_apply_to_the_video_encoder_only(self):
+        reencode = self.build("v.webm", "-c:v", "libvpx-vp9", "-c:a", "libopus", threads=3, preset="veryfast")
+        self.assertEqual(reencode[reencode.index("-preset") + 1], "veryfast")
+        positions = [i for i, a in enumerate(reencode) if a == "-threads"]
+        self.assertEqual(len(positions), 2)  # décodeur (avant -i) et encodeur (après)
+        self.assertLess(positions[0], reencode.index("-i"))
+        self.assertGreater(positions[1], reencode.index("-i"))
+        self.assertTrue(all(reencode[i + 1] == "3" for i in positions))
+        # une simple copie de flux n'a ni encodeur ni fils à régler
+        copy = self.build("c.mp4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "libopus", "-strict", "-2", threads=3)
+        self.assertNotIn("-threads", copy)
+
+    def test_default_command_is_unchanged_apart_from_the_faster_preset(self):
+        default = self.build("v.webm", "-c:v", "libvpx-vp9", "-c:a", "libopus")
+        self.assertNotIn("-threads", default)  # FFmpeg décide, comme avant
+        self.assertEqual(default[default.index("-preset") + 1], mediacheck.DEFAULT_PRESET)
+        self.assertEqual(default[default.index("-crf") + 1], "20")  # qualité : inchangée
+
+    def test_conversion_with_limited_threads_gives_a_compliant_mp4(self):
+        path = self.make("t.webm", "-c:v", "libvpx-vp9", "-c:a", "libopus")
+        outcome = mediacheck.ensure_mp4(path, threads=2, preset="veryfast")
+        self.assertEqual(self.streams(outcome.path), ("h264", "yuv420p", "aac"))
+        self.assertTrue(mediacheck.has_faststart(outcome.path))
+
     def test_conversion_reports_progress_and_replaces_the_source(self):
         path = self.make("v.webm", "-c:v", "libvpx-vp9", "-c:a", "libopus")
         seen, started = [], []

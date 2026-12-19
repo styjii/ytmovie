@@ -14,7 +14,7 @@ import environ
 from django.core.exceptions import ImproperlyConfigured
 from django.utils.csp import CSP
 
-from core import platforms
+from core import hardware, platforms
 from core.filenames import DestinationDirectory
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -110,6 +110,37 @@ LOGIN_URL = "/admin/login/"
 
 # Nombre maximal de téléchargements simultanés (les analyses ne comptent pas).
 YTMOVIE_MAX_CONCURRENT_DOWNLOADS = max(1, env.int("YTMOVIE_MAX_CONCURRENT_DOWNLOADS", default=2))
+
+# Performances. Par défaut tout est réglé d'après la machine (cœurs, mémoire, tâches simultanées) ;
+# chaque réglage peut être forcé dans .env (« auto » = automatique).
+YTMOVIE_RESOURCES = hardware.detect()
+
+
+def _auto_int(name: str, auto, maximum: int = 16):
+    raw = env.str(name, default="auto").strip().lower()
+    if raw in ("", "auto"):
+        return auto
+    try:
+        return max(1, min(maximum, int(raw)))
+    except ValueError:
+        raise ImproperlyConfigured(f"{name} doit valoir « auto » ou un nombre entier (reçu : {raw!r}).") from None
+
+
+# Fragments HLS/DASH téléchargés en parallèle, par téléchargement (1 = un seul à la fois).
+YTMOVIE_FRAGMENT_THREADS = _auto_int(
+    "YTMOVIE_FRAGMENT_THREADS", hardware.fragment_threads(YTMOVIE_RESOURCES, YTMOVIE_MAX_CONCURRENT_DOWNLOADS)
+)
+# Fils FFmpeg d'une conversion H.264 ; None = calculé à chaque conversion d'après les tâches actives.
+YTMOVIE_FFMPEG_THREADS = _auto_int("YTMOVIE_FFMPEG_THREADS", None)
+_x264_preset = env.str("YTMOVIE_X264_PRESET", default="auto").strip().lower()
+if _x264_preset in ("", "auto"):
+    _x264_preset = hardware.DEFAULT_X264_PRESET
+if _x264_preset not in hardware.X264_PRESETS:
+    raise ImproperlyConfigured(f"YTMOVIE_X264_PRESET doit valoir « auto » ou l'un de : {', '.join(hardware.X264_PRESETS)}.")
+YTMOVIE_X264_PRESET = _x264_preset
+# Le téléchargement réutilise l'analyse faite quelques minutes plus tôt au lieu d'interroger
+# de nouveau le site (voir downloader/services/info_cache.py).
+YTMOVIE_REUSE_ANALYSIS = env.bool("YTMOVIE_REUSE_ANALYSIS", default=not TESTING)  # désactivé en test : mémoire partagée entre tests
 
 
 # Application definition

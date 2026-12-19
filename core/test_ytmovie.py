@@ -67,6 +67,15 @@ class CommandTests(TestCase):
             ],
         )
 
+    def test_parallel_fragments_are_requested_only_above_one(self):
+        base = DownloadCommand("u", Path("/tmp"), 480).arguments()
+        self.assertNotIn("--concurrent-fragments", base)
+        self.assertNotIn("--concurrent-fragments", DownloadCommand("u", Path("/tmp"), 480, concurrent_fragments=1).arguments())
+        cmd = DownloadCommand("u", Path("/tmp"), 480, concurrent_fragments=4).arguments()
+        self.assertEqual(cmd[cmd.index("--concurrent-fragments") + 1], "4")
+        # le reste de la commande est inchangé : seule l'option s'ajoute
+        self.assertEqual([a for i, a in enumerate(cmd) if a not in ("--concurrent-fragments", "4") or i < 0], base)
+
     def test_auto_profile_does_not_force_a_container(self):
         cmd = DownloadCommand("u", Path("/tmp"), 480, profile="auto").arguments()
         self.assertNotIn("--merge-output-format", cmd)
