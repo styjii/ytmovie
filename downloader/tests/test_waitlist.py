@@ -432,7 +432,7 @@ class PageTests(WaitlistTestCase):
             self.assertIn('href="/waitlist/"', html, path)
         html = self.client.get("/waitlist/").content.decode()
         self.assertIn('id="wl-queue"', html)
-        self.assertIn('aria-current="page">Liste d\'attente', html)
+        self.assertRegex(html, r'href="/waitlist/"[^>]*aria-current="page"')
         self.assertIn("Content-Security-Policy", self.client.get("/waitlist/").headers)
         self.assertEqual(self.client.post("/waitlist/").status_code, 405)
 

@@ -1,3 +1,8 @@
+{% comment %}
+  En-tête et navigation. Trois paliers (voir app.css, §3 et §18b) : petit écran = barre d'onglets fixe en bas, icônes seules
+  (libellé de l'onglet actif, ou au survol/focus) ; tablette = icônes + libellés dans l'en-tête ; grand écran = idem avec le
+  sélecteur de thème déplié. En dessous de 1024 px, le sélecteur de thème est un sous-menu (bouton palette).
+{% endcomment %}
 <header class="topbar">
   <div class="topbar__inner">
     <a class="brand" href="{% url 'downloader:index' %}" aria-label="YTMovie, accueil">
@@ -6,15 +11,30 @@
     </a>
 
     <nav class="nav" aria-label="Navigation principale">
-      <a class="nav__link" href="{% url 'downloader:index' %}"{% if active == "index" %} aria-current="page"{% endif %}>Télécharger</a>
-      <a class="nav__link" href="{% url 'downloader:waitlist' %}"{% if active == "waitlist" %} aria-current="page"{% endif %}>Liste d'attente</a>
-      <a class="nav__link" href="{% url 'downloader:cookies' %}"{% if active == "cookies" %} aria-current="page"{% endif %}>Cookies</a>
+      <a class="nav__link" href="{% url 'downloader:index' %}" title="Télécharger"{% if active == "index" %} aria-current="page"{% endif %}>
+        <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
+        <span class="nav__label"><span>Télécharger</span></span>
+      </a>
+      <a class="nav__link" href="{% url 'downloader:waitlist' %}" title="Liste d'attente"{% if active == "waitlist" %} aria-current="page"{% endif %}>
+        <svg class="icon" aria-hidden="true"><use href="#i-list"/></svg>
+        <span class="nav__label"><span>Liste d'attente</span></span>
+      </a>
+      <a class="nav__link" href="{% url 'downloader:cookies' %}" title="Cookies"{% if active == "cookies" %} aria-current="page"{% endif %}>
+        <svg class="icon" aria-hidden="true"><use href="#i-cookie"/></svg>
+        <span class="nav__label"><span>Cookies</span></span>
+      </a>
     </nav>
 
-    <div class="theme-switch" role="radiogroup" aria-label="Thème de l'interface" id="theme-switch">
-      <button type="button" role="radio" aria-checked="false" data-theme-choice="dark"><span class="swatch swatch--dark" aria-hidden="true"></span><span class="theme-switch__label">Dark</span></button>
-      <button type="button" role="radio" aria-checked="false" data-theme-choice="light"><span class="swatch swatch--light" aria-hidden="true"></span><span class="theme-switch__label">Light</span></button>
-      <button type="button" role="radio" aria-checked="false" data-theme-choice="nord"><span class="swatch swatch--nord" aria-hidden="true"></span><span class="theme-switch__label">Nord</span></button>
+    <div class="theme" id="theme-menu" data-open="false">
+      <button type="button" class="theme-trigger" id="theme-trigger" aria-haspopup="true" aria-expanded="false" aria-controls="theme-switch" title="Thème de l'interface">
+        <svg class="icon" aria-hidden="true"><use href="#i-palette"/></svg>
+        <span class="sr-only">Changer le thème de l'interface</span>
+      </button>
+      <div class="theme-switch" role="radiogroup" aria-label="Thème de l'interface" id="theme-switch">
+        <button type="button" role="radio" aria-checked="false" data-theme-choice="dark"><span class="swatch swatch--dark" aria-hidden="true"></span><span class="theme-switch__label">Dark</span></button>
+        <button type="button" role="radio" aria-checked="false" data-theme-choice="light"><span class="swatch swatch--light" aria-hidden="true"></span><span class="theme-switch__label">Light</span></button>
+        <button type="button" role="radio" aria-checked="false" data-theme-choice="nord"><span class="swatch swatch--nord" aria-hidden="true"></span><span class="theme-switch__label">Nord</span></button>
+      </div>
     </div>
   </div>
 </header>

@@ -18,6 +18,7 @@ Téléchargeur **YouTube et Facebook** multiplateforme (Windows, Linux, Xubuntu)
 - [Configuration (.env)](#configuration-env)
 - [Lancer l'application](#lancer-lapplication)
 - [Utilisation de l'interface web](#utilisation-de-linterface-web)
+- [Navigation et affichage selon l'écran](#navigation-et-affichage-selon-lécran)
 - [Liste d'attente](#liste-dattente)
 - [Architecture](#architecture)
 - [API JSON](#api-json)
@@ -149,6 +150,18 @@ Les fichiers statiques sont servis par WhiteNoise, y compris avec `DJANGO_DEBUG=
 **Erreurs.** Aucune erreur n'est masquée : chaque message d'erreur (yt-dlp, serveur, réseau, système de fichiers) s'affiche dans l'interface avec une phrase lisible et, repliés sous « Détails techniques », son code et le texte technique d'origine. Les messages d'erreur restent affichés jusqu'à leur fermeture. Un téléchargement terminé mais incomplet (par exemple des sous-titres refusés par YouTube, que yt-dlp ne traite que comme un avertissement) affiche un bandeau d'avertissement. Si l'échec vient du nom du fichier (`Errno 36`, nom refusé), un champ « Renommer et réessayer » apparaît.
 
 Trois thèmes sont disponibles en haut à droite : **Dark**, **Light** et **Nord** (le choix est mémorisé ; sans choix, le thème suit le système). L'interface s'adapte aux écrans mobiles et respecte la préférence « réduire les animations ».
+
+## Navigation et affichage selon l'écran
+
+Toutes les pages partagent le même en-tête (`templates/downloader/_topbar.html`) : logo, navigation (Télécharger, Liste d'attente, Cookies) et choix du thème. La page courante est marquée (`aria-current="page"`). La mise en page s'adapte en trois paliers :
+
+| Écran | Navigation | Thème |
+|---|---|---|
+| Petit (jusqu'à 720 px) | Barre d'onglets fixe en bas de l'écran, à portée du pouce : icônes seules ; le libellé apparaît pour l'onglet actif, au survol et au focus clavier | Sous-menu (bouton palette) dans l'en-tête |
+| Moyen (721 à 1023 px) | Icônes et libellés dans l'en-tête | Sous-menu (bouton palette) |
+| Grand (1024 px et plus) | Icônes et libellés dans l'en-tête | Boutons Dark / Light / Nord dépliés |
+
+Le contenu s'élargit sur grand écran (70 rem à partir de 1280 px, 78 rem à partir de 1680 px). Les notifications et la barre de confirmation restent au-dessus de la barre d'onglets (variable CSS `--dock`). Les transitions (libellés, sous-menu, changement de page) sont courtes et désactivées par `prefers-reduced-motion`. Le sous-menu des thèmes se ferme avec `Échap`, un clic à l'extérieur ou le choix d'un thème. Le CSS est dans `static/downloader/css/app.css` (§3 en-tête, §18b paliers) ; `tests/test_navigation.py` vérifie que la structure est identique sur toutes les pages.
 
 ## Liste d'attente
 
