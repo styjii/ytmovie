@@ -31,7 +31,7 @@ from .services import naming, runner
 from .services.files import resolve_download_file
 from .services.options import DownloadOptions, parse_download_request, parse_filename
 from .services.system import system_status
-from .validators import parse_media_url
+from .validators import ParsedVideoUrl, parse_media_url
 
 log = logging.getLogger("ytmovie")
 
@@ -221,11 +221,13 @@ def supported_platforms(request: HttpRequest) -> JsonResponse:
     return JsonResponse({"platforms": platforms.public_list()})
 
 
-@api("POST")
-def analyze(request: HttpRequest) -> JsonResponse:
-    """Étape 1 : valider l'URL (YouTube ou Facebook, détecté d'après l'adresse) puis lire les
-    métadonnées, sans rien télécharger."""
-    parsed = parse_media_url(read_json(request).get("url"))
+def run_analysis(raw_url: object) -> tuple[ParsedVideoUrl, dict]:
+    """Valider l'URL (YouTube ou Facebook, détecté d'après l'adresse) puis lire les métadonnées,
+    sans rien télécharger. Renvoie l'URL analysée et la description des options disponibles.
+
+    Partagé par `/api/analyze/` et par l'ajout direct à la liste d'attente : même limite
+    d'analyses simultanées, mêmes erreurs."""
+    parsed = parse_media_url(raw_url)
     if not _analysis_slots.acquire(blocking=False):
         raise AppError(
             "busy", "Plusieurs analyses sont en cours : réessayez dans un instant.", 429, True
@@ -236,6 +238,14 @@ def analyze(request: HttpRequest) -> JsonResponse:
         _analysis_slots.release()
     data = analysis_service.build_analysis(info, parsed)
     data["filename"] = naming.name_info(data["video"])
+    return parsed, data
+
+
+@api("POST")
+def analyze(request: HttpRequest) -> JsonResponse:
+    """Étape 1 : valider l'URL (YouTube ou Facebook, détecté d'après l'adresse) puis lire les
+    métadonnées, sans rien télécharger."""
+    parsed, data = run_analysis(read_json(request).get("url"))
     purge_old_analyses()
     record = VideoAnalysis.objects.create(
         platform=parsed.platform,

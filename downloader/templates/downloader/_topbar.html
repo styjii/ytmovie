@@ -7,6 +7,7 @@
 
     <nav class="nav" aria-label="Navigation principale">
       <a class="nav__link" href="{% url 'downloader:index' %}"{% if active == "index" %} aria-current="page"{% endif %}>Télécharger</a>
+      <a class="nav__link" href="{% url 'downloader:waitlist' %}"{% if active == "waitlist" %} aria-current="page"{% endif %}>Liste d'attente</a>
       <a class="nav__link" href="{% url 'downloader:cookies' %}"{% if active == "cookies" %} aria-current="page"{% endif %}>Cookies</a>
     </nav>
 

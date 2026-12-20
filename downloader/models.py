@@ -94,6 +94,45 @@ class DownloadJob(models.Model):
         return self.status in self.ACTIVE_STATUSES
 
 
+class WaitingItem(models.Model):
+    """Une vidéo mise de côté dans la liste d'attente, à télécharger plus tard.
+
+    L'élément garde ce qu'il faut pour lancer le téléchargement sans nouvelle analyse (URL,
+    options déjà validées contre l'analyse d'origine) et ce qu'il faut pour l'afficher (fiche de
+    la vidéo, résumé lisible des options). Il ne contient aucun lien de flux signé : ceux-ci
+    expirent, et le téléchargement refait de lui-même l'extraction au moment voulu.
+
+    Au lancement, l'élément reçoit sa `job` : c'est un `DownloadJob` ordinaire, suivi et annulé
+    par le système de téléchargement existant. L'élément n'est qu'un pense-bête devant lui.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    position = models.PositiveIntegerField(db_index=True, help_text="Rang dans la liste (0 = premier).")
+    platform = models.CharField(max_length=PLATFORM_MAX_LENGTH, default="youtube", db_index=True)
+    video_id = models.CharField(max_length=VIDEO_ID_MAX_LENGTH, db_index=True)
+    url = models.URLField(max_length=300, help_text="URL canonique transmise à yt-dlp.")
+    title = models.CharField(max_length=300, blank=True)
+    video = models.JSONField(default=dict, help_text="Fiche de la vidéo au moment de l'ajout.")
+    options = models.JSONField(default=dict, help_text="Options validées (DownloadOptions).")
+    summary = models.JSONField(default=dict, blank=True, help_text="Résumé lisible des options, pour l'affichage.")
+    job = models.ForeignKey(
+        DownloadJob, null=True, blank=True, on_delete=models.SET_NULL, related_name="waiting_items",
+        help_text="Téléchargement créé au lancement ; vide tant que la vidéo attend.",
+    )
+    start_error = models.JSONField(
+        default=dict, blank=True, help_text="Dernière raison pour laquelle le lancement a échoué (avant toute tâche)."
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["position", "created_at"]
+        verbose_name = "élément de la liste d'attente"
+        verbose_name_plural = "liste d'attente"
+
+    def __str__(self) -> str:
+        return f"{self.title or self.video_id} (n° {self.position + 1})"
+
+
 class CookieSettings(models.Model):
     """Réglages des cookies YouTube et Facebook (une seule ligne). Aucun cookie n'est stocké ici :
     le fichier importé est chiffré sur disque (cookie_store), la base ne garde que sa description."""

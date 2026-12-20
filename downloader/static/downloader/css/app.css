@@ -3,7 +3,7 @@
    Sommaire : 1 Thèmes · 2 Base · 3 En-tête · 4 Mise en page · 5 Formulaire d'URL
    6 Boutons · 7 Chargement · 8 Vidéo · 9 Options · 10 Tâche et progression
    11 Fichiers · 12 Récents · 13 Messages · 14 Dialogue · 15 Notifications
-   16 Page Cookies · 17 Survol · 18 Responsive · 19 Mouvement réduit
+   16 Page Cookies · 17 Survol · 18 Responsive · 19 Mouvement réduit · 20 Liste d'attente
    Règle de performance : on n'anime que transform, opacity et (une seule
    fois par seconde, isolé par `contain`) la largeur de la barre.
    Règle CSP : aucun style en ligne (style-src 'self').
@@ -59,6 +59,8 @@
 [data-ui="pending"], [data-ui="cancelling"] { --state: var(--warn); }
 [data-ui="running"] { --state: var(--accent); }
 [data-ui="merging"] { --state: var(--merge); }
+[data-ui="waiting"] { --state: var(--muted); }
+[data-ui="scheduled"] { --state: var(--warn); }
 [data-ui="done"] { --state: var(--success); }
 [data-ui="failed"] { --state: var(--danger); }
 [data-ui="cancelled"] { --state: var(--muted); }
@@ -441,6 +443,80 @@ p.notice, p.notice--warn { font-size: .93rem; }
 .facts { margin: 0; padding-left: 1.2rem; display: grid; gap: .45rem; overflow-wrap: anywhere; }
 .token { display: block; padding: .7rem .9rem; background: var(--field); border: 1px solid var(--border); border-radius: var(--r-sm); overflow-wrap: anywhere; user-select: all; font-family: ui-monospace, "SF Mono", Consolas, monospace; font-size: .85rem; }
 details > summary { padding: .25rem 0; }
+
+/* ---------- 20. Liste d'attente ---------- */
+.wl-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1.25rem; padding: .9rem 1.1rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); box-shadow: var(--shadow-sm); animation: reveal .3s var(--ease) both; }
+.wl-bar__summary { flex: 1 1 18rem; color: var(--muted); font-size: .92rem; text-wrap: pretty; }
+.wl-bar__actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.wl-section { display: grid; gap: .8rem; min-width: 0; }
+.wl-section__head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.wl-section__head h2 { font-size: 1.2rem; }
+.wl-section__hint { margin-top: -.4rem; }
+.wl-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .7rem; }
+.wl-list.is-sorting { cursor: grabbing; user-select: none; -webkit-user-select: none; }
+
+.wl-item {
+  display: grid; grid-template-columns: auto minmax(0, 9.5rem) minmax(0, 1fr) minmax(0, 12rem); grid-template-areas: "rank thumb body actions";
+  gap: .5rem 1rem; align-items: start; padding: .85rem; background: var(--surface); border: 1px solid var(--border);
+  border-left: 3px solid color-mix(in srgb, var(--state) 60%, var(--border)); border-radius: var(--r); box-shadow: var(--shadow-sm);
+  animation: reveal .3s var(--ease) both; transition: border-color .3s ease, box-shadow .2s ease, background-color .2s ease;
+}
+.wl-item.is-launched { grid-template-columns: minmax(0, 9.5rem) minmax(0, 1fr) minmax(0, 12rem); grid-template-areas: "thumb body actions"; }
+.wl-item.is-launched .wl-rank { display: none; }
+.wl-item.is-dragging { position: relative; z-index: 2; border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--surface)); box-shadow: 0 20px 40px -16px rgba(0, 0, 0, .6); animation: none; }
+.wl-rank { grid-area: rank; display: grid; justify-items: center; gap: .15rem; padding-top: .1rem; }
+.wl-rank__num { font-size: .8rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--muted); }
+.wl-grip { display: grid; place-items: center; width: 2.2rem; height: 2.4rem; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--subtle); cursor: grab; touch-action: none; transition: color .2s ease, background-color .2s ease; }
+.wl-grip .icon { width: 1.25rem; height: 1.25rem; }
+.wl-grip:active { cursor: grabbing; }
+.wl-thumb { grid-area: thumb; position: relative; aspect-ratio: 16 / 9; border-radius: 9px; overflow: hidden; background: var(--surface-3); box-shadow: var(--shadow-sm); }
+.wl-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.wl-thumb__duration { position: absolute; right: .35rem; bottom: .35rem; background: rgba(0, 0, 0, .78); color: #fff; font-size: .72rem; font-weight: 600; padding: .05rem .4rem; border-radius: 5px; font-variant-numeric: tabular-nums; }
+.wl-body { grid-area: body; display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; min-width: 0; }
+.wl-body__head { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem; }
+.wl-title { margin: 0; font-size: 1.02rem; font-weight: 650; letter-spacing: -.01em; line-height: 1.3; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.wl-meta { color: var(--muted); font-size: .86rem; overflow-wrap: anywhere; }
+.wl-link { display: inline-flex; align-items: center; gap: .3rem; font-size: .84rem; font-weight: 500; }
+.wl-link .icon { width: .95em; height: .95em; }
+.wl-file { color: var(--muted); font-size: .84rem; overflow-wrap: anywhere; }
+.wl-file code { font-family: ui-monospace, "SF Mono", Consolas, monospace; font-size: .82rem; color: var(--text); }
+.wl-note { display: block; margin-top: .2rem; color: var(--warn); }
+.wl-progress { height: .5rem; }
+.wl-item[data-ui="running"] .progress__fill::after { opacity: 1; animation: sheen-x 1.9s ease-in-out infinite; }
+.wl-progress__text { color: var(--muted); font-size: .84rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.wl-messages { display: grid; gap: .5rem; } .wl-messages:empty { display: none; }
+.wl-messages .notice { font-size: .9rem; padding-top: .7rem; padding-bottom: .7rem; }
+.wl-messages .notice::before { top: .8rem; }
+.wl-files { margin-top: .1rem; }
+.wl-actions { grid-area: actions; display: grid; gap: .45rem; justify-items: stretch; min-width: 0; }
+.wl-actions .btn { width: 100%; min-height: 2.5rem; padding: .45rem .9rem; }
+.wl-actions__row { display: flex; gap: .4rem; justify-content: flex-end; }
+.icon-btn { display: inline-grid; place-items: center; width: 2.5rem; height: 2.5rem; padding: 0; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2); color: var(--text); cursor: pointer; transition: background-color .2s ease, border-color .2s ease, opacity .2s ease; }
+.icon-btn:disabled { opacity: .4; cursor: not-allowed; }
+.wl-empty { display: grid; justify-items: center; gap: .6rem; text-align: center; padding: clamp(1.75rem, 6vw, 3rem) 1.25rem; border: 1.5px dashed var(--border-strong); border-radius: var(--r-lg); color: var(--muted); animation: reveal .3s var(--ease) both; }
+.wl-empty h2 { color: var(--text); font-size: 1.25rem; } .wl-empty p { max-width: 34rem; text-wrap: pretty; }
+.wl-empty__icon { display: grid; place-items: center; width: 3.25rem; height: 3.25rem; border-radius: 50%; color: var(--accent-strong); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.wl-empty__icon .icon { width: 1.5rem; height: 1.5rem; }
+@media (hover: hover) {
+  .wl-grip:hover { color: var(--text); background: var(--surface-3); }
+  .icon-btn:hover:not(:disabled) { background: var(--surface-3); border-color: var(--border-strong); }
+  .wl-item:hover { border-color: var(--border-strong); border-left-color: color-mix(in srgb, var(--state) 60%, var(--border-strong)); }
+}
+@media (max-width: 900px) {
+  .wl-item { grid-template-columns: auto minmax(0, 8rem) minmax(0, 1fr); grid-template-areas: "rank thumb body" "actions actions actions"; }
+  .wl-item.is-launched { grid-template-columns: minmax(0, 8rem) minmax(0, 1fr); grid-template-areas: "thumb body" "actions actions"; }
+  .wl-actions { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  .wl-actions > .btn:only-child { grid-column: 1 / -1; }
+}
+@media (max-width: 560px) {
+  .wl-item { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "rank body" "thumb thumb" "actions actions"; padding: .75rem; }
+  .wl-item.is-launched { grid-template-columns: minmax(0, 1fr); grid-template-areas: "body" "thumb" "actions"; }
+  .wl-thumb { max-width: 16rem; }
+  .wl-rank { align-content: start; }
+  .wl-bar__actions, .wl-bar__actions .btn { width: 100%; }
+  .icon-btn { width: 2.75rem; height: 2.75rem; }
+  .wl-actions .btn { min-height: 2.75rem; }
+}
 
 /* ---------- 17. Survol (pointeurs précis uniquement) ---------- */
 @media (hover: hover) {

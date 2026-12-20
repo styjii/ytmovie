@@ -18,6 +18,7 @@ Téléchargeur **YouTube et Facebook** multiplateforme (Windows, Linux, Xubuntu)
 - [Configuration (.env)](#configuration-env)
 - [Lancer l'application](#lancer-lapplication)
 - [Utilisation de l'interface web](#utilisation-de-linterface-web)
+- [Liste d'attente](#liste-dattente)
 - [Architecture](#architecture)
 - [API JSON](#api-json)
 - [Sécurité](#sécurité)
@@ -149,6 +150,19 @@ Les fichiers statiques sont servis par WhiteNoise, y compris avec `DJANGO_DEBUG=
 
 Trois thèmes sont disponibles en haut à droite : **Dark**, **Light** et **Nord** (le choix est mémorisé ; sans choix, le thème suit le système). L'interface s'adapte aux écrans mobiles et respecte la préférence « réduire les animations ».
 
+## Liste d'attente
+
+La page **Liste d'attente** (menu en haut, `/waitlist/`) met des vidéos de côté pour les télécharger plus tard : **rien n'est téléchargé tant que vous ne le demandez pas**.
+
+- **Ajouter.** Deux façons. Sur la page Télécharger, après l'analyse et vos choix (format, résolution, langue, sous-titres, nom), le bouton **« Ajouter à la liste d'attente »** met la vidéo de côté avec ces choix et remet le formulaire à zéro, prêt pour la suivante. Sur la page Liste d'attente, collez simplement une URL : la vidéo est analysée puis ajoutée avec les réglages par défaut de la page Télécharger (MP4 H.264, 480p, français en priorité, sous-titres français manuels s'il y en a). Une vidéo déjà présente est refusée avec un message (jamais de doublon) ; deux éléments ne peuvent pas viser le même nom de fichier (le nom proposé est alors décalé en « Titre (2) »).
+- **Informations affichées.** Miniature, titre, plateforme, chaîne, durée, date et vues, lien vers la vidéo, options retenues (format, résolution maximale, audio, sous-titres, taille estimée) et nom du fichier final.
+- **Ordre.** L'ordre de la liste est l'ordre de téléchargement. Faites glisser une vidéo par sa poignée (souris ou doigt ; `Échap` annule), utilisez les flèches Monter/Descendre, ou le clavier sur la poignée (`↑`, `↓`, `Début`, `Fin`). L'ordre est enregistré tout de suite.
+- **Lancer.** « Télécharger » démarre une vidéo ; « Lancer toute la liste » les *planifie* toutes : elles partent dans l'ordre de la liste, autant à la fois que `YTMOVIE_MAX_CONCURRENT_DOWNLOADS` le permet, les suivantes démarrant d'elles-mêmes dès qu'une place se libère, même onglet fermé. Le bouton individuel, quand toutes les places sont prises, planifie la vidéo au lieu d'échouer. « Arrêter la planification » remet les vidéos non démarrées en attente sans toucher aux téléchargements en cours.
+- **Après le lancement.** Une vidéo lancée passe dans la section « Lancées » avec sa progression, son annulation, sa nouvelle tentative, ses fichiers et ses erreurs ; « Suivi détaillé » ouvre sa carte complète sur la page Télécharger. « Retirer les terminées » nettoie la liste.
+- **Persistance.** La liste est enregistrée en base (`WaitingItem`) : elle survit à l'arrêt et au redémarrage du serveur. Seule la *planification* en cours vit en mémoire, comme les tâches en cours : après un redémarrage, les vidéos non démarrées restent dans la liste, et il suffit de relancer. Un lancement qui échoue (par exemple un fichier du même nom apparu entre-temps) affiche sa cause sur la vidéo concernée, sans bloquer les suivantes.
+
+**Intégration.** Aucun second chemin de téléchargement : un élément lancé devient un `DownloadJob` ordinaire, créé par `runner.create_job_for` (la fonction dont `create_job` n'est plus que l'enveloppe), avec les mêmes contrôles (capacité, doublon, nom, FFmpeg). Les URL de flux ne sont pas conservées (elles expirent) : l'extraction est refaite au moment du téléchargement. Code : `services/waitlist.py` (logique et répartiteur), `waitlist_views.py`, `static/downloader/js/waitlist.js` et `waitlist-logic.js` (logique sans DOM, testée avec Node).
+
 ## Architecture
 
 ```text
@@ -174,8 +188,9 @@ ytmovie_multiplatform/
 └── downloader/               # application Django
     ├── validators.py         # validation des URL : détection de la plateforme, un analyseur par site
     ├── errors.py             # erreurs classées, messages nettoyés des secrets
-    ├── models.py             # VideoAnalysis (analyse) et DownloadJob (téléchargement)
+    ├── models.py             # VideoAnalysis (analyse), DownloadJob (téléchargement), WaitingItem (liste d'attente)
     ├── views.py, urls.py     # page, API JSON, accès aux fichiers
+    ├── waitlist_views.py     # page et API de la liste d'attente
     ├── checks.py             # vérifications `manage.py check`
     ├── services/
     │   ├── ytdlp.py          # passerelle yt-dlp (options, journal silencieux)
@@ -183,6 +198,7 @@ ytmovie_multiplatform/
     │   ├── info_cache.py     # mémoire courte des analyses, réutilisées par le téléchargement
     │   ├── options.py        # validation du choix de l'utilisateur
     │   ├── runner.py         # téléchargements en arrière-plan, progression, annulation
+    │   ├── waitlist.py       # liste d'attente : ajout, ordre, lancement, répartiteur
     │   ├── files.py          # fichiers produits, accès sécurisé
     │   └── system.py         # état de FFmpeg, du moteur JS, du dossier
     ├── templates/, static/   # interface (CSS à trois thèmes, JavaScript sans dépendance)
@@ -207,6 +223,13 @@ ytmovie_multiplatform/
 | `POST /api/downloads/<id>/retry/` `{"filename"?}` | Relance une tâche échouée ou annulée, éventuellement sous un autre nom |
 | `GET /api/downloads/<id>/files/<n>/check/` | Vérifie qu'un fichier terminé est lisible avant le transfert (erreur explicite sinon) |
 | `GET /downloads/<id>/files/<n>/` | Télécharge un fichier terminé |
+| `GET /waitlist/` | Page de la liste d'attente |
+| `GET /api/waitlist/` | La liste dans l'ordre (fiche, options, état, tâche liée), `scheduled_count` et `capacity` |
+| `POST /api/waitlist/` `{"url"}` ou `{"analysis_id", "profile", "resolution", …}` | Ajoute une vidéo (réglages par défaut, ou choix de la page Télécharger, au format de `POST /api/downloads/`) sans rien télécharger (201) ; refuse un doublon (`already_waiting`) ou un nom pris |
+| `DELETE /api/waitlist/<id>/` | Retire un élément (refusé tant que son téléchargement est en cours : `item_active`) |
+| `POST /api/waitlist/reorder/` `{"order": [ids]}` | Nouvel ordre ; les éléments cités se répartissent les rangs qu'ils occupaient |
+| `POST /api/waitlist/<id>/start/` | Lance l'élément, ou le planifie s'il n'y a plus de place (`scheduled: true`) |
+| `POST /api/waitlist/start-all/` · `/stop/` · `/clear-finished/` | Planifie toute la liste · annule la planification · retire les terminées |
 
 Les erreurs ont la forme `{"error": {"code", "message", "retryable", "detail"?}}` ; `detail` contient le texte technique d'origine (nettoyé des secrets : cookies, clé secrète, dossier personnel). Les requêtes POST exigent le jeton CSRF (en-tête `X-CSRFToken`).
 
@@ -336,7 +359,7 @@ python manage.py test
 
 Les tests n'ont besoin ni d'Internet ni de YouTube : l'analyse est testée sur des fiches vidéo réalistes, et le téléchargement réel par yt-dlp est testé contre un petit serveur HTTP local (progression, erreur réseau, annulation, reprise, parcours complet URL, analyse, choix, confirmation, téléchargement, accès au fichier). Les tests de `core/` vérifient la ligne de commande yt-dlp (identique à celle d'origine pour YouTube) et la conversion MP4 avec de vraies vidéos FFmpeg ; ceux de la CLI (`downloader/tests/test_cli.py`) vérifient qu'elle fait les mêmes choix que la page web (options par défaut, cookies, noms, erreurs).
 
-La logique de suivi de l'interface (`static/downloader/js/jobs.js` : états, libellés, garde d'ordre des réponses, cadence) est testée avec Node (`node --test downloader/tests/js/jobs.test.mjs`) ; `python manage.py test` l'exécute aussi (ignoré si Node est absent) et vérifie que chaque élément et chaque icône utilisés par le JavaScript existent dans les templates.
+La liste d'attente a ses propres tests (`downloader/tests/test_waitlist.py` : API, ordre, planification, persistance, et deux parcours réels avec téléchargement contre le serveur HTTP local). La logique de suivi de l'interface (`static/downloader/js/jobs.js` et `waitlist-logic.js` : états, libellés, ordre, garde d'ordre des réponses, cadence) est testée avec Node (`node --test downloader/tests/js/*.test.mjs`) ; `python manage.py test` l'exécute aussi (ignoré si Node est absent) et vérifie que chaque élément et chaque icône utilisés par le JavaScript existent dans les templates.
 
 ```bash
 python manage.py check                       # configuration et prérequis

@@ -688,21 +688,28 @@ def _check_name_unused(running: list[DownloadJob], filename: str | None, own: An
         )
 
 
-def create_job(analysis: VideoAnalysis, options: DownloadOptions) -> tuple[DownloadJob, bool]:
-    """Crée et lance un téléchargement. Renvoie (tâche, créée) ; si la même vidéo (même plateforme,
-    même identifiant) est déjà en cours de téléchargement, renvoie cette tâche et False (aucun doublon)."""
-    video = analysis.data["video"]
+def create_job_for(
+    platform: str, video_id: str, url: str, video: dict[str, Any], options: DownloadOptions
+) -> tuple[DownloadJob, bool]:
+    """Crée et lance un téléchargement à partir de ce qu'il faut pour le décrire (plateforme,
+    identifiant, URL canonique, fiche de la vidéo). Renvoie (tâche, créée) ; si la même vidéo
+    (même plateforme, même identifiant) est déjà en cours de téléchargement, renvoie cette tâche
+    et False (aucun doublon).
+
+    C'est le seul point de création des tâches : la confirmation de la page « Télécharger » et le
+    lancement depuis la liste d'attente y passent, avec les mêmes contrôles (capacité, doublons,
+    nom de fichier déjà utilisé par une tâche en cours)."""
     with _lock:
         running = active_jobs()
         for job in running:
-            if (job.platform, job.video_id) == (analysis.platform, analysis.video_id):
+            if (job.platform, job.video_id) == (platform, video_id):
                 return job, False
         _check_capacity(running)  # inutile de parler du nom si le téléchargement ne peut pas démarrer
         _check_name_unused(running, options.filename)
         job = DownloadJob.objects.create(
-            platform=analysis.platform,
-            video_id=analysis.video_id,
-            url=analysis.url,
+            platform=platform,
+            video_id=video_id,
+            url=url,
             title=video["title"],
             channel=video.get("channel") or "",
             thumbnail=video.get("thumbnail") or "",
@@ -711,6 +718,11 @@ def create_job(analysis: VideoAnalysis, options: DownloadOptions) -> tuple[Downl
         )
         _launch(job)
     return job, True
+
+
+def create_job(analysis: VideoAnalysis, options: DownloadOptions) -> tuple[DownloadJob, bool]:
+    """Crée et lance le téléchargement d'une vidéo analysée (voir `create_job_for`)."""
+    return create_job_for(analysis.platform, analysis.video_id, analysis.url, analysis.data["video"], options)
 
 
 def retry_job(job: DownloadJob, filename: str | None = None) -> DownloadJob:

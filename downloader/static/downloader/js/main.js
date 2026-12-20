@@ -1,5 +1,6 @@
 import { api, ApiError } from "./api.js";
 import { $, clear, describeError, fillError, h, icon, toast } from "./dom.js";
+import { downloadFile as fetchFile } from "./files.js";
 import { fit, measure, unitLabel } from "./filename.js";
 import { formatBytes, formatDate, formatDuration, formatEta, formatViews, languageName } from "./format.js";
 import { DOWNLOAD_PHASES, JobStore, POST_INFO, formatClock, isPostProcessing, listDue, listLabel, nextDelay, pillLabel, uiState } from "./jobs.js";
@@ -46,7 +47,7 @@ const el = {
   options: $("#options-form"), profiles: $("#profile-choices"), resolutions: $("#resolution-choices"),
   resolutionHint: $("#resolution-hint"), audioBlock: $("#audio-block"), audio: $("#audio-language"),
   audioHint: $("#audio-hint"), subsMode: $("#subs-mode"), subsPanels: $("#subs-panels"),
-  subsBlock: $("#subs-block"), summary: $("#summary"), resetBtn: $("#reset-btn"), reviewBtn: $("#review-btn"),
+  subsBlock: $("#subs-block"), summary: $("#summary"), resetBtn: $("#reset-btn"), reviewBtn: $("#review-btn"), waitBtn: $("#waitlist-btn"),
   job: $("#job"), jobThumb: $("#job-thumb"), jobTitle: $("#job-title"), jobSub: $("#job-sub"),
   jobPill: $("#job-pill"), pillIcon: $("#job-pill-icon"), pillText: $("#job-pill-text"), steps: $("#job-steps"), metrics: $("#job-metrics"),
   progress: $("#progress"), progressFill: $("#progress-fill"), post: $("#job-post"), postTitle: $("#post-title"), postDetail: $("#post-detail"), postElapsed: $("#post-elapsed"), phase: $("#job-phase"), percent: $("#job-percent"),
@@ -451,6 +452,31 @@ async function startDownload() {
   }
 }
 
+// ---------------------------------------------------------------- liste d'attente
+// Met la vidéo de côté avec les choix faits ici, sans rien télécharger. Le serveur valide les choix
+// et le nom exactement comme pour un téléchargement (et refuse une vidéo déjà dans la liste).
+async function addToWaitlist() {
+  hideFormError();
+  setBusy(el.waitBtn, true);
+  try {
+    const subs = selectedSubs();
+    const data = await api.waitlistAdd({
+      analysis_id: state.analysis.analysis_id, profile: state.profile, resolution: state.resolution,
+      audio_language: state.audio || null, subtitles: subs, filename: el.name.value,
+    });
+    (data.filename_notes || []).forEach((note) => toast(note.message, "info", 10000));
+    toast(`« ${data.item.video.title} » est dans la liste d'attente (${data.count} au total). Retrouvez-la dans l'onglet « Liste d'attente ».`, "success", 8000);
+    resetAll();
+  } catch (error) {
+    if (error.code === "analysis_expired") { show(el.analysis, false); showUrlError(describeError(error)); el.url.focus(); }
+    else if (NAME_ERRORS.has(error.code)) showNameError(describeError(error));
+    else showFormError(describeError(error, "La vidéo n'a pas pu être ajoutée à la liste d'attente."));
+    toast(error.message || "La vidéo n'a pas pu être ajoutée à la liste d'attente.", "error");
+  } finally {
+    setBusy(el.waitBtn, false);
+  }
+}
+
 // ---------------------------------------------------------------- tâche
 function openJob(job) {
   state.job = store.get(job.id) || adopt(job);
@@ -561,24 +587,6 @@ function renderState(job, ui) {
     li.dataset.state = stage;
     if (stage === "current") li.setAttribute("aria-current", "step"); else li.removeAttribute("aria-current");
   });
-}
-
-// Avant de lancer le transfert, on vérifie que le fichier est lisible : un fichier supprimé ou
-// illisible donnerait sinon un échec muet dans le gestionnaire de téléchargements du navigateur.
-async function fetchFile(job, file, problem) {
-  problem.hidden = true;
-  try {
-    await api.checkFile(job.id, file.index);
-  } catch (error) {
-    problem.textContent = error.detail ? `${error.message} (${error.detail})` : error.message;
-    problem.hidden = false;
-    toast(error.message, "error");
-    return;
-  }
-  const link = h("a", { href: file.url, download: file.name });
-  document.body.append(link);
-  link.click();
-  link.remove();
 }
 
 // Échec causé par le nom du fichier : on propose d'en saisir un autre sans tout recommencer.
@@ -850,6 +858,19 @@ function markOpenRow() {
   });
 }
 
+// Le lien « Suivi détaillé » de la liste d'attente pointe vers /?job=<id> : on ouvre la carte de cette tâche.
+async function openFromLink() {
+  const id = new URLSearchParams(location.search).get("job");
+  if (!id) return;
+  history.replaceState(null, "", location.pathname);
+  try {
+    const { job } = await api.getDownload(id);
+    openJob(adopt(job));
+  } catch (error) {
+    toast(error.status === 404 ? "Ce téléchargement n'existe plus sur le serveur." : error.message, "error");
+  }
+}
+
 // ---------------------------------------------------------------- démarrage
 // Filet de sécurité : une erreur JavaScript imprévue ne doit jamais passer inaperçue.
 function reportClientError(error) {
@@ -875,6 +896,7 @@ el.urlForm.addEventListener("submit", analyze);
 el.url.addEventListener("input", () => { showUrlError(""); updatePlatformHint(); });
 el.options.addEventListener("submit", openConfirm);
 el.resetBtn.addEventListener("click", resetAll);
+el.waitBtn.addEventListener("click", addToWaitlist);
 el.newBtn.addEventListener("click", resetAll);
 el.cancelBtn.addEventListener("click", () => jobAction(api.cancelDownload));
 el.retryBtn.addEventListener("click", () => jobAction(api.retryDownload));
@@ -883,4 +905,4 @@ el.dialog.addEventListener("close", () => { if (el.dialog.returnValue === "ok") 
 loadPlatforms().then(updatePlatformHint);
 document.addEventListener("visibilitychange", () => { if (document.hidden) scheduleSync(); else syncNow(); });
 window.addEventListener("online", syncNow);
-loadSystem().then(() => requestList({ resume: true })).then(scheduleSync);
+loadSystem().then(() => requestList({ resume: true })).then(openFromLink).then(scheduleSync);

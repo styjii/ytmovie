@@ -33,17 +33,25 @@ class TemplateScriptContractTests(SimpleTestCase):
         missing = wanted - self.ids("base.html", "_topbar.html", "cookies.html")
         self.assertFalse(missing, f"Éléments utilisés par cookies.js et absents de cookies.html : {sorted(missing)}")
 
+    def test_waitlist_js_ids_exist_in_waitlist_template(self):
+        wanted = set(re.findall(r'\$\("#([\w-]+)"\)', read(JS / "waitlist.js")))
+        missing = wanted - self.ids("base.html", "_topbar.html", "waitlist.html")
+        self.assertFalse(missing, f"Éléments utilisés par waitlist.js et absents de waitlist.html : {sorted(missing)}")
+
+    def test_main_js_waitlist_button_exists(self):
+        self.assertIn("waitlist-btn", self.ids("index.html"))
+
     def test_icons_used_exist_in_sprite(self):
         sprite = set(re.findall(r'<symbol id="i-([\w-]+)"', read(TEMPLATES / "base.html")))
         used: set[str] = set()
-        for name in ("main.js", "cookies.js", "dom.js"):
+        for name in ("main.js", "cookies.js", "dom.js", "waitlist.js"):
             source = read(JS / name)
             for args in re.findall(r"\bicon\(([^)]*)\)", source):
                 # Valeurs passées à icon() : premier argument ou branches d'un ternaire (pas les comparaisons).
                 used.update(re.findall(r'(?:^|[?:])\s*"([\w-]+)"', args))
             for body in re.findall(r"(?:PILL_ICONS|TOAST_ICONS)\s*=\s*\{([^}]*)\}", source):
                 used.update(re.findall(r':\s*"([\w-]+)"', body))
-        for name in ("base.html", "_topbar.html", "index.html", "cookies.html"):
+        for name in ("base.html", "_topbar.html", "index.html", "cookies.html", "waitlist.html"):
             used.update(re.findall(r'href="#i-([\w-]+)"', read(TEMPLATES / name)))
         used.discard("")
         self.assertFalse(used - sprite, f"Icônes absentes du sprite : {sorted(used - sprite)}")
@@ -54,14 +62,15 @@ class TemplateScriptContractTests(SimpleTestCase):
 
 
 class JobTrackingLogicTests(SimpleTestCase):
-    """Exécute les tests Node de static/downloader/js/jobs.js (ignorés si Node est absent)."""
+    """Exécute les tests Node de la logique sans DOM (jobs.js, waitlist-logic.js) ; ignorés si Node est absent."""
 
     def test_node_suite(self):
         node = shutil.which("node")
         if not node:
             self.skipTest("Node.js introuvable : tests de la logique de suivi ignorés.")
+        suites = sorted((Path(__file__).resolve().parent / "js").glob("*.test.mjs"))
         result = subprocess.run(
-            [node, "--test", str(Path(__file__).resolve().parent / "js" / "jobs.test.mjs")],
+            [node, "--test", *map(str, suites)],
             capture_output=True, text=True, timeout=120,
         )
         self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-1000:])
