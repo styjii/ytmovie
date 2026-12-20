@@ -167,9 +167,9 @@ ytmovie_multiplatform/
 │   ├── mediacheck.py         # vérification et conversion MP4 (H.264 + AAC)
 │   ├── hardware.py           # cœurs et mémoire de la machine, réglages de performance qui en découlent
 │   ├── console.py            # questions dans le terminal
-│   ├── environment.py        # .venv, démarrage de Django
-│   ├── ytmovie.py            # point d'entrée de la CLI
-│   ├── ytmovie.sh            # lanceur bash de la CLI
+│   ├── environment.py        # .venv (racine), dépendances, démarrage de Django
+│   ├── ytmovie.py            # lanceur de la CLI (Windows, Linux, macOS)
+│   ├── ytmovie.sh            # lanceur bash : trouve Python 3.12+ puis appelle ytmovie.py
 │   └── test_*.py             # non-régression de core/
 └── downloader/               # application Django
     ├── validators.py         # validation des URL : détection de la plateforme, un analyseur par site
@@ -356,31 +356,39 @@ La CLI est un second écran pour **les mêmes services que l'interface web** : m
 ./core/ytmovie.sh "URL" -y --profile mp4 -q 720 --audio-lang fr-FR --subs fr,en --auto-subs fr
 ./core/ytmovie.sh "URL" --cookies-from-browser firefox   # remplace les cookies habituels, une fois
 ./core/ytmovie.sh "URL" --cookies cookies.txt            # idem avec un fichier
-./core/ytmovie.sh --update                 # met à jour yt-dlp
-./core/ytmovie.sh --reset                  # supprime core/.venv
+./core/ytmovie.sh --update                 # prépare ou met à jour .venv et yt-dlp
+./core/ytmovie.sh --reset                  # supprime .venv (recréé au prochain lancement)
 python manage.py ytmovie "URL" -y          # même programme, depuis l'environnement du projet
 ```
 
-Sous Windows : `py core\ytmovie.py [URL] [options]`. Toutes les options : `./core/ytmovie.sh URL -h`.
+Sous Windows : `py core\ytmovie.py [URL] [options]` (`--update` et `--reset` y fonctionnent aussi). Toutes les options : `./core/ytmovie.sh --help` (une description sommaire s'affiche tant que l'environnement n'est pas installé : l'aide ne déclenche jamais d'installation).
+
+**Trois points d'entrée, un seul comportement.** `./core/ytmovie.sh`, `python core/ytmovie.py` et `python manage.py ytmovie` exécutent le même code (`downloader/cli.py`) : mêmes options et mêmes valeurs par défaut, même configuration `.env`, même base, mêmes messages d'erreur et mêmes codes de sortie. Un test automatique lance les trois sur une copie du projet et compare leurs sorties. Les lanceurs préparent l'environnement ; `manage.py` s'exécute dans celui où vous le lancez (normalement `.venv`) ; Django y ajoute ses options habituelles (`--settings`, `-v`…).
+
+**Un seul environnement virtuel : `.venv` à la racine du projet**, celui du démarrage rapide, partagé par le serveur web, `manage.py` et les lanceurs (plus de `core/.venv` : si vous en aviez un, vous pouvez le supprimer). Les lanceurs :
+- utilisent `.venv` dès qu'il existe, quel que soit l'interpréteur depuis lequel vous les appelez, et y installent ce qui manque de `requirements.txt` ;
+- le créent s'il n'existe pas et que l'interpréteur courant n'a pas toutes les dépendances (s'il les a déjà, par exemple dans un autre environnement activé, il est utilisé tel quel) ;
+- retrouvent la racine du projet d'après l'emplacement réel du script, donc depuis n'importe quel dossier et même par un lien symbolique ;
+- ne suppriment jamais un `.venv` qu'ils ne reconnaissent pas : `--reset` exige un vrai environnement virtuel (`pyvenv.cfg`) et refuse de s'exécuter depuis l'intérieur de `.venv` (tapez d'abord `deactivate`).
 
 **Ce qui est partagé avec l'interface web**
-- **Configuration** : le fichier `.env` (`YTMOVIE_DIR`, `YTMOVIE_COOKIES_FILE`, `YTMOVIE_COOKIES_FROM_BROWSER`, `YTMOVIE_DATA_DIR`…) et la base `db.sqlite3` du projet. Au premier lancement, la CLI crée la base si besoin (`migrate`) ; aucun `DJANGO_SECRET_KEY` n'est exigé pour elle. Dossier de destination : option `-o`, sinon `YTMOVIE_DIR`, sinon le dossier par défaut du système.
+- **Configuration** : le fichier `.env` (`YTMOVIE_DIR`, `YTMOVIE_COOKIES_FILE`, `YTMOVIE_COOKIES_FROM_BROWSER`, `YTMOVIE_DATA_DIR`…) et la base `db.sqlite3` du projet, validés de la même façon quel que soit le point d'entrée : une configuration invalide (par exemple deux sources de cookies) est un message d'erreur clair, pas une trace d'appels. Au premier lancement, la CLI crée la base si besoin (`migrate`), y compris avec `python manage.py ytmovie` ; aucun `DJANGO_SECRET_KEY` n'est exigé pour elle. Dossier de destination : option `-o`, sinon `YTMOVIE_DIR`, sinon le dossier par défaut du système.
 - **Cookies** : même sélection que la page *Cookies* (mode choisi dans l'interface, sinon `.env`, sinon navigateur détecté, sinon le `cookies.txt` importé, chiffré dans `YTMOVIE_DATA_DIR`). Un `cookies.txt` importé depuis l'interface (ou par l'extension) sert donc à la CLI sans rien refaire, et inversement les cookies renouvelés par yt-dlp sont remis à jour dans le magasin commun. La source utilisée est affichée avant le téléchargement. `--cookies` et `--cookies-from-browser` ne remplacent la configuration que pour la commande en cours et ne la modifient pas.
 - **Noms de fichiers** : titre original sans identifiant, `Titre (2)` si le nom existe déjà, nom saisi nettoyé et refusé s'il est déjà pris, jamais écrasé.
 - **MP4 H.264 + AAC** : pour Facebook, vérification puis conversion après le téléchargement, avec progression (voir plus haut). `--profile webm|mkv|auto` désactive la conversion.
-- **Erreurs** : même classification et mêmes messages (« Facebook exige une connexion… », « YouTube limite temporairement… ») avec les détails techniques en dessous ; code de sortie 0 (réussi), 1 (erreur), 2 (adresse ou option invalide), 130 (interrompu : les fichiers partiels sont conservés et repris à la relance).
+- **Erreurs** : toutes présentées sur la sortie d'erreur, jamais en trace d'appels (sauf avec `YTMOVIE_DEBUG=1`) ; même classification et mêmes messages (« Facebook exige une connexion… », « YouTube limite temporairement… ») avec les détails techniques en dessous ; code de sortie 0 (réussi), 1 (erreur), 2 (adresse ou option invalide), 130 (interrompu : les fichiers partiels sont conservés et repris à la relance).
 
 Le sélecteur de formats (commun au web et à la CLI) essaie, dans l'ordre : MP4/H.264 avec audio AAC de la langue choisie, puis sans préférence de langue, puis tout audio, puis des replis sans contrainte de codec, toujours dans la limite de résolution.
 
-Prérequis : les mêmes que l'application (Python 3.12+, FFmpeg). Si l'interpréteur courant n'a pas Django et yt-dlp, le lanceur crée `core/.venv` et y installe `requirements.txt`.
+Prérequis : les mêmes que l'application (Python 3.12+, FFmpeg). FFmpeg est vérifié avant toute installation : sans lui, le lanceur s'arrête avec les commandes d'installation, sans avoir préparé `.venv` pour rien.
 
 ## Mise à jour
 
 YouTube change régulièrement : garder yt-dlp à jour règle la plupart des erreurs.
 
 ```bash
-pip install -U "yt-dlp[default]"        # application web (dans l'environnement activé)
-./core/ytmovie.sh --update              # CLI (core/.venv)
+./core/ytmovie.sh --update              # met à jour yt-dlp dans .venv (valable pour le web, manage.py et la CLI)
+pip install -U "yt-dlp[default]"        # équivalent, depuis l'environnement activé
 ```
 
 Redémarrer ensuite le serveur Django.

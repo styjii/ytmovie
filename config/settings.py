@@ -39,9 +39,16 @@ DEBUG = env.bool("DJANGO_DEBUG", default=False)
 
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = env.str("DJANGO_SECRET_KEY", default="")
-# Positionné par la CLI (core/ytmovie.py) : aucun serveur web n'est lancé, la clé secrète n'y sert
-# qu'à masquer d'éventuels secrets dans les messages d'erreur. Elle n'est donc pas exigée.
-CLI = env.bool("YTMOVIE_CLI", default=False)
+def _is_cli_command() -> bool:
+    """`python manage.py ytmovie` : la CLI, comme le lanceur `core/ytmovie.py` (qui positionne
+    YTMOVIE_CLI lui-même, car sa ligne de commande est celle de la CLI)."""
+    command = next((arg for arg in sys.argv[1:] if not arg.startswith("-")), None)
+    return command == "ytmovie"
+
+
+# La CLI n'a pas de serveur web : la clé secrète n'y sert qu'à masquer d'éventuels secrets dans les
+# messages d'erreur. Elle n'est donc pas exigée, quel que soit le point d'entrée de la CLI.
+CLI = env.bool("YTMOVIE_CLI", default=_is_cli_command())
 if not SECRET_KEY and CLI:
     SECRET_KEY = "ytmovie-cli-sans-serveur-web"
 if not SECRET_KEY:

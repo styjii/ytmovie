@@ -7,7 +7,10 @@ options que l'analyse autorise (`services.options` valide le choix), choisir le 
 l'interface web utilise aussi. Cookies, plateformes, MP4 H.264 + AAC, noms de fichiers, messages
 d'erreur : un seul code, donc un seul comportement.
 
-Lancement : `./core/ytmovie.sh URL` (prépare l'environnement) ou `python manage.py ytmovie URL`.
+Trois points d'entrée, un seul comportement : `./core/ytmovie.sh URL` et `python core/ytmovie.py URL`
+(le lanceur prépare `.venv`, à la racine du projet) et `python manage.py ytmovie URL` appellent tous
+`run()` ci-dessous. Arguments, validation de la configuration, création de la base, messages d'erreur
+et codes de sortie y sont donc identiques.
 """
 
 from __future__ import annotations
@@ -23,10 +26,17 @@ from typing import Any
 
 from django.conf import settings
 
-from core import console, platforms
-from core.formats import PROFILES
-from core.tools import ffmpeg_available, js_runtime_args
+from django.core import checks
+from django.core.management import call_command
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
 
+from core import console, platforms
+from core.errors import YTMovieError
+from core.formats import PROFILES
+from core.tools import js_runtime_args, require_ffmpeg
+
+from .checks import check_ytmovie
 from .errors import AppError
 from .services import analysis as analysis_service
 from .services import cookies, naming
@@ -39,6 +49,12 @@ EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_INTERRUPTED = 0, 1, 2, 130
 ARGUMENT_NAMES = (
     "url", "output", "name", "profile", "quality", "audio_lang", "subs", "auto_subs", "yes",
     "cookies_from_browser", "cookies",
+)
+# Même texte pour `ytmovie --help` et `manage.py ytmovie --help`.
+DESCRIPTION = f"Télécharge une vidéo {platforms.names()} : mêmes options et mêmes cookies que l'interface web."
+EPILOG = (
+    "Codes de sortie : 0 réussi, 1 erreur, 2 adresse ou option invalide, "
+    "130 interrompu (les fichiers partiels sont repris à la relance)."
 )
 PROFILE_KEYS = tuple(PROFILES)
 PHASES = {
@@ -80,10 +96,13 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(launcher_epilog: str = "") -> argparse.ArgumentParser:
+    """Analyseur de la ligne de commande du lanceur ; `manage.py ytmovie` utilise `add_arguments` seul."""
     parser = argparse.ArgumentParser(
         prog="ytmovie",
-        description=f"Télécharge une vidéo {platforms.names()} : mêmes options et mêmes cookies que l'interface web.",
+        description=DESCRIPTION,
+        epilog="\n\n".join(part for part in (launcher_epilog, EPILOG) if part),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     add_arguments(parser)
     return parser
@@ -338,30 +357,45 @@ def describe(data: dict[str, Any], options: DownloadOptions) -> None:
     )
 
 
-def require_ffmpeg() -> None:
-    if not ffmpeg_available():
-        print(
-            "\nFFmpeg est requis.\n"
-            "Windows : installe FFmpeg et ajoute son dossier bin au PATH.\n"
-            "Xubuntu : sudo apt update && sudo apt install ffmpeg"
-        )
-        raise SystemExit(1)
+def ensure_database() -> None:
+    """Crée ou met à jour la base si besoin (`migrate`), comme au premier lancement du serveur."""
+    executor = MigrationExecutor(connection)
+    if executor.migration_plan(executor.loader.graph.leaf_nodes()):
+        print("Initialisation de la base de données (migrate)…")
+        call_command("migrate", interactive=False, verbosity=0)
+
+
+def prepare_application() -> None:
+    """Prérequis communs à tous les points d'entrée : FFmpeg, configuration valide, base prête.
+
+    Seules les erreurs de configuration bloquent (comme `manage.py check`) ; les avertissements
+    (moteur JavaScript, dossier) sont signalés plus loin par la CLI, au moment où ils comptent."""
+    require_ffmpeg()
+    errors = [message for message in check_ytmovie(None) if message.level >= checks.ERROR]
+    if errors:
+        details = "\n".join(f"  - {m.msg}" + (f" ({m.hint})" if m.hint else "") for m in errors)
+        raise YTMovieError(f"Configuration invalide (.env) :\n{details}")
+    ensure_database()
 
 
 def run(args: argparse.Namespace) -> int:
-    """Exécute une commande. Renvoie le code de sortie (0 : réussite)."""
-    require_ffmpeg()
+    """Exécute une commande. Renvoie le code de sortie (0 : réussite).
+
+    Point d'entrée UNIQUE du lanceur et de `manage.py ytmovie` : toutes les erreurs sont présentées
+    ici, de la même façon, sur la sortie d'erreur (jamais une trace d'appels, sauf YTMOVIE_DEBUG)."""
     # Les erreurs inattendues sont journalisées pour le serveur web ; dans le terminal on n'affiche
-    # que le message présentable (jamais une trace d'appels), sauf si YTMOVIE_DEBUG est défini.
-    if not os.environ.get("YTMOVIE_DEBUG"):
+    # que le message présentable, sauf si YTMOVIE_DEBUG est défini.
+    debug = bool(os.environ.get("YTMOVIE_DEBUG"))
+    if not debug:
         quiet = logging.getLogger("ytmovie")
         quiet.propagate = False
         if not quiet.handlers:
             quiet.addHandler(logging.NullHandler())
-    if args.output:
-        settings.YTMOVIE_DIR = args.output.expanduser().resolve()
-    interactive = _is_interactive(args)
     try:
+        prepare_application()
+        if args.output:
+            settings.YTMOVIE_DIR = args.output.expanduser().resolve()
+        interactive = _is_interactive(args)
         override = cookies.explicit_sources(args.cookies, args.cookies_from_browser)
         scope = cookies.override_sources(override) if override else contextlib.nullcontext()
         with scope:
@@ -369,12 +403,21 @@ def run(args: argparse.Namespace) -> int:
     except AppError as error:
         report_error(error)
         return EXIT_USAGE if error.status == 400 else EXIT_ERROR  # 400 : adresse ou option invalide
+    except YTMovieError as error:  # prérequis, configuration, destination…
+        print(f"\nErreur : {error}", file=sys.stderr)
+        return EXIT_ERROR
     except KeyboardInterrupt:
         print(
             "\nInterrompu. Les fichiers partiels sont conservés : relancez la même commande pour reprendre.",
             file=sys.stderr,
         )
         return EXIT_INTERRUPTED
+    except Exception as error:
+        if debug:
+            raise
+        print(f"\nErreur inattendue : {type(error).__name__} : {error}", file=sys.stderr)
+        print("Relancez avec YTMOVIE_DEBUG=1 pour obtenir la trace complète.", file=sys.stderr)
+        return EXIT_ERROR
 
 
 def _run(args: argparse.Namespace, interactive: bool) -> int:
@@ -415,5 +458,5 @@ def _run(args: argparse.Namespace, interactive: bool) -> int:
     return EXIT_OK
 
 
-def main(argv: list[str] | None = None) -> int:
-    return run(build_parser().parse_args(argv))
+def main(argv: list[str] | None = None, *, launcher_epilog: str = "") -> int:
+    return run(build_parser(launcher_epilog).parse_args(argv))

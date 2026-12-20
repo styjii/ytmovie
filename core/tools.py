@@ -10,7 +10,16 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 
+from .errors import YTMovieError
+
 JS_RUNTIMES = ("deno", "node", "bun", "quickjs")
+# Un seul texte pour tous les points d'entrée (lanceur, `manage.py ytmovie`, interface web).
+FFMPEG_MISSING = (
+    "FFmpeg est requis, mais il est introuvable dans le PATH.\n"
+    "  Windows            : winget install Gyan.FFmpeg, puis rouvrir le terminal\n"
+    "  Xubuntu / Ubuntu   : sudo apt update && sudo apt install ffmpeg\n"
+    "  macOS              : brew install ffmpeg"
+)
 
 
 @dataclass(frozen=True)
@@ -32,6 +41,12 @@ def ffmpeg_available() -> bool:
     except (FileNotFoundError, subprocess.CalledProcessError, OSError):
         return False
     return True
+
+
+def require_ffmpeg() -> None:
+    """Lève YTMovieError (avec les commandes d'installation) si FFmpeg est absent."""
+    if not ffmpeg_available():
+        raise YTMovieError(FFMPEG_MISSING)
 
 
 def find_js_runtime() -> JavaScriptRuntime | None:

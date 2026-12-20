@@ -6,6 +6,7 @@ import io
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -13,13 +14,17 @@ from pathlib import Path
 from unittest import mock
 
 import yt_dlp
+from django.core import checks
 from django.core.cache import cache
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 
+from config import settings as config_settings
 from core import mediacheck
+from core.errors import YTMovieError
 from downloader import cli
 from downloader.errors import AppError
+from downloader.management.commands.ytmovie import Command
 from downloader.models import CookieSettings
 from downloader.services import analysis as analysis_service
 from downloader.services import cookie_store, runner
@@ -410,3 +415,111 @@ class ManagementCommandTests(CliBase):
         self.assertEqual(ctx.exception.code, 2)
         extract.assert_not_called()
         self.assertIn("Facebook", err.getvalue())
+
+
+class CliPrerequisiteTests(CliBase):
+    """Prérequis et erreurs communs à tous les points d'entrée (lanceur et manage.py ytmovie)."""
+
+    def test_invalid_configuration_is_reported_like_check_would(self):
+        problem = checks.Error("Deux sources de cookies.", hint="Gardez-en une.", id="downloader.E001")
+        with mock.patch.object(cli, "check_ytmovie", return_value=[problem]):
+            code, out, err = run_cli(YT, "-y", info=make_info())
+        self.assertEqual(code, 1)
+        self.assertIn("Configuration invalide", err)
+        self.assertIn("Deux sources de cookies.", err)
+        self.assertIn("Gardez-en une.", err)
+        self.assertNotIn("Traceback", err)
+
+    def test_warnings_do_not_block(self):
+        warning = checks.Warning("Pas de moteur JavaScript.", id="downloader.W002")
+        with mock.patch.object(cli, "check_ytmovie", return_value=[warning]):
+            code, _out, err = run_cli("https://vimeo.com/1", "-y")
+        self.assertEqual(code, 2)  # elle va jusqu'à l'adresse refusée : l'avertissement n'a rien bloqué
+        self.assertNotIn("Configuration invalide", err)
+
+    def test_missing_ffmpeg_is_explained_on_stderr(self):
+        with mock.patch("core.tools.ffmpeg_available", return_value=False):
+            code, out, err = run_cli(YT, "-y", info=make_info())
+        self.assertEqual(code, 1)
+        self.assertIn("FFmpeg est requis", err)
+        self.assertIn("apt install ffmpeg", err)
+        self.assertEqual(out, "")
+
+    def test_core_errors_are_presented_without_a_traceback(self):
+        with mock.patch.object(cli, "prepare_application", side_effect=YTMovieError("Dossier inutilisable.")):
+            code, _out, err = run_cli(YT, "-y", info=make_info())
+        self.assertEqual(code, 1)
+        self.assertIn("Erreur : Dossier inutilisable.", err)
+        self.assertNotIn("Traceback", err)
+
+    def test_unexpected_errors_are_short_unless_debugging(self):
+        with mock.patch.object(cli, "prepare_application", side_effect=RuntimeError("boum")):
+            code, _out, err = run_cli(YT, "-y", info=make_info())
+            self.assertEqual(code, 1)
+            self.assertIn("Erreur inattendue : RuntimeError : boum", err)
+            self.assertIn("YTMOVIE_DEBUG", err)
+            self.assertNotIn("Traceback", err)
+            with mock.patch.dict("os.environ", {"YTMOVIE_DEBUG": "1"}), self.assertRaises(RuntimeError):
+                run_cli(YT, "-y", info=make_info())
+
+    def test_database_is_created_when_migrations_are_pending(self):
+        executor = mock.Mock()
+        executor.migration_plan.return_value = [("downloader.0001", False)]
+        with mock.patch.object(cli, "MigrationExecutor", return_value=executor), \
+                mock.patch.object(cli, "call_command") as migrate, redirect_stdout(io.StringIO()) as out:
+            cli.ensure_database()
+        migrate.assert_called_once_with("migrate", interactive=False, verbosity=0)
+        self.assertIn("Initialisation de la base de données", out.getvalue())
+
+    def test_database_is_left_alone_when_up_to_date(self):
+        executor = mock.Mock()
+        executor.migration_plan.return_value = []
+        with mock.patch.object(cli, "MigrationExecutor", return_value=executor), \
+                mock.patch.object(cli, "call_command") as migrate, redirect_stdout(io.StringIO()) as out:
+            cli.ensure_database()
+        migrate.assert_not_called()
+        self.assertEqual(out.getvalue(), "")
+
+
+class EntryPointParityTests(TestCase):
+    """`manage.py ytmovie` et le lanceur exposent les mêmes options, décrites de la même façon."""
+
+    def django_parser(self):
+        return Command().create_parser("manage.py", "ytmovie")
+
+    @staticmethod
+    def signature(parser):
+        return sorted(
+            (tuple(a.option_strings), a.dest, a.help, tuple(a.choices or ()), a.metavar, repr(a.default), a.nargs, a.required)
+            for a in parser._actions
+            if a.dest in cli.ARGUMENT_NAMES
+        )
+
+    def test_same_arguments_with_the_same_help_and_defaults(self):
+        self.assertEqual(self.signature(cli.build_parser()), self.signature(self.django_parser()))
+        self.assertGreaterEqual(len(self.signature(cli.build_parser())), len(cli.ARGUMENT_NAMES))
+
+    def test_same_description_and_exit_codes_text(self):
+        launcher, django = cli.build_parser(), self.django_parser()
+        self.assertEqual(launcher.description, django.description)
+        self.assertIn(cli.EPILOG, launcher.epilog)
+        self.assertEqual(django.epilog, cli.EPILOG)
+
+    def test_launcher_tools_are_only_in_the_launcher_help(self):
+        launcher_help = cli.build_parser("  --update   à jour").format_help()
+        self.assertIn("--update", launcher_help)
+        self.assertNotIn("--update", self.django_parser().format_help())
+
+    def test_django_system_checks_are_replaced_by_the_cli_prerequisites(self):
+        self.assertEqual(Command.requires_system_checks, [])
+
+    def test_manage_py_ytmovie_is_detected_as_the_cli_by_the_settings(self):
+        for argv, expected in (
+            (["manage.py", "ytmovie", YT], True),
+            (["manage.py", "--settings=config.settings", "ytmovie"], True),
+            (["manage.py", "runserver"], False),
+            (["manage.py", "help", "ytmovie"], False),
+            (["manage.py"], False),
+        ):
+            with self.subTest(argv=argv), mock.patch.object(sys, "argv", argv):
+                self.assertIs(config_settings._is_cli_command(), expected)

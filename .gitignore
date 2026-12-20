@@ -1,4 +1,4 @@
-# Environnements virtuels (projet et CLI core/)
+# Environnement virtuel du projet : .venv à la racine, partagé par le web, manage.py et la CLI
 .venv/
 venv/
 env/
