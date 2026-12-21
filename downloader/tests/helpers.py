@@ -72,3 +72,12 @@ class LocalMediaServer:
 
     def url(self, path: str = "/sample.mp4") -> str:
         return f"http://127.0.0.1:{self.httpd.server_address[1]}{path}"
+
+
+def login(client, username: str = "alice"):
+    """Compte de test connecté sur `client` (les pages et l'API exigent une session). Renvoie le compte."""
+    from django.contrib.auth import get_user_model
+
+    user = get_user_model().objects.get_or_create(username=username, defaults={"email": f"{username}@example.org"})[0]
+    client.force_login(user)
+    return user

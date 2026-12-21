@@ -22,6 +22,7 @@ from downloader.services.options import DownloadOptions, parse_download_request
 from downloader.validators import parse_media_url, parse_youtube_url
 
 from .fixtures import make_facebook_info, make_info
+from .helpers import login
 
 FB_ID = "1234567890123456"
 FB_CANON = f"https://www.facebook.com/watch/?v={FB_ID}"
@@ -316,6 +317,7 @@ class FacebookCookieFileTests(SimpleTestCase):
 class FacebookApiTests(TestCase):
     def setUp(self):
         self.client = Client()
+        self.user = login(self.client)
         p = mock.patch.object(analysis_service, "extract_video_info", side_effect=lambda url: make_facebook_info())
         self.extract = p.start()
         self.addCleanup(p.stop)

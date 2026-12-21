@@ -32,7 +32,7 @@ def make_project(parent: Path, env_file: str = DEFAULT_ENV) -> Path:
     """Copie minimale du projet : config, core, downloader, manage.py, requirements.txt."""
     root = parent / "projet"
     root.mkdir()
-    for name in ("config", "core", "downloader"):
+    for name in ("accounts", "config", "core", "downloader"):
         shutil.copytree(ROOT / name, root / name, ignore=IGNORE)
     for name in ("manage.py", "requirements.txt"):
         shutil.copy2(ROOT / name, root / name)

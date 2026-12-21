@@ -61,15 +61,19 @@ def _subtitle_codes(value: object, allowed: set[str], kind: str) -> tuple[str, .
     return tuple(codes)
 
 
-def parse_filename(analysis: dict[str, Any], raw: object) -> tuple[str, list[dict[str, str]]]:
+def parse_filename(
+    analysis: dict[str, Any], raw: object, owner_id: int | None = None
+) -> tuple[str, list[dict[str, str]]]:
     """Nom du fichier demandé ; sans choix de l'utilisateur, le nom proposé (le titre original, sans identifiant)."""
     if raw is None:
         video = analysis["video"]
-        raw = naming.name_info(video)["suggested"]
-    return naming.normalize(raw)
+        raw = naming.name_info(video, owner_id)["suggested"]
+    return naming.normalize(raw, owner_id)
 
 
-def parse_download_request(analysis: dict[str, Any], payload: dict[str, Any]) -> DownloadOptions:
+def parse_download_request(
+    analysis: dict[str, Any], payload: dict[str, Any], owner_id: int | None = None
+) -> DownloadOptions:
     """Refuse toute option que l'analyse ne propose pas pour cette vidéo."""
     profiles = {p["key"]: p for p in analysis["profiles"]}
     profile_key = payload.get("profile")
@@ -97,7 +101,7 @@ def parse_download_request(analysis: dict[str, Any], payload: dict[str, Any]) ->
         raise _invalid("Les options de sous-titres sont invalides.")
     manual_allowed = {e["code"] for e in analysis["subtitles"]["manual"]}
     auto_allowed = {e["code"] for e in analysis["subtitles"]["automatic"]}
-    filename, notes = parse_filename(analysis, payload.get("filename"))
+    filename, notes = parse_filename(analysis, payload.get("filename"), owner_id)
     return DownloadOptions(
         profile=profile_key,
         resolution=chosen["value"],

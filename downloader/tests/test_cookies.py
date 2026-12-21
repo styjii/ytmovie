@@ -367,10 +367,10 @@ class CookieApiTests(IsolatedMixin, TestCase):
         client.force_login(staff)
         self.assertEqual(client.get("/api/cookies/").status_code, 200)
 
-    def test_page_redirects_anonymous_users_to_the_admin_login(self):
+    def test_page_redirects_anonymous_users_to_the_login_page(self):
         response = Client().get("/settings/cookies/")
         self.assertEqual(response.status_code, 302)
-        self.assertTrue(response["Location"].startswith("/admin/login/?next=/settings/cookies/"))
+        self.assertTrue(response["Location"].startswith("/accounts/login/?next=/settings/cookies/"))
         self.assertEqual(self.client.get("/settings/cookies/").status_code, 200)
 
     def test_csrf_is_enforced(self):

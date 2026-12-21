@@ -1,6 +1,7 @@
 """Page et API JSON de la liste d'attente.
 
-Comme les autres vues, celles-ci ne contiennent pas de logique : elles valident, appellent
+Chaque liste appartient à un compte : tout passe par `request.user`, et un élément d'un autre compte
+est « introuvable » (404). Comme les autres vues, celles-ci ne contiennent pas de logique : elles valident, appellent
 `services/waitlist.py` et sérialisent. Lancer, annuler ou relancer le téléchargement d'un élément
 passe par l'API des téléchargements existante (`/api/downloads/…`) : un élément lancé y est une
 tâche comme une autre, et la liste d'attente n'a donc aucun second chemin de téléchargement.
@@ -9,6 +10,7 @@ tâche comme une autre, et la liste d'attente n'a donc aucun second chemin de t�
 from __future__ import annotations
 
 from django.conf import settings
+from django.contrib.auth.decorators import login_required
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.http import require_GET
@@ -47,12 +49,13 @@ def item_payload(item: WaitingItem, scheduled: set[str]) -> dict:
     }
 
 
-def waitlist_payload() -> dict:
-    """La liste, dans l'ordre, avec l'état de chaque tâche lancée et la place disponible."""
-    items = list(WaitingItem.objects.select_related("job"))
+def waitlist_payload(request: HttpRequest) -> dict:
+    """La liste du compte connecté, dans l'ordre, avec l'état de chaque tâche lancée et la place
+    disponible (celle du serveur, partagée entre les comptes : un nombre, aucune information sur eux)."""
+    items = list(WaitingItem.objects.select_related("job").filter(owner=request.user))
     # Une tâche « en cours » dont le fil n'existe plus (arrêt du serveur) est marquée interrompue.
     runner.reconcile_stale([i.job for i in items if i.job is not None and i.job.is_active])
-    scheduled = waitlist.scheduled_ids()
+    scheduled = waitlist.scheduled_ids(request.user.pk)
     return {
         "items": [item_payload(i, scheduled) for i in items],
         "scheduled_count": sum(1 for i in items if i.job_id is None and str(i.id) in scheduled),
@@ -63,6 +66,7 @@ def waitlist_payload() -> dict:
 # --------------------------------------------------------------------------
 # Page
 # --------------------------------------------------------------------------
+@login_required
 @require_GET
 def page(request: HttpRequest) -> HttpResponse:
     return render(request, "downloader/waitlist.html")
@@ -74,7 +78,7 @@ def page(request: HttpRequest) -> HttpResponse:
 @api("GET", "POST")
 def items(request: HttpRequest) -> JsonResponse:
     if request.method == "GET":
-        return JsonResponse(waitlist_payload())
+        return JsonResponse(waitlist_payload(request))
     return add(request)
 
 
@@ -86,11 +90,13 @@ def add(request: HttpRequest) -> JsonResponse:
     et reçoit les choix par défaut de la page « Télécharger »)."""
     payload = read_json(request)
     if payload.get("analysis_id"):
-        record = _analysis_record(payload["analysis_id"])
-        item, options = waitlist.add_item(record.platform, record.video_id, record.url, record.data, payload)
-    elif payload.get("url"):
-        parsed, data = run_analysis(payload["url"])
+        record = _analysis_record(request, payload["analysis_id"])
         item, options = waitlist.add_item(
+            request.user.pk, record.platform, record.video_id, record.url, record.data, payload)
+    elif payload.get("url"):
+        parsed, data = run_analysis(payload["url"], request.user.pk)
+        item, options = waitlist.add_item(
+            request.user.pk,
             parsed.platform,
             data["video"]["id"],  # identifiant réel (celui de yt-dlp pour un lien court Facebook)
             parsed.canonical_url,
@@ -102,53 +108,53 @@ def add(request: HttpRequest) -> JsonResponse:
         raise AppError("invalid_request", "Indiquez l'adresse d'une vidéo à ajouter à la liste.", 400)
     return JsonResponse(
         {
-            "item": item_payload(item, waitlist.scheduled_ids()),
+            "item": item_payload(item, waitlist.scheduled_ids(request.user.pk)),
             "filename_notes": list(options.filename_notes),
-            **_totals(),
+            **_totals(request),
         },
         status=201,
     )
 
 
-def _totals() -> dict:
-    return {"count": WaitingItem.objects.count()}
+def _totals(request: HttpRequest) -> dict:
+    return {"count": WaitingItem.objects.filter(owner=request.user).count()}
 
 
 @api("DELETE")
 def item_detail(request: HttpRequest, item_id) -> JsonResponse:
-    waitlist.remove_item(item_id)
-    return JsonResponse(waitlist_payload())
+    waitlist.remove_item(item_id, request.user.pk)
+    return JsonResponse(waitlist_payload(request))
 
 
 @api("POST")
 def item_start(request: HttpRequest, item_id) -> JsonResponse:
     """Lance un élément tout de suite, ou le planifie s'il n'y a plus de place."""
-    item, scheduled = waitlist.start_or_schedule(item_id)
-    return JsonResponse({"scheduled": scheduled, "item_id": str(item.id), **waitlist_payload()})
+    item, scheduled = waitlist.start_or_schedule(item_id, request.user.pk)
+    return JsonResponse({"scheduled": scheduled, "item_id": str(item.id), **waitlist_payload(request)})
 
 
 @api("POST")
 def start_all(request: HttpRequest) -> JsonResponse:
     """Planifie toute la liste : les éléments partent dans l'ordre, selon les places libres."""
-    count = waitlist.start_all()
-    return JsonResponse({"planned": count, **waitlist_payload()})
+    count = waitlist.start_all(request.user.pk)
+    return JsonResponse({"planned": count, **waitlist_payload(request)})
 
 
 @api("POST")
 def stop(request: HttpRequest) -> JsonResponse:
     """Annule la planification ; les téléchargements déjà démarrés continuent."""
-    count = waitlist.stop_scheduling()
-    return JsonResponse({"stopped": count, **waitlist_payload()})
+    count = waitlist.stop_scheduling(request.user.pk)
+    return JsonResponse({"stopped": count, **waitlist_payload(request)})
 
 
 @api("POST")
 def reorder(request: HttpRequest) -> JsonResponse:
-    waitlist.reorder(waitlist.parse_ids(read_json(request).get("order")))
-    return JsonResponse(waitlist_payload())
+    waitlist.reorder(waitlist.parse_ids(read_json(request).get("order")), request.user.pk)
+    return JsonResponse(waitlist_payload(request))
 
 
 @api("POST")
 def clear_finished(request: HttpRequest) -> JsonResponse:
     """Retire de la liste les vidéos dont le téléchargement est terminé."""
-    removed = waitlist.clear_finished()
-    return JsonResponse({"removed": removed, **waitlist_payload()})
+    removed = waitlist.clear_finished(request.user.pk)
+    return JsonResponse({"removed": removed, **waitlist_payload(request)})

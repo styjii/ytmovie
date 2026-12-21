@@ -1,5 +1,9 @@
 """Vues : la page, l'API JSON (analyse, téléchargements) et l'accès aux fichiers.
 
+Toutes les pages et routes de l'API exigent un compte connecté (sauf l'import des cookies par jeton) et
+ne montrent que les données de ce compte : une analyse, un téléchargement, un fichier d'un autre compte
+est « introuvable » (404), jamais « interdit », pour ne pas révéler qu'il existe.
+
 Les vues ne contiennent pas de logique de téléchargement : elles valident, appellent
 les services (`services/`) et sérialisent. Analyse (`/api/analyze/`) et téléchargement
 (`/api/downloads/`) sont deux étapes distinctes ; rien ne démarre sans confirmation.
@@ -13,9 +17,11 @@ import threading
 from datetime import timedelta
 from functools import wraps
 
+from django.contrib import messages
+from django.contrib.auth.decorators import login_not_required, login_required
 from django.core.exceptions import ValidationError
 from django.http import FileResponse, Http404, HttpRequest, HttpResponse, JsonResponse
-from django.shortcuts import get_object_or_404, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.csrf import csrf_failure as default_csrf_failure
@@ -45,8 +51,11 @@ _analysis_slots = threading.BoundedSemaphore(3)
 # --------------------------------------------------------------------------
 # Outils
 # --------------------------------------------------------------------------
-def api(*methods: str):
-    """Vue JSON : méthodes autorisées, erreurs en JSON, jamais de cache."""
+def api(*methods: str, public: bool = False):
+    """Vue JSON : méthodes autorisées, compte connecté, erreurs en JSON, jamais de cache.
+
+    `public=True` : la vue n'exige pas de session (elle fait sa propre authentification : jeton
+    d'import des cookies, droits d'administrateur)."""
 
     def decorator(view):
         @wraps(view)
@@ -63,6 +72,17 @@ def api(*methods: str):
                     status=405,
                 )
                 response["Allow"] = ", ".join(methods)
+            elif not public and not request.user.is_authenticated:
+                response = JsonResponse(
+                    {
+                        "error": {
+                            "code": "auth_required",
+                            "message": "Connexion requise : votre session a expiré ou vous n'êtes pas connecté.",
+                            "retryable": False,
+                        }
+                    },
+                    status=401,
+                )
             else:
                 try:
                     response = view(request, *args, **kwargs)
@@ -89,7 +109,9 @@ def api(*methods: str):
             response["Cache-Control"] = "no-store"
             return response
 
-        return wrapper
+        # La session est vérifiée ci-dessus (réponse JSON 401) : le middleware de connexion, qui
+        # répondrait par une redirection HTML, ne doit pas s'en mêler.
+        return login_not_required(wrapper)
 
     return decorator
 
@@ -123,13 +145,22 @@ def csrf_failure(request: HttpRequest, reason: str = "") -> HttpResponse:
             },
             status=403,
         )
+    if request.path.startswith("/accounts/") or request.path == "/admin/login/":
+        # Formulaire resté ouvert trop longtemps (ou cookies effacés) : on le réaffiche, avec une explication.
+        messages.warning(request, "Le formulaire a expiré. Réessayez, s'il vous plaît.")
+        return redirect(request.get_full_path() if request.method == "GET" else request.path)
     return default_csrf_failure(request, reason)
+
+
+def own_job(request: HttpRequest, job_id) -> DownloadJob:
+    """La tâche, si elle appartient au compte connecté ; 404 sinon (même réponse qu'une tâche inconnue)."""
+    return get_object_or_404(DownloadJob, pk=job_id, owner=request.user)
 
 
 def job_filename(job: DownloadJob) -> dict:
     """Nom du fichier de la tâche (sans extension) et limite de longueur, pour pouvoir le corriger."""
     try:
-        limit = naming.name_limit()
+        limit = naming.name_limit(job.owner_id)
     except AppError:
         return {"stem": (job.options or {}).get("filename"), "limit": None, "unit": name_unit()}
     stem = (job.options or {}).get("filename") or suggest_stem(job.title or "video", limit)
@@ -200,6 +231,7 @@ def purge_old_analyses() -> None:
 # --------------------------------------------------------------------------
 # Page
 # --------------------------------------------------------------------------
+@login_required
 @require_GET
 def index(request: HttpRequest) -> HttpResponse:
     return render(request, "downloader/index.html")
@@ -221,12 +253,12 @@ def supported_platforms(request: HttpRequest) -> JsonResponse:
     return JsonResponse({"platforms": platforms.public_list()})
 
 
-def run_analysis(raw_url: object) -> tuple[ParsedVideoUrl, dict]:
+def run_analysis(raw_url: object, owner_id: int | None = None) -> tuple[ParsedVideoUrl, dict]:
     """Valider l'URL (YouTube ou Facebook, détecté d'après l'adresse) puis lire les métadonnées,
     sans rien télécharger. Renvoie l'URL analysée et la description des options disponibles.
 
     Partagé par `/api/analyze/` et par l'ajout direct à la liste d'attente : même limite
-    d'analyses simultanées, mêmes erreurs."""
+    d'analyses simultanées, mêmes erreurs. `owner_id` : le compte, dont le dossier sert à proposer un nom libre."""
     parsed = parse_media_url(raw_url)
     if not _analysis_slots.acquire(blocking=False):
         raise AppError(
@@ -237,7 +269,7 @@ def run_analysis(raw_url: object) -> tuple[ParsedVideoUrl, dict]:
     finally:
         _analysis_slots.release()
     data = analysis_service.build_analysis(info, parsed)
-    data["filename"] = naming.name_info(data["video"])
+    data["filename"] = naming.name_info(data["video"], owner_id)
     return parsed, data
 
 
@@ -245,9 +277,10 @@ def run_analysis(raw_url: object) -> tuple[ParsedVideoUrl, dict]:
 def analyze(request: HttpRequest) -> JsonResponse:
     """Étape 1 : valider l'URL (YouTube ou Facebook, détecté d'après l'adresse) puis lire les
     métadonnées, sans rien télécharger."""
-    parsed, data = run_analysis(read_json(request).get("url"))
+    parsed, data = run_analysis(read_json(request).get("url"), request.user.pk)
     purge_old_analyses()
     record = VideoAnalysis.objects.create(
+        owner=request.user,
         platform=parsed.platform,
         video_id=data["video"]["id"],  # identifiant réel : celui de yt-dlp pour un lien court Facebook
         url=parsed.canonical_url,
@@ -257,9 +290,10 @@ def analyze(request: HttpRequest) -> JsonResponse:
     return JsonResponse({"analysis_id": str(record.id), **data})
 
 
-def _analysis_record(analysis_id: object) -> VideoAnalysis:
+def _analysis_record(request: HttpRequest, analysis_id: object) -> VideoAnalysis:
+    """L'analyse de ce compte. Celle d'un autre compte est traitée comme une analyse expirée."""
     try:
-        record = VideoAnalysis.objects.get(pk=analysis_id)
+        record = VideoAnalysis.objects.get(pk=analysis_id, owner=request.user)
     except (VideoAnalysis.DoesNotExist, ValidationError, ValueError, TypeError):
         raise AppError(
             "analysis_expired",
@@ -278,16 +312,16 @@ def check_filename(request: HttpRequest) -> JsonResponse:
     """Valide le nom choisi avant la confirmation : renvoie le nom qui sera réellement utilisé
     (nettoyé, raccourci), ce qui a été modifié, et refuse un nom déjà pris."""
     payload = read_json(request)
-    record = _analysis_record(payload.get("analysis_id"))
-    stem, notes = parse_filename(record.data, payload.get("filename"))
-    naming.ensure_free(stem, record.video_id)
+    record = _analysis_record(request, payload.get("analysis_id"))
+    stem, notes = parse_filename(record.data, payload.get("filename"), request.user.pk)
+    naming.ensure_free(stem, record.video_id, request.user.pk)
     return JsonResponse({"filename": stem, "notes": notes})
 
 
 @api("GET", "POST")
 def downloads(request: HttpRequest) -> JsonResponse:
     if request.method == "GET":
-        jobs = list(DownloadJob.objects.all()[:RECENT_JOBS])
+        jobs = list(DownloadJob.objects.filter(owner=request.user)[:RECENT_JOBS])
         runner.reconcile_stale(jobs)
         return JsonResponse({"jobs": [job_payload(j) for j in jobs]})
     return start_download(request)
@@ -304,9 +338,9 @@ def start_download(request: HttpRequest) -> JsonResponse:
             503,
             True,
         )
-    record = _analysis_record(payload.get("analysis_id"))
-    options: DownloadOptions = parse_download_request(record.data, payload)
-    naming.ensure_free(options.filename, record.video_id)
+    record = _analysis_record(request, payload.get("analysis_id"))
+    options: DownloadOptions = parse_download_request(record.data, payload, request.user.pk)
+    naming.ensure_free(options.filename, record.video_id, request.user.pk)
     job, created = runner.create_job(record, options)
     response = JsonResponse(
         {
@@ -321,20 +355,20 @@ def start_download(request: HttpRequest) -> JsonResponse:
 
 @api("GET")
 def download_detail(request: HttpRequest, job_id) -> JsonResponse:
-    job = get_object_or_404(DownloadJob, pk=job_id)
+    job = own_job(request, job_id)
     runner.reconcile_stale([job])
     return JsonResponse({"job": job_payload(job)})
 
 
 @api("POST")
 def download_cancel(request: HttpRequest, job_id) -> JsonResponse:
-    job = get_object_or_404(DownloadJob, pk=job_id)
+    job = own_job(request, job_id)
     return JsonResponse({"job": job_payload(runner.cancel_job(job))})
 
 
 @api("POST")
 def download_retry(request: HttpRequest, job_id) -> JsonResponse:
-    job = get_object_or_404(DownloadJob, pk=job_id)
+    job = own_job(request, job_id)
     if not system_status()["ffmpeg"]:
         raise AppError(
             "ffmpeg_missing",
@@ -345,9 +379,9 @@ def download_retry(request: HttpRequest, job_id) -> JsonResponse:
     payload = read_json(request)
     filename, notes = None, []
     if payload.get("filename") is not None:  # l'échec venait du nom : on en propose un autre
-        stem, notes = naming.normalize(payload["filename"])
+        stem, notes = naming.normalize(payload["filename"], job.owner_id)
         if stem != (job.options or {}).get("filename"):
-            naming.ensure_free(stem, job.video_id)
+            naming.ensure_free(stem, job.video_id, job.owner_id)
             filename = stem
     retried = runner.retry_job(job, filename)
     return JsonResponse({"job": job_payload(retried), "filename_notes": notes})
@@ -356,15 +390,17 @@ def download_retry(request: HttpRequest, job_id) -> JsonResponse:
 # --------------------------------------------------------------------------
 # Fichiers
 # --------------------------------------------------------------------------
+@login_required
 @require_GET
 def download_file(request: HttpRequest, job_id, index: int) -> FileResponse:
-    """Envoie un fichier enregistré. Le chemin vient de la base, jamais de la requête."""
-    job = get_object_or_404(DownloadJob, pk=job_id, status=DownloadJob.Status.DONE)
+    """Envoie un fichier enregistré. Le chemin vient de la base, jamais de la requête, et la tâche doit
+    appartenir au compte connecté."""
+    job = get_object_or_404(DownloadJob, pk=job_id, owner=request.user, status=DownloadJob.Status.DONE)
     try:
         entry = job.files[index]
     except (IndexError, TypeError):
         raise Http404("Fichier inconnu.") from None
-    path = resolve_download_file(entry["name"])
+    path = resolve_download_file(entry["name"], job.owner_id)
     if path is None:
         raise Http404("Le fichier n'est plus présent dans le dossier de téléchargement.")
     try:
@@ -383,7 +419,7 @@ def download_file(request: HttpRequest, job_id, index: int) -> FileResponse:
 def download_file_check(request: HttpRequest, job_id, index: int) -> JsonResponse:
     """Vérifie, avant que le navigateur ne lance le transfert, que le fichier est lisible :
     sinon l'utilisateur verrait un échec muet dans le gestionnaire de téléchargements."""
-    job = get_object_or_404(DownloadJob, pk=job_id)
+    job = own_job(request, job_id)
     if job.status != DownloadJob.Status.DONE:
         raise AppError("not_ready", "Ce téléchargement n'est pas terminé.", 409)
     try:
@@ -391,7 +427,7 @@ def download_file_check(request: HttpRequest, job_id, index: int) -> JsonRespons
     except (IndexError, TypeError):
         raise AppError("file_unknown", "Ce fichier n'existe pas pour ce téléchargement.", 404) from None
     shown = entry["name"].rsplit("/", 1)[-1]
-    path = resolve_download_file(entry["name"])
+    path = resolve_download_file(entry["name"], job.owner_id)
     if path is None:
         raise AppError(
             "file_missing",

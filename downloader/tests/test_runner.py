@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.test import Client, TransactionTestCase, override_settings
 
 from downloader.models import DownloadJob, VideoAnalysis
@@ -150,7 +152,12 @@ class FullJourneyTests(RunnerTestCase):
 
     def test_journey_through_the_http_api(self):
         client = Client(enforce_csrf_checks=True)
-        token = client.get("/").cookies["csrftoken"].value
+        # Connexion par la vraie page (formulaire + protection CSRF), comme un navigateur.
+        get_user_model().objects.create_user("alice", "alice@example.org", "un-mot-de-passe-solide")
+        token = client.get("/accounts/login/").cookies[settings.CSRF_COOKIE_NAME].value
+        login = client.post("/accounts/login/", {"username": "alice", "password": "un-mot-de-passe-solide", "csrfmiddlewaretoken": token})
+        self.assertEqual(login.status_code, 302)
+        token = client.get("/").cookies[settings.CSRF_COOKIE_NAME].value  # le jeton change à la connexion
         headers = {"X-CSRFToken": token}
 
         def call(method, path, payload=None):

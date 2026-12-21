@@ -16,9 +16,9 @@ from functools import wraps
 from pathlib import Path
 
 from django.conf import settings
+from django.contrib.auth.views import redirect_to_login
 from django.http import HttpRequest, HttpResponse, JsonResponse
-from django.shortcuts import get_object_or_404, redirect, render
-from django.utils.http import url_has_allowed_host_and_scheme
+from django.shortcuts import get_object_or_404, render
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET
 
@@ -40,7 +40,7 @@ def _is_admin(request: HttpRequest) -> bool:
 
 def require_admin(request: HttpRequest) -> None:
     if not request.user.is_authenticated:
-        raise AppError("auth_required", "Connexion requise : ouvrez /admin/ avec un compte administrateur, puis revenez ici.", 401)
+        raise AppError("auth_required", "Connexion requise : connectez-vous avec un compte administrateur, puis revenez ici.", 401)
     if not _is_admin(request):
         raise AppError("forbidden", "Ce compte n'a pas le droit de gérer les cookies (permission « manage_cookies »).", 403)
 
@@ -68,7 +68,7 @@ def admin_api(*methods: str, secure: bool = False):
                 require_secure(request)
             return view(request, *args, **kwargs)
 
-        return api(*methods)(inner)
+        return api(*methods, public=True)(inner)  # connexion et droits vérifiés par require_admin
 
     return decorator
 
@@ -161,7 +161,7 @@ def revoke_token(request: HttpRequest, token_id) -> JsonResponse:
 
 # ----------------------------------------------------------------------------- import par jeton
 @csrf_exempt  # authentifié par jeton (en-tête Authorization), pas par cookie de session : pas de CSRF possible
-@api("POST")
+@api("POST", public=True)
 def agent_import(request: HttpRequest) -> JsonResponse:
     require_secure(request)
     header = request.META.get("HTTP_AUTHORIZATION", "")
@@ -174,9 +174,7 @@ def agent_import(request: HttpRequest) -> JsonResponse:
 # ----------------------------------------------------------------------------- pages
 def cookies_page(request: HttpRequest) -> HttpResponse:
     if not request.user.is_authenticated:
-        target = request.get_full_path()
-        next_url = target if url_has_allowed_host_and_scheme(target, {request.get_host()}) else "/"
-        return redirect(f"{settings.LOGIN_URL}?next={next_url}")
+        return redirect_to_login(request.get_full_path())  # page de connexion de l'application
     if not _is_admin(request):
         return render(request, "downloader/cookies.html", {"forbidden": True}, status=403)
     return render(request, "downloader/cookies.html", {"forbidden": False})

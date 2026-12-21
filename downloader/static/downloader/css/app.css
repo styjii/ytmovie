@@ -266,10 +266,10 @@ button { -webkit-tap-highlight-color: transparent; }
 .seg input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px; }
 .seg input:disabled + span { opacity: .4; cursor: not-allowed; }
 
-input[type="text"], input[type="search"], input[type="url"], select {
+input[type="text"], input[type="search"], input[type="url"], input[type="email"], input[type="password"], select {
   min-height: 2.75rem; padding: .55rem .9rem; background: var(--field); color: var(--text); border: 1.5px solid var(--border); border-radius: var(--r); transition: border-color .2s ease, box-shadow .2s ease;
 }
-input[type="text"]:focus, input[type="search"]:focus, select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent); }
+input[type="text"]:focus, input[type="search"]:focus, input[type="email"]:focus, input[type="password"]:focus, select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent); }
 select {
   width: 100%; appearance: none; -webkit-appearance: none; cursor: pointer; padding-right: 2.4rem;
   background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
@@ -544,6 +544,53 @@ details > summary { padding: .25rem 0; }
   .icon-btn { width: 2.75rem; height: 2.75rem; }
   .wl-actions .btn { min-height: 2.75rem; }
 }
+
+/* ---------- 21. Comptes : connexion, inscription, menu du compte ---------- */
+.nav-spacer { margin-right: auto; }
+.page--auth { justify-items: center; padding-top: clamp(1.5rem, 6vw, 3.5rem); }
+.auth-card { width: min(100%, 28rem); gap: 1.25rem; }
+.auth-card__head { display: grid; gap: .6rem; justify-items: start; }
+.auth-card__icon { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 12px; color: var(--accent-strong); background: color-mix(in srgb, var(--accent) 14%, var(--surface-2)); border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border)); }
+.auth-card__icon .icon { width: 1.35rem; height: 1.35rem; }
+.auth-card h1 { font-size: clamp(1.55rem, 1.2rem + 1.6vw, 2rem); }
+.auth-card .intro__lead { font-size: .97rem; }
+.auth-form { display: grid; gap: 1rem; }
+.auth-form__submit { width: 100%; margin-top: .25rem; }
+.field { display: grid; gap: .4rem; min-width: 0; }
+.field__label { font-weight: 600; font-size: .92rem; }
+.field input { width: 100%; }
+.field--invalid input { border-color: var(--danger); }
+.field__help, .field__rules { color: var(--muted); font-size: .84rem; text-wrap: pretty; }
+.field__errors { list-style: none; margin: 0; padding: 0; display: grid; gap: .2rem; color: var(--danger); font-weight: 500; font-size: .9rem; }
+.field__rules { margin: -.35rem 0 0; padding-left: 1.1rem; display: grid; gap: .1rem; }
+.check { display: inline-flex; align-items: center; gap: .6rem; font-size: .92rem; cursor: pointer; }
+.check input { width: 1.1rem; height: 1.1rem; margin: 0; accent-color: var(--accent); }
+.auth-links { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .6rem 1.25rem; font-size: .92rem; }
+.auth-links .btn { width: 100%; }
+.account { position: relative; }
+.account__trigger {
+  display: inline-flex; align-items: center; gap: .5rem; min-height: 2.5rem; padding: .25rem .8rem .25rem .3rem; list-style: none; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); font-size: .9rem; font-weight: 500;
+  transition: background-color .2s ease, border-color .2s ease, transform .12s ease;
+}
+.account__trigger::-webkit-details-marker { display: none; }
+.account__trigger:active { transform: scale(.96); }
+.account[open] > .account__trigger { background: var(--surface-3); border-color: var(--border-strong); }
+.account__avatar { display: grid; place-items: center; width: 1.9rem; height: 1.9rem; border-radius: 50%; font-weight: 700; font-size: .85rem; color: var(--on-accent); background: var(--accent); }
+.account__name { max-width: 10rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account__panel {
+  position: absolute; right: 0; top: calc(100% + .5rem); z-index: 35; min-width: 13rem; padding: .35rem; display: grid; gap: .15rem;
+  border: 1px solid var(--border-strong); border-radius: var(--r); background: var(--surface); box-shadow: var(--shadow); animation: reveal .18s var(--ease) both;
+}
+.account__who { display: grid; padding: .5rem .75rem .6rem; border-bottom: 1px solid var(--border); margin-bottom: .2rem; overflow-wrap: anywhere; }
+.account__who .hint { font-size: .78rem; }
+.account__item {
+  display: flex; align-items: center; gap: .6rem; width: 100%; min-height: 2.5rem; padding: .45rem .75rem; border: 0; border-radius: var(--r-sm);
+  background: transparent; color: var(--text); font-size: .92rem; font-weight: 500; cursor: pointer; text-align: left;
+  transition: background-color .2s ease, color .2s ease;
+}
+.account__item:hover, .account__item:focus-visible { background: var(--surface-3); color: var(--danger); }
+@media (max-width: 720px) { .account__name { display: none; } .account__trigger { padding-right: .3rem; } }
 
 /* ---------- 17. Survol (pointeurs précis uniquement) ---------- */
 @media (hover: hover) {

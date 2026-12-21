@@ -12,6 +12,13 @@ processus, comme les tâches en cours (`runner._active`) : si le serveur s'arrê
 non lancés restent dans la liste, simplement plus planifiés. La liste, elle, est en base et
 survit aux redémarrages.
 
+Chaque liste appartient à un compte (`WaitingItem.owner`) : toutes les fonctions publiques reçoivent le
+compte (`owner_id`) et ne voient, ne modifient et ne suppriment que ses éléments ; l'élément d'un autre
+compte est « introuvable » (404), jamais « interdit », pour ne pas révéler qu'il existe. Seul le
+répartiteur travaille sans compte : il ne lance que des éléments déjà planifiés par leur propriétaire, et
+les prend dans l'ordre (rang, ancienneté) : le premier de chaque liste passe avant le deuxième de n'importe
+quelle liste, ce qui répartit les places libres équitablement entre les comptes.
+
 Prévu pour un seul processus serveur, comme le reste de l'application.
 """
 
@@ -92,13 +99,13 @@ def _key(stem: str) -> str:
     return stem.casefold() if CASE_INSENSITIVE_FS else stem
 
 
-def _unused_name(stem: str, video_id: str, taken: set[str]) -> str:
+def _unused_name(stem: str, video_id: str, taken: set[str], owner_id: int | None = None) -> str:
     """Premier nom libre (« Titre », « Titre (2) »…) à la fois dans le dossier de destination et
     parmi les éléments en attente."""
-    limit = naming.name_limit()
+    limit = naming.name_limit(owner_id)
     candidate = stem
     for number in range(2, MAX_NAME_TRIES + 2):
-        if _key(candidate) not in taken and (f"[{video_id}]" in candidate or not naming.existing_files(candidate)):
+        if _key(candidate) not in taken and (f"[{video_id}]" in candidate or not naming.existing_files(candidate, owner_id)):
             return candidate
         suffix = f" ({number})"
         candidate = fit_stem(stem, max(1, limit - measure(suffix))) + suffix
@@ -111,7 +118,14 @@ def _unused_name(stem: str, video_id: str, taken: set[str]) -> str:
 # Ajouter, retirer, ordonner
 # --------------------------------------------------------------------------
 def add_item(
-    platform: str, video_id: str, url: str, data: dict[str, Any], payload: dict[str, Any], *, auto_name: bool = False
+    owner_id: int,
+    platform: str,
+    video_id: str,
+    url: str,
+    data: dict[str, Any],
+    payload: dict[str, Any],
+    *,
+    auto_name: bool = False,
 ) -> tuple[WaitingItem, DownloadOptions]:
     """Ajoute une vidéo analysée à la fin de la liste.
 
@@ -119,12 +133,12 @@ def add_item(
     aucune option que la vidéo ne propose pas). `auto_name` : le nom vient de la proposition du
     serveur, qui est alors décalé (« Titre (2) ») s'il est déjà pris dans la liste ; un nom choisi
     par l'utilisateur, lui, est refusé s'il est pris."""
-    options = parse_download_request(data, payload)
+    options = parse_download_request(data, payload, owner_id)
     with _lock:
-        pending = list(WaitingItem.objects.filter(job__isnull=True))
+        pending = list(WaitingItem.objects.filter(owner_id=owner_id, job__isnull=True))
         if any((i.platform, i.video_id) == (platform, video_id) for i in pending):
             raise AppError("already_waiting", "Cette vidéo est déjà dans la liste d'attente.", 409)
-        if WaitingItem.objects.count() >= MAX_ITEMS:
+        if WaitingItem.objects.filter(owner_id=owner_id).count() >= MAX_ITEMS:
             raise AppError(
                 "waitlist_full",
                 f"La liste d'attente est pleine ({MAX_ITEMS} éléments) : retirez les vidéos terminées ou inutiles.",
@@ -132,16 +146,17 @@ def add_item(
             )
         taken = {_key(s) for s in ((i.options or {}).get("filename") for i in pending) if s}
         if auto_name:
-            options = dataclasses.replace(options, filename=_unused_name(options.filename, video_id, taken))
+            options = dataclasses.replace(options, filename=_unused_name(options.filename, video_id, taken, owner_id))
         elif _key(options.filename) in taken:
             raise AppError(
                 "file_exists",
                 "Un autre élément de la liste d'attente utilise déjà ce nom de fichier. Choisissez un autre nom.",
                 409,
             )
-        naming.ensure_free(options.filename, video_id)
-        last = WaitingItem.objects.aggregate(last=Max("position"))["last"]
+        naming.ensure_free(options.filename, video_id, owner_id)
+        last = WaitingItem.objects.filter(owner_id=owner_id).aggregate(last=Max("position"))["last"]
         item = WaitingItem.objects.create(
+            owner_id=owner_id,
             position=0 if last is None else last + 1,
             platform=platform,
             video_id=video_id,
@@ -154,10 +169,10 @@ def add_item(
     return item, options
 
 
-def remove_item(item_id: Any) -> None:
+def remove_item(item_id: Any, owner_id: int) -> None:
     """Retire un élément. Refusé tant que son téléchargement est en cours : on l'annule d'abord."""
     with _lock:
-        item = _get(item_id)
+        item = _get(item_id, owner_id)
         if item.job is not None:
             runner.reconcile_stale([item.job])  # une tâche « en cours » sans fil est interrompue, pas active
             if item.job.is_active:
@@ -170,10 +185,10 @@ def remove_item(item_id: Any) -> None:
         item.delete()
 
 
-def clear_finished() -> int:
+def clear_finished(owner_id: int) -> int:
     """Retire les éléments dont le téléchargement est terminé avec succès. Renvoie leur nombre."""
     with _lock:
-        done = WaitingItem.objects.filter(job__status="done")
+        done = WaitingItem.objects.filter(owner_id=owner_id, job__status="done")
         count = done.count()
         done.delete()
     return count
@@ -194,12 +209,12 @@ def parse_ids(raw: object) -> list[str]:
     return ids
 
 
-def reorder(ordered_ids: list[str]) -> None:
+def reorder(ordered_ids: list[str], owner_id: int) -> None:
     """Applique le nouvel ordre aux éléments indiqués : ils se redistribuent les rangs qu'ils
     occupaient déjà (les autres éléments ne bougent pas). Un identifiant inconnu (élément retiré
-    entre-temps, depuis un autre onglet) est ignoré : l'interface relit la liste juste après."""
+    entre-temps, depuis un autre onglet) ou appartenant à un autre compte est ignoré : l'interface relit la liste juste après."""
     with _lock, transaction.atomic():
-        found = {str(i.pk): i for i in WaitingItem.objects.filter(pk__in=ordered_ids)}
+        found = {str(i.pk): i for i in WaitingItem.objects.filter(owner_id=owner_id, pk__in=ordered_ids)}
         chosen = [found[i] for i in ordered_ids if i in found]
         slots = sorted(i.position for i in chosen)
         for item, slot in zip(chosen, slots):
@@ -208,20 +223,24 @@ def reorder(ordered_ids: list[str]) -> None:
                 item.save(update_fields=["position"])
 
 
-def _get(item_id: Any) -> WaitingItem:
-    """L'élément (et sa tâche) ; Http404 s'il n'existe plus, ce que les vues JSON traduisent en 404."""
-    return get_object_or_404(WaitingItem.objects.select_related("job"), pk=item_id)
+def _get(item_id: Any, owner_id: int | None = None) -> WaitingItem:
+    """L'élément (et sa tâche) ; Http404 s'il n'existe plus ou n'appartient pas à ce compte, ce que les
+    vues JSON traduisent en 404. `owner_id` vaut None seulement pour le répartiteur interne."""
+    items = WaitingItem.objects.select_related("job")
+    if owner_id is not None:
+        items = items.filter(owner_id=owner_id)
+    return get_object_or_404(items, pk=item_id)
 
 
 # --------------------------------------------------------------------------
 # Lancer
 # --------------------------------------------------------------------------
-def start_item(item_id: Any) -> WaitingItem:
+def start_item(item_id: Any, owner_id: int | None = None) -> WaitingItem:
     """Lance le téléchargement d'un élément, tout de suite. Lève AppError : plus de place
     (`too_many_downloads`), FFmpeg absent, nom de fichier pris, etc. Mêmes contrôles que la
-    confirmation de la page « Télécharger »."""
+    confirmation de la page « Télécharger ». `owner_id` : le compte qui demande (None : le répartiteur)."""
     with _lock:
-        item = _get(item_id)
+        item = _get(item_id, owner_id)
         if item.job_id is not None:
             raise AppError("already_started", "Le téléchargement de cette vidéo est déjà lancé.", 409)
         if not system_status()["ffmpeg"]:
@@ -232,8 +251,10 @@ def start_item(item_id: Any) -> WaitingItem:
                 True,
             )
         options = DownloadOptions.from_json(item.options)
-        naming.ensure_free(options.filename, item.video_id)
-        job, _created = runner.create_job_for(item.platform, item.video_id, item.url, item.video, options)
+        naming.ensure_free(options.filename, item.video_id, item.owner_id)
+        job, _created = runner.create_job_for(
+            item.platform, item.video_id, item.url, item.video, options, item.owner_id
+        )
         # `_created` faux : la même vidéo était déjà en cours (lancée depuis l'accueil) ; l'élément la suit.
         item.job = job
         item.start_error = {}
@@ -242,44 +263,51 @@ def start_item(item_id: Any) -> WaitingItem:
     return item
 
 
-def start_or_schedule(item_id: Any) -> tuple[WaitingItem, bool]:
+def start_or_schedule(item_id: Any, owner_id: int) -> tuple[WaitingItem, bool]:
     """Lancement individuel : tout de suite s'il y a de la place, sinon l'élément est planifié et
     démarrera dès qu'une place se libère. Renvoie (élément, planifié)."""
     try:
-        return start_item(item_id), False
+        return start_item(item_id, owner_id), False
     except AppError as exc:
         if exc.code != "too_many_downloads":
             raise
     with _lock:
-        item = _get(item_id)
+        item = _get(item_id, owner_id)
         _schedule([item])
     return item, True
 
 
-def start_all() -> int:
-    """Planifie tous les éléments qui attendent, dans l'ordre de la liste. Renvoie leur nombre."""
+def start_all(owner_id: int) -> int:
+    """Planifie tous les éléments de ce compte qui attendent, dans l'ordre de sa liste. Renvoie leur nombre."""
     if not system_status()["ffmpeg"]:
         raise AppError(
             "ffmpeg_missing", "FFmpeg est introuvable sur le serveur : installez-le puis réessayez.", 503, True
         )
     with _lock:
-        waiting = list(WaitingItem.objects.filter(job__isnull=True).order_by("position", "created_at"))
+        waiting = list(
+            WaitingItem.objects.filter(owner_id=owner_id, job__isnull=True).order_by("position", "created_at")
+        )
         _schedule(waiting)
     return len(waiting)
 
 
-def stop_scheduling() -> int:
-    """Annule la planification : les éléments non encore lancés reviennent « en attente ».
-    Les téléchargements déjà démarrés continuent. Renvoie le nombre d'éléments déplanifiés."""
+def stop_scheduling(owner_id: int) -> int:
+    """Annule la planification des éléments de ce compte : ils reviennent « en attente ». Les
+    téléchargements déjà démarrés continuent, ainsi que la planification des autres comptes.
+    Renvoie le nombre d'éléments déplanifiés."""
     with _lock:
-        count = len(_scheduled)
-        _unschedule(list(_scheduled))
-    return count
+        mine = [i for i in scheduled_ids(owner_id)]
+        _unschedule(mine)
+    return len(mine)
 
 
-def scheduled_ids() -> set[str]:
+def scheduled_ids(owner_id: int | None = None) -> set[str]:
+    """Éléments planifiés (ceux d'un compte, ou de tous si `owner_id` est None)."""
     with _lock:
-        return set(_scheduled)
+        ids = set(_scheduled)
+    if owner_id is None or not ids:
+        return ids
+    return {str(pk) for pk in WaitingItem.objects.filter(owner_id=owner_id, pk__in=ids).values_list("pk", flat=True)}
 
 
 def _schedule(items: Iterable[WaitingItem]) -> None:

@@ -1,11 +1,20 @@
 import uuid
 
+from django.conf import settings
 from django.db import models
 
 # Longueur maximale d'un identifiant de vidéo : 11 caractères pour YouTube, jusqu'à ~25 chiffres
 # (ou « pfbid… » pour une publication) pour Facebook.
 VIDEO_ID_MAX_LENGTH = 64
 PLATFORM_MAX_LENGTH = 20
+
+
+def owner_field(related_name: str) -> models.ForeignKey:
+    """Compte propriétaire. Nul seulement pour les données créées avant l'authentification : elles ne'
+    sont visibles de personne tant qu'elles ne sont pas rattachées (`manage.py claim_legacy_data`)."""
+    return models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.CASCADE, related_name=related_name
+    )
 
 
 class VideoAnalysis(models.Model):
@@ -16,6 +25,7 @@ class VideoAnalysis(models.Model):
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    owner = owner_field("video_analyses")
     platform = models.CharField(max_length=PLATFORM_MAX_LENGTH, default="youtube", db_index=True)
     video_id = models.CharField(max_length=VIDEO_ID_MAX_LENGTH, db_index=True)
     url = models.URLField(max_length=300, help_text="URL canonique transmise à yt-dlp.")
@@ -44,6 +54,7 @@ class DownloadJob(models.Model):
     ACTIVE_STATUSES = (Status.PENDING, Status.RUNNING)
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    owner = owner_field("download_jobs")
     platform = models.CharField(max_length=PLATFORM_MAX_LENGTH, default="youtube", db_index=True)
     video_id = models.CharField(max_length=VIDEO_ID_MAX_LENGTH, db_index=True)
     url = models.URLField(max_length=300)
@@ -107,7 +118,8 @@ class WaitingItem(models.Model):
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    position = models.PositiveIntegerField(db_index=True, help_text="Rang dans la liste (0 = premier).")
+    owner = owner_field("waiting_items")
+    position = models.PositiveIntegerField(db_index=True, help_text="Rang dans la liste de ce compte (0 = premier).")
     platform = models.CharField(max_length=PLATFORM_MAX_LENGTH, default="youtube", db_index=True)
     video_id = models.CharField(max_length=VIDEO_ID_MAX_LENGTH, db_index=True)
     url = models.URLField(max_length=300, help_text="URL canonique transmise à yt-dlp.")

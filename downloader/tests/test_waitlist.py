@@ -17,7 +17,7 @@ from downloader.services import runner, waitlist
 from downloader.services.options import DownloadOptions
 
 from .fixtures import make_info
-from .helpers import PAYLOAD, LocalMediaServer
+from .helpers import PAYLOAD, LocalMediaServer, login
 
 STATUS_OK = {"ffmpeg": True, "js_runtime": "node", "download_dir": "/tmp/x", "download_dir_writable": True,
              "max_concurrent_downloads": 2}
@@ -45,6 +45,7 @@ class WaitlistTestCase(TestCase):
 
     def setUp(self):
         self.client = Client()
+        self.user = login(self.client)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
@@ -64,6 +65,13 @@ class WaitlistTestCase(TestCase):
         self.addCleanup(waitlist._scheduled.clear)
 
     # -- aides ---------------------------------------------------------------
+    @property
+    def udir(self) -> Path:
+        """Dossier de téléchargement du compte de test (un sous-dossier par compte)."""
+        path = self.dir / f"u{self.user.pk}"
+        path.mkdir(exist_ok=True)
+        return path
+
     def add(self, video_id: str):
         response = post(self.client, "/api/waitlist/", {"url": watch(video_id)})
         self.assertEqual(response.status_code, 201, response.content)
@@ -76,6 +84,12 @@ class WaitlistTestCase(TestCase):
 
     def ids(self) -> list[str]:
         return [i["id"] for i in self.listing()["items"]]
+
+    def again(self) -> Client:
+        """Nouveau navigateur du même compte (après un redémarrage du serveur, par exemple)."""
+        client = Client()
+        client.force_login(self.user)
+        return client
 
     def finish(self, item_id: str, status: str = "done") -> DownloadJob:
         """Termine la tâche d'un élément comme le ferait le fil de téléchargement."""
@@ -147,7 +161,7 @@ class AddTests(WaitlistTestCase):
         self.assertEqual(second["options"]["filename"], "Même titre (2)")
 
     def test_a_file_name_already_on_disk_is_refused_for_a_chosen_name(self):
-        (self.dir / "Pris.mp4").write_bytes(b"x")
+        (self.udir / "Pris.mp4").write_bytes(b"x")
         analysis = post(self.client, "/api/analyze/", {"url": watch("dQw4w9WgXcQ")}).json()
         response = post(self.client, "/api/waitlist/", {
             "analysis_id": analysis["analysis_id"], "profile": "mp4", "resolution": "480", "filename": "Pris",
@@ -294,7 +308,7 @@ class StartTests(WaitlistTestCase):
     def test_the_item_follows_the_job_when_the_same_video_is_already_downloading(self):
         item = self.add("aaaaaaaaaaa")["id"]
         existing = DownloadJob.objects.create(
-            platform="youtube", video_id="aaaaaaaaaaa", url=watch("aaaaaaaaaaa"), title="Lancée à l'accueil",
+            owner=self.user, platform="youtube", video_id="aaaaaaaaaaa", url=watch("aaaaaaaaaaa"), title="Lancée à l'accueil",
             options=DownloadOptions(profile="mp4", resolution="480", cap=480, audio_language=None).to_json(),
         )
         runner._active[str(existing.id)] = threading.Event()
@@ -366,7 +380,7 @@ class ScheduleTests(WaitlistTestCase):
         a = self.add("aaaaaaaaaaa")["id"]
         self.add("bbbbbbbbbbb")
         post(self.client, "/api/waitlist/start-all/")
-        (self.dir / "Vidéo aaaaaaaaaaa.mp4").write_bytes(b"x")  # un fichier de ce nom apparaît entre-temps
+        (self.udir / "Vidéo aaaaaaaaaaa.mp4").write_bytes(b"x")  # un fichier de ce nom apparaît entre-temps
         self.assertTrue(waitlist.dispatch_next())
         entries = {i["id"]: i for i in self.listing()["items"]}
         self.assertEqual(entries[a]["start_error"]["code"], "file_exists")
@@ -404,7 +418,7 @@ class PersistenceTests(WaitlistTestCase):
         # Redémarrage : la mémoire du processus est perdue, la base reste.
         waitlist._scheduled.clear()
         runner._active.clear()
-        data = Client().get("/api/waitlist/").json()
+        data = self.again().get("/api/waitlist/").json()
         self.assertEqual([i["id"] for i in data["items"]], [b, a])
         self.assertEqual(data["scheduled_count"], 0)
         self.assertTrue(all(i["job"] is None and not i["scheduled"] for i in data["items"]))
@@ -412,13 +426,13 @@ class PersistenceTests(WaitlistTestCase):
         self.assertEqual(first["video"]["title"], "Vidéo bbbbbbbbbbb")
         self.assertEqual(first["options"]["resolution"], "480p")
         # et on peut relancer sans nouvelle analyse
-        self.assertEqual(post(Client(), f"/api/waitlist/{b}/start/").status_code, 200)
+        self.assertEqual(post(self.again(), f"/api/waitlist/{b}/start/").status_code, 200)
 
     def test_a_job_that_was_running_during_a_restart_stays_visible_and_retryable(self):
         a = self.add("aaaaaaaaaaa")["id"]
         post(self.client, f"/api/waitlist/{a}/start/")
         runner._active.clear()
-        entry = Client().get("/api/waitlist/").json()["items"][0]
+        entry = self.again().get("/api/waitlist/").json()["items"][0]
         self.assertEqual(entry["job"]["status"], "failed")
         retried = post(self.client, f"/api/downloads/{entry['job']['id']}/retry/")
         self.assertEqual(retried.status_code, 200, retried.content)
@@ -482,11 +496,19 @@ class RealDownloadTests(TransactionTestCase):
         self.addCleanup(runner._active.clear)
         self.addCleanup(waitlist._scheduled.clear)
         self.client = Client()
+        self.user = login(self.client)
+
+    @property
+    def udir(self) -> Path:
+        """Dossier de téléchargement du compte de test (un sous-dossier par compte)."""
+        path = self.dir / f"u{self.user.pk}"
+        path.mkdir(exist_ok=True)
+        return path
 
     def make_item(self, url: str, video_id: str, position: int) -> WaitingItem:
         options = DownloadOptions(profile="mp4", resolution="480", cap=480, audio_language=None, filename=f"Essai {video_id}")
         return WaitingItem.objects.create(
-            position=position, platform="youtube", video_id=video_id, url=url, title=f"Essai {video_id}",
+            owner=self.user, position=position, platform="youtube", video_id=video_id, url=url, title=f"Essai {video_id}",
             video={"title": f"Essai {video_id}", "channel": "", "thumbnail": "", "duration": None},
             options=options.to_json(), summary={"format": "MP4", "resolution": "480p"},
         )
@@ -507,7 +529,7 @@ class RealDownloadTests(TransactionTestCase):
         entry = self.client.get("/api/waitlist/").json()["items"][0]
         self.assertEqual(entry["job"]["status"], "done", entry["job"].get("error"))
         self.assertEqual(entry["job"]["files"][0]["name"], "Essai aaaaaaaaaaa.mp4")
-        self.assertEqual((self.dir / "Essai aaaaaaaaaaa.mp4").read_bytes(), PAYLOAD)
+        self.assertEqual((self.udir / "Essai aaaaaaaaaaa.mp4").read_bytes(), PAYLOAD)
 
     def test_start_all_runs_the_list_in_order_one_download_at_a_time(self):
         with LocalMediaServer(delay=0.01) as server:
@@ -528,6 +550,6 @@ class RealDownloadTests(TransactionTestCase):
         order = [j.video_id for j in DownloadJob.objects.order_by("created_at")]
         self.assertEqual(order, ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"])
         for item in (first, second, third):
-            self.assertTrue((self.dir / f"Essai {item.video_id}.mp4").exists())
+            self.assertTrue((self.udir / f"Essai {item.video_id}.mp4").exists())
         self.wait_for(lambda: not waitlist.dispatcher_alive())
         self.assertEqual(waitlist.scheduled_ids(), set())

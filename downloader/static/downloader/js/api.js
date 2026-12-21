@@ -35,6 +35,11 @@ export async function request(path, { method = "GET", body } = {}) {
   try { data = await response.json(); } catch (e) { parseError = `${e?.name}: ${e?.message}`; }
   if (!response.ok) {
     const err = data?.error;
+    if (response.status === 401 && err?.code === "auth_required") {
+      // Session expirée (ou déconnexion dans un autre onglet) : retour à la connexion, puis à cette page.
+      const next = encodeURIComponent(location.pathname + location.search);
+      location.assign(`/accounts/login/?next=${next}`);
+    }
     if (err) {
       throw new ApiError(err.message || `Erreur ${response.status}.`, err.code || "http_error", response.status, Boolean(err.retryable), err.detail || "");
     }

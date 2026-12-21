@@ -20,6 +20,7 @@ Téléchargeur **YouTube et Facebook** multiplateforme (Windows, Linux, Xubuntu)
 - [Utilisation de l'interface web](#utilisation-de-linterface-web)
 - [Navigation et affichage selon l'écran](#navigation-et-affichage-selon-lécran)
 - [Liste d'attente](#liste-dattente)
+- [Comptes et authentification](#comptes-et-authentification)
 - [Architecture](#architecture)
 - [API JSON](#api-json)
 - [Sécurité](#sécurité)
@@ -57,7 +58,7 @@ py manage.py migrate
 py manage.py runserver
 ```
 
-Ouvrir ensuite <http://127.0.0.1:8000/>.
+Créer un compte administrateur (`python manage.py createsuperuser`, utile pour la page Cookies), puis ouvrir <http://127.0.0.1:8000/> : la page de connexion propose aussi **Créer un compte** ([détails](#comptes-et-authentification)).
 
 ## Prérequis système
 
@@ -103,6 +104,11 @@ Tous les paramètres sensibles ou propres à la machine sont dans `.env` (ignor�
 | `YTMOVIE_COOKIES_MAX_BYTES` | Taille maximale d'un fichier de cookies importé | `524288` |
 | `YTMOVIE_AGENT_TOKEN_DAYS` | Durée de validité d'un jeton d'import (extension, agent) | `30` |
 | `YTMOVIE_ALLOW_INSECURE_COOKIES` | Autorise l'import de cookies en HTTP non chiffré hors localhost (réseau de confiance uniquement) | `False` |
+| `YTMOVIE_ALLOW_SIGNUP` | `False` ferme l'inscription (les comptes se créent alors avec `createsuperuser` ou dans `/admin/`) | `True` |
+| `DJANGO_SECURE_COOKIES` | `True` derrière HTTPS : cookies de session et CSRF marqués `Secure` (sinon la connexion échouerait en HTTP) | `False` |
+| `YTMOVIE_LOGIN_MAX_ATTEMPTS` · `YTMOVIE_LOGIN_LOCK_MINUTES` | Échecs de connexion tolérés par identifiant et adresse, puis durée du blocage | `5` · `15` |
+| `YTMOVIE_SIGNUP_MAX_PER_HOUR` · `YTMOVIE_RESET_MAX_PER_HOUR` | Inscriptions, et demandes de réinitialisation, par adresse et par heure | `10` · `5` |
+| `YTMOVIE_EMAIL_HOST` · `YTMOVIE_EMAIL_PORT` · `YTMOVIE_EMAIL_TLS` · `YTMOVIE_EMAIL_USER` · `YTMOVIE_EMAIL_PASSWORD` · `YTMOVIE_EMAIL_FROM` | Envoi SMTP des liens de réinitialisation. Sans `YTMOVIE_EMAIL_HOST`, le message s'affiche dans la console du serveur. | console · `587` · `True` · vide · vide · `YTMovie <webmaster@localhost>` |
 
 Générer une clé secrète :
 
@@ -176,6 +182,23 @@ La page **Liste d'attente** (menu en haut, `/waitlist/`) met des vidéos de côt
 
 **Intégration.** Aucun second chemin de téléchargement : un élément lancé devient un `DownloadJob` ordinaire, créé par `runner.create_job_for` (la fonction dont `create_job` n'est plus que l'enveloppe), avec les mêmes contrôles (capacité, doublon, nom, FFmpeg). Les URL de flux ne sont pas conservées (elles expirent) : l'extraction est refaite au moment du téléchargement. Code : `services/waitlist.py` (logique et répartiteur), `waitlist_views.py`, `static/downloader/js/waitlist.js` et `waitlist-logic.js` (logique sans DOM, testée avec Node).
 
+## Comptes et authentification
+
+Toutes les pages et toutes les routes de l'API exigent un compte connecté (sauf l'import de cookies par jeton, qui a sa propre authentification). Un visiteur anonyme est renvoyé vers `/accounts/login/` (puis vers la page demandée), et l'API répond `401` en JSON (`auth_required`) ; le JavaScript ramène alors à la connexion.
+
+- **Inscription** (`/accounts/signup/`) : identifiant, adresse e-mail (sert uniquement à réinitialiser le mot de passe) et mot de passe de 10 caractères au moins, refusé s'il est courant, entièrement numérique ou trop proche de l'identifiant. Identifiant et e-mail sont uniques sans tenir compte de la casse. Un compte inscrit n'a aucun droit d'administration. `YTMOVIE_ALLOW_SIGNUP=False` ferme l'inscription.
+- **Connexion / déconnexion** : « Rester connecté » garde la session 14 jours, sinon elle se ferme avec le navigateur. La déconnexion se fait par `POST` (menu du compte en haut à droite) et détruit la session côté serveur. Après 5 échecs (par identifiant et adresse), la connexion est bloquée 15 minutes, même avec le bon mot de passe.
+- **Mot de passe oublié** (`/accounts/password-reset/`) : un lien à usage unique, valable 2 heures, est envoyé par e-mail. La réponse est la même que l'adresse existe ou non. Changer le mot de passe ferme les autres sessions du compte. Sans `YTMOVIE_EMAIL_HOST`, le message (avec son lien) est écrit dans la console du serveur : pratique en local, à remplacer par un vrai SMTP si d'autres personnes utilisent l'outil.
+- **Sessions** : cookies `ytmovie_session` et `ytmovie_csrf` (noms propres au projet : sur `localhost`, les cookies sont partagés entre tous les ports), `HttpOnly`, `SameSite=Lax`, identifiant de session renouvelé à la connexion, pages de compte sans cache. Derrière HTTPS, mettre `DJANGO_SECURE_COOKIES=True`. Un middleware refuse par défaut toute nouvelle page non marquée publique.
+- **Isolation.** Chaque liste d'attente, analyse, téléchargement et fichier appartient à un compte (`owner`). Un compte ne voit, ne modifie, ne supprime et ne télécharge que ses données ; celles d'un autre compte répondent `404`, exactement comme une ressource inexistante (rien ne révèle qu'elles existent). Les rangs, doublons et limites de la liste sont propres à chaque compte, et la même vidéo peut figurer dans plusieurs listes. Le lancement automatique de la liste répartit les places libres entre les comptes (le premier de chaque liste passe avant le deuxième de n'importe laquelle). Seule la capacité du serveur (`YTMOVIE_MAX_CONCURRENT_DOWNLOADS`) est partagée.
+- **Fichiers.** Chaque compte télécharge dans son propre sous-dossier de `YTMOVIE_DIR` (`u<identifiant>/`) : pas de conflit de noms entre comptes, et un message ne mentionne jamais le fichier de quelqu'un d'autre. La CLI écrit toujours directement dans `YTMOVIE_DIR`.
+- **Persistance.** Les listes sont en base : elles survivent à la déconnexion, à la reconnexion et au redémarrage. Supprimer un compte supprime ses données (et celles-là seulement).
+- **Page Cookies.** Les cookies sont ceux du serveur, partagés par tous les comptes : la page reste réservée aux administrateurs (`is_staff` + permission `manage_cookies`) et son lien n'apparaît qu'à eux.
+
+**Mise à jour depuis une version sans comptes.** `python manage.py migrate` ajoute le propriétaire. S'il n'y a qu'**un seul** compte, les téléchargements et la liste d'attente existants lui sont rattachés automatiquement ; sinon ils restent sans propriétaire (donc invisibles de tous) jusqu'à `python manage.py claim_legacy_data <identifiant>`. Les anciens fichiers, à la racine de `YTMOVIE_DIR`, restent téléchargeables par leur propriétaire.
+
+Code : application `accounts/` (formulaires, vues, limitation d'essais, gabarits), `downloader/services/waitlist.py` et `files.py` (isolation), `config/settings.py` (sessions, e-mail, middleware).
+
 ## Architecture
 
 ```text
@@ -183,6 +206,7 @@ ytmovie_multiplatform/
 ├── manage.py
 ├── requirements.txt
 ├── .env.example              # modèle de configuration (sans secret)
+├── accounts/                 # comptes : inscription, connexion, réinitialisation, limitation d'essais
 ├── config/                   # réglages Django (lecture de .env), URLs, WSGI/ASGI
 ├── core/                     # logique partagée (sans Django ni yt-dlp)
 │   ├── errors.py             # YTMovieError, FilenameError
@@ -244,7 +268,7 @@ ytmovie_multiplatform/
 | `POST /api/waitlist/<id>/start/` | Lance l'élément, ou le planifie s'il n'y a plus de place (`scheduled: true`) |
 | `POST /api/waitlist/start-all/` · `/stop/` · `/clear-finished/` | Planifie toute la liste · annule la planification · retire les terminées |
 
-Les erreurs ont la forme `{"error": {"code", "message", "retryable", "detail"?}}` ; `detail` contient le texte technique d'origine (nettoyé des secrets : cookies, clé secrète, dossier personnel). Les requêtes POST exigent le jeton CSRF (en-tête `X-CSRFToken`).
+Les erreurs ont la forme `{"error": {"code", "message", "retryable", "detail"?}}` ; `detail` contient le texte technique d'origine (nettoyé des secrets : cookies, clé secrète, dossier personnel). Les requêtes POST exigent le jeton CSRF (en-tête `X-CSRFToken`) et une session ouverte (sinon `401`, code `auth_required`) ; une ressource d'un autre compte répond `404`.
 
 ## Sécurité
 
@@ -254,7 +278,7 @@ Les erreurs ont la forme `{"error": {"code", "message", "retryable", "detail"?}}
 - **Fichiers** : le chemin servi vient de la base, jamais de la requête, et doit rester dans `YTMOVIE_DIR`.
 - **Secrets** : clé, cookies et chemins privés ne sont jamais renvoyés ; les messages d'erreur de yt-dlp sont nettoyés.
 - **Navigateur** : Content Security Policy stricte (ressources locales et miniatures YouTube et Facebook, dérivées de `core/platforms.py`), aucun contenu externe, textes affichés sans HTML interprété.
-- **Authentification** : la page et l'API des cookies exigent un compte administrateur (voir [Cookies YouTube et Facebook](#cookies-youtube-et-facebook)) ; le reste de l'outil, prévu pour un usage personnel, n'en a pas. Si le serveur est exposé à d'autres personnes, le placer derrière un proxy avec authentification ; ne pas laisser `DJANGO_DEBUG=True`.
+- **Authentification et isolation** : tout exige un compte connecté et chaque compte ne voit que ses données (voir [Comptes et authentification](#comptes-et-authentification)) ; la page et l'API des cookies exigent en plus un compte administrateur (voir [Cookies YouTube et Facebook](#cookies-youtube-et-facebook)). Ne pas laisser `DJANGO_DEBUG=True` ; derrière HTTPS, activer `DJANGO_SECURE_COOKIES`.
 
 yt-dlp est lancé avec `--ignore-config` : un `yt-dlp.conf` personnel n'est pas appliqué à l'application web (la CLI, elle, le prend en compte).
 

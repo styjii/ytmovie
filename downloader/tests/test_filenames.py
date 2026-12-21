@@ -9,6 +9,7 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
+from django.contrib.auth import get_user_model
 from django.test import Client, TestCase, TransactionTestCase, override_settings
 
 from downloader.models import DownloadJob, VideoAnalysis
@@ -17,7 +18,7 @@ from downloader.services import runner
 from downloader.services.options import DownloadOptions
 
 from .fixtures import make_info
-from .helpers import PAYLOAD, LocalMediaServer
+from .helpers import PAYLOAD, LocalMediaServer, login
 
 URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 VID = "dQw4w9WgXcQ"
@@ -34,16 +35,20 @@ class FilenameApiTests(TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.dir = Path(self.tmp.name)
+        self.root = Path(self.tmp.name)
+        self.client = Client()
+        self.user = login(self.client)
+        # Chaque compte télécharge dans son propre dossier : c'est là que se trouvent « ses » fichiers.
+        self.dir = self.root / f"u{self.user.pk}"
+        self.dir.mkdir()
         for patcher in (
-            override_settings(YTMOVIE_DIR=self.dir),
+            override_settings(YTMOVIE_DIR=self.root),
             mock.patch.object(analysis_service, "extract_video_info", side_effect=lambda url: make_info()),
             mock.patch.object(runner, "_launch", side_effect=lambda j: runner._active.__setitem__(str(j.id), threading.Event())),
         ):
             patcher.enable() if hasattr(patcher, "enable") else patcher.start()
             self.addCleanup(patcher.disable if hasattr(patcher, "disable") else patcher.stop)
         self.addCleanup(runner._active.clear)
-        self.client = Client()
 
     def analyze(self):
         return post(self.client, "/api/analyze/", {"url": URL}).json()
@@ -147,7 +152,7 @@ class FilenameApiTests(TestCase):
 
     def test_retry_with_a_new_name(self, _status):
         job = DownloadJob.objects.create(
-            video_id=VID, url=URL, title="T", status="failed", error_code="filename_too_long",
+            owner=self.user, video_id=VID, url=URL, title="T", status="failed", error_code="filename_too_long",
             error_message="m", error_detail="OSError: [Errno 36]", retryable=True, options={"filename": "ancien"})
         data = self.client.get(f"/api/downloads/{job.id}/").json()["job"]
         self.assertEqual(data["error"]["detail"], "OSError: [Errno 36]")
@@ -158,7 +163,7 @@ class FilenameApiTests(TestCase):
         self.assertEqual((job.options["filename"], job.error_detail, job.attempts), ("nouveau - nom", "", 2))
 
     def test_retry_with_a_bad_name_is_refused(self, _status):
-        job = DownloadJob.objects.create(video_id=VID, url=URL, status="failed", options={"filename": "a"})
+        job = DownloadJob.objects.create(owner=self.user, video_id=VID, url=URL, status="failed", options={"filename": "a"})
         response = post(self.client, f"/api/downloads/{job.id}/retry/", {"filename": "..."})
         self.assertEqual((response.status_code, response.json()["error"]["code"]), (400, "invalid_filename"))
         job.refresh_from_db()
@@ -174,8 +179,9 @@ class FileCheckTests(TestCase):
         override.enable()
         self.addCleanup(override.disable)
         (Path(self.tmp.name) / "a.mp4").write_bytes(b"VIDEO")
+        self.user = login(self.client)
         self.job = DownloadJob.objects.create(
-            video_id=VID, url=URL, status="done", options={},
+            owner=self.user, video_id=VID, url=URL, status="done", options={},
             files=[{"name": "a.mp4", "size": 5, "kind": "video"}, {"name": "perdu.mp4", "size": 1, "kind": "video"}])
 
     def check(self, index):
@@ -234,6 +240,7 @@ class RealDownloadNameTests(TransactionTestCase):
 
     def test_long_name_typed_by_the_user_is_shortened_and_downloads(self):
         client = Client()
+        login(client)
         with LocalMediaServer() as server, \
                 mock.patch.object(analysis_service, "extract_video_info", side_effect=lambda u: make_info()), \
                 mock.patch("downloader.views.system_status", return_value=STATUS_OK):
@@ -252,7 +259,8 @@ class RealDownloadNameTests(TransactionTestCase):
                 if not job["active"]:
                     break
         self.assertEqual(job["status"], "done", job.get("error"))
-        self.assertTrue((self.dir / job["files"][0]["name"]).is_file())
+        user = get_user_model().objects.get(username="alice")
+        self.assertTrue((self.dir / f"u{user.pk}" / job["files"][0]["name"]).is_file())
 
     def test_subtitle_failures_are_surfaced_as_warnings(self):
         options = DownloadOptions(profile="mp4", resolution="480", cap=480, audio_language=None,

@@ -53,4 +53,13 @@ export function initTheme() {
     group.querySelector(`[data-theme-choice="${next}"]`).focus();
     event.preventDefault();
   });
+
+  // Menu du compte (<details>) : se ferme au clic en dehors et à Échap, comme le sous-menu des thèmes.
+  const account = document.getElementById("account-menu");
+  if (account) {
+    document.addEventListener("click", (event) => { if (account.open && !account.contains(event.target)) account.open = false; });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && account.open) { account.open = false; account.querySelector("summary")?.focus(); }
+    });
+  }
 }

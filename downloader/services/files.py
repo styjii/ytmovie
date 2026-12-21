@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,21 @@ PARTIAL_SUFFIXES = (".part", ".ytdl", ".temp")
 
 def download_root() -> Path:
     return Path(settings.YTMOVIE_DIR).resolve()
+
+
+# Chaque compte télécharge dans son propre sous-dossier (« u<identifiant> ») : deux utilisateurs ne
+# partagent ni noms de fichiers, ni fichiers, ni conflits de noms. La CLI, elle, écrit à la racine.
+_USER_DIR = re.compile(r"^u\d+$")
+
+
+def user_dir_name(owner_id: int) -> str:
+    return f"u{int(owner_id)}"
+
+
+def destination_for(owner_id: int | None = None) -> Path:
+    """Dossier de destination d'un compte (la racine sans compte : CLI, anciens téléchargements)."""
+    root = download_root()
+    return root if owner_id is None else root / user_dir_name(owner_id)
 
 
 def _kind(path: Path) -> str:
@@ -46,11 +62,12 @@ def file_entry(path: Path) -> dict[str, Any] | None:
 
 
 def collect_files(
-    info: dict[str, Any], video_id: str, since: float, stem: str | None = None
+    info: dict[str, Any], video_id: str, since: float, stem: str | None = None, directory: Path | None = None
 ) -> list[dict[str, Any]]:
     """Vidéo et sous-titres produits : d'après la réponse de yt-dlp, sinon par recherche
     (fichiers « Nom.* » si l'utilisateur a choisi un nom, sinon « Titre [ID].* »)."""
     root = download_root()
+    search_dir = Path(directory) if directory is not None else root  # dossier du compte, pour le repli
     paths: list[Path] = []
 
     def add(value: object) -> None:
@@ -74,7 +91,7 @@ def collect_files(
         marker = f"{stem}." if stem else f"[{video_id}]"
         try:
             candidates = [
-                p for p in root.iterdir() if (p.name.startswith(marker) if stem else marker in p.name)
+                p for p in search_dir.iterdir() if (p.name.startswith(marker) if stem else marker in p.name)
             ]
         except OSError as exc:
             log.warning("Dossier de destination illisible (%s) : %s", root, exc)
@@ -94,8 +111,11 @@ def collect_files(
     return sorted(entries.values(), key=lambda e: (e["kind"] != "video", e["name"]))
 
 
-def resolve_download_file(name: str) -> Path | None:
-    """Chemin réel d'un fichier enregistré, ou None s'il sort du dossier de destination."""
+def resolve_download_file(name: str, owner_id: int | None = None) -> Path | None:
+    """Chemin réel d'un fichier enregistré, ou None s'il sort du dossier de destination.
+
+    Avec `owner_id`, le fichier ne doit pas se trouver dans le dossier d'un autre compte
+    (contrôle supplémentaire : le chemin vient déjà d'une tâche qui appartient à ce compte)."""
     root = download_root()
     try:
         target = (root / name).resolve()
@@ -103,4 +123,8 @@ def resolve_download_file(name: str) -> Path | None:
         return None
     if not target.is_relative_to(root) or not target.is_file():
         return None
+    if owner_id is not None:
+        top = target.relative_to(root).parts[0]
+        if _USER_DIR.match(top) and top != user_dir_name(owner_id):
+            return None
     return target

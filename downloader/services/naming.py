@@ -13,7 +13,7 @@ from core.errors import FilenameError
 from core.filenames import DestinationDirectory, name_unit, normalize_stem, suggest_stem
 
 from ..errors import AppError, describe_exception
-from .files import download_root
+from .files import destination_for
 
 _UNIT_LABELS = {"bytes": "octets", "utf16": "unités de nom (UTF-16)"}
 _NOTE_MESSAGES = {
@@ -32,27 +32,28 @@ _NOTE_MESSAGES = {
 }
 
 
-def _destination() -> DestinationDirectory:
-    return DestinationDirectory(download_root())
+def _destination(owner_id: int | None = None) -> DestinationDirectory:
+    """Dossier de destination du compte (`owner_id`), ou la racine (CLI)."""
+    return DestinationDirectory(destination_for(owner_id))
 
 
-def name_limit() -> int:
+def name_limit(owner_id: int | None = None) -> int:
     """Longueur maximale du nom (sans extension) dans le dossier de destination."""
     try:
-        return _destination().stem_limit()
+        return _destination(owner_id).stem_limit()
     except FilenameError as exc:
         raise AppError("destination_error", str(exc), 500, False) from None
 
 
-def name_info(video: dict[str, Any]) -> dict[str, Any]:
+def name_info(video: dict[str, Any], owner_id: int | None = None) -> dict[str, Any]:
     """Nom proposé (le titre original, sans identifiant) et limite, pour l'interface.
 
     Si un fichier porte déjà ce nom, la proposition devient « Titre (2) » : l'utilisateur peut de
     toute façon la modifier, et un nom déjà pris est refusé au lancement."""
-    limit = name_limit()
+    limit = name_limit(owner_id)
     suggested = suggest_stem(video["title"], limit)
     try:
-        suggested = _destination().free_stem(suggested, limit)
+        suggested = _destination(owner_id).free_stem(suggested, limit)
     except (OSError, FilenameError):
         pass  # dossier illisible : la vérification au lancement donnera le message précis
     return {
@@ -62,9 +63,9 @@ def name_info(video: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def normalize(raw: object) -> tuple[str, list[dict[str, str]]]:
+def normalize(raw: object, owner_id: int | None = None) -> tuple[str, list[dict[str, str]]]:
     """Nom à utiliser et modifications apportées (code + message). Lève AppError si inutilisable."""
-    limit = name_limit()
+    limit = name_limit(owner_id)
     try:
         result = normalize_stem(raw, limit)
     except FilenameError as exc:
@@ -77,10 +78,10 @@ def normalize(raw: object) -> tuple[str, list[dict[str, str]]]:
     return result.stem, notes
 
 
-def existing_files(stem: str) -> list[str]:
+def existing_files(stem: str, owner_id: int | None = None) -> list[str]:
     """Fichiers déjà présents dans le dossier de destination qui portent ce nom."""
     try:
-        return _destination().files_with_stem(stem)
+        return _destination(owner_id).files_with_stem(stem)
     except OSError as exc:
         raise AppError(
             "destination_error",
@@ -92,13 +93,13 @@ def existing_files(stem: str) -> list[str]:
         ) from exc
 
 
-def ensure_free(stem: str, video_id: str) -> None:
+def ensure_free(stem: str, video_id: str, owner_id: int | None = None) -> None:
     """Refuse un nom déjà pris, plutôt que de laisser yt-dlp « réussir » en réutilisant le fichier
     d'une autre vidéo. Un nom qui contient l'identifiant de cette vidéo est exempté : c'est
     forcément elle, et yt-dlp reprend ses fichiers (comportement historique)."""
     if f"[{video_id}]" in stem:
         return
-    found = existing_files(stem)
+    found = existing_files(stem, owner_id)
     if found:
         more = f" (et {len(found) - 1} autre(s))" if len(found) > 1 else ""
         raise AppError(

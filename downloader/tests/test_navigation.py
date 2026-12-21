@@ -26,11 +26,14 @@ class NavigationMarkupTests(TestCase):
         return response.content.decode()
 
     def test_cookies_page_without_permission_keeps_the_header(self):
+        """Sans la permission, la page explique pourquoi et le lien « Cookies » n'est pas proposé."""
         client = self.client_class()
         client.force_login(get_user_model().objects.create_user("simple", password="pw", is_staff=True))
-        html = client.get(PAGES["cookies"]).content.decode()
+        response = client.get(PAGES["cookies"])
+        html = response.content.decode()
         self.assertIn('<nav class="nav"', html)
-        self.assertRegex(html, r'href="/settings/cookies/"[^>]*aria-current="page"')
+        self.assertNotIn('href="/settings/cookies/"', html)
+        self.assertIn("manage_cookies", html)
         self.assertNotIn("{#", html)
         self.assertNotIn("{%", html)
 

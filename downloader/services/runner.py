@@ -17,6 +17,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable
 
 from django.conf import settings
@@ -32,7 +33,7 @@ from core.formats import build_subtitle_args
 
 from ..errors import AppError, classify_error, classify_exception, clean_message, describe_exception
 from ..models import DownloadJob, VideoAnalysis
-from .files import collect_files, file_entry, resolve_download_file
+from .files import collect_files, destination_for, file_entry, resolve_download_file
 from .options import DownloadOptions
 from . import cookies, info_cache
 from .ytdlp import build_ydl_opts
@@ -450,6 +451,8 @@ class DownloadSpec:
     video_id: str
     title: str
     options: DownloadOptions
+    # Dossier de destination propre au compte (web) ; None : YTMOVIE_DIR lui-même (CLI).
+    directory: Path | None = None
 
 
 @dataclass
@@ -481,7 +484,7 @@ def execute_download(
     started = time.time()
     notes = cookie_notes if cookie_notes is not None else []
     options, platform = spec.options, spec.platform
-    download_dir = settings.YTMOVIE_DIR
+    download_dir = spec.directory if spec.directory is not None else settings.YTMOVIE_DIR
     destination = DestinationDirectory(download_dir)
     destination.check_writable()
     filename = options.filename
@@ -533,7 +536,7 @@ def execute_download(
         return download(source, None)
 
     info, logger = cookies.run_with_cookies(run, notes, platform)
-    files = collect_files(info or {}, spec.video_id, started, filename)
+    files = collect_files(info or {}, spec.video_id, started, filename, directory=Path(download_dir))
     if not files:
         if logger.lines:  # yt-dlp a signalé la cause sans lever d'exception
             raise classify_error(" ".join(logger.lines[-3:]), platform)
@@ -587,7 +590,8 @@ def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
             warnings=[],
             retryable=False,
         )
-        spec = DownloadSpec(job.url, job.platform, job.video_id, job.title, options)
+        directory = destination_for(job.owner_id) if job.owner_id is not None else None
+        spec = DownloadSpec(job.url, job.platform, job.video_id, job.title, options, directory)
         result = execute_download(spec, database_sink(job_id), cancel, cookie_notes)
         total = result.total_bytes
         _finish(
@@ -675,10 +679,14 @@ def _check_capacity(running: list[DownloadJob]) -> None:
         )
 
 
-def _check_name_unused(running: list[DownloadJob], filename: str | None, own: Any = None) -> None:
-    """Deux téléchargements en cours ne doivent jamais écrire dans le même fichier."""
+def _check_name_unused(
+    running: list[DownloadJob], filename: str | None, own: Any = None, owner_id: int | None = None
+) -> None:
+    """Deux téléchargements en cours ne doivent jamais écrire dans le même fichier. Chaque compte a son
+    dossier : seuls les téléchargements du même compte sont comparés."""
     if filename and any(
-        (j.options or {}).get("filename") == filename and j.pk != own for j in running
+        (j.options or {}).get("filename") == filename and j.pk != own and j.owner_id == owner_id
+        for j in running
     ):
         raise AppError(
             "file_exists",
@@ -689,12 +697,19 @@ def _check_name_unused(running: list[DownloadJob], filename: str | None, own: An
 
 
 def create_job_for(
-    platform: str, video_id: str, url: str, video: dict[str, Any], options: DownloadOptions
+    platform: str,
+    video_id: str,
+    url: str,
+    video: dict[str, Any],
+    options: DownloadOptions,
+    owner_id: int | None = None,
 ) -> tuple[DownloadJob, bool]:
     """Crée et lance un téléchargement à partir de ce qu'il faut pour le décrire (plateforme,
     identifiant, URL canonique, fiche de la vidéo). Renvoie (tâche, créée) ; si la même vidéo
     (même plateforme, même identifiant) est déjà en cours de téléchargement, renvoie cette tâche
-    et False (aucun doublon).
+    et False (aucun doublon). Les doublons ne se cherchent que parmi les téléchargements du même
+    compte (`owner_id`) : un autre compte n'obtient jamais la tâche de quelqu'un d'autre. La capacité
+    (nombre de téléchargements simultanés) est, elle, celle du serveur : elle se partage.
 
     C'est le seul point de création des tâches : la confirmation de la page « Télécharger » et le
     lancement depuis la liste d'attente y passent, avec les mêmes contrôles (capacité, doublons,
@@ -702,11 +717,12 @@ def create_job_for(
     with _lock:
         running = active_jobs()
         for job in running:
-            if (job.platform, job.video_id) == (platform, video_id):
+            if (job.platform, job.video_id, job.owner_id) == (platform, video_id, owner_id):
                 return job, False
         _check_capacity(running)  # inutile de parler du nom si le téléchargement ne peut pas démarrer
-        _check_name_unused(running, options.filename)
+        _check_name_unused(running, options.filename, owner_id=owner_id)
         job = DownloadJob.objects.create(
+            owner_id=owner_id,
             platform=platform,
             video_id=video_id,
             url=url,
@@ -722,7 +738,9 @@ def create_job_for(
 
 def create_job(analysis: VideoAnalysis, options: DownloadOptions) -> tuple[DownloadJob, bool]:
     """Crée et lance le téléchargement d'une vidéo analysée (voir `create_job_for`)."""
-    return create_job_for(analysis.platform, analysis.video_id, analysis.url, analysis.data["video"], options)
+    return create_job_for(
+        analysis.platform, analysis.video_id, analysis.url, analysis.data["video"], options, analysis.owner_id
+    )
 
 
 def retry_job(job: DownloadJob, filename: str | None = None) -> DownloadJob:
@@ -734,11 +752,11 @@ def retry_job(job: DownloadJob, filename: str | None = None) -> DownloadJob:
         if job.status not in (Status.FAILED, Status.CANCELLED):
             raise AppError("not_retryable", "Ce téléchargement ne peut pas être relancé.", 409)
         running = active_jobs()
-        if any((j.platform, j.video_id) == (job.platform, job.video_id) for j in running):
+        if any((j.platform, j.video_id, j.owner_id) == (job.platform, job.video_id, job.owner_id) for j in running):
             raise AppError(
                 "already_running", "Cette vidéo est déjà en cours de téléchargement.", 409
             )
-        _check_name_unused(running, filename, own=job.pk)
+        _check_name_unused(running, filename, own=job.pk, owner_id=job.owner_id)
         _check_capacity(running)
         options = dict(job.options or {})
         if filename:

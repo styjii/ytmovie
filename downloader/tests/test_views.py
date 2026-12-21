@@ -5,6 +5,7 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
+from django.conf import settings
 from django.test import Client, TestCase, override_settings
 
 from downloader.errors import AppError, classify_error, clean_message
@@ -13,6 +14,7 @@ from downloader.services import analysis as analysis_service
 from downloader.services import runner
 
 from .fixtures import make_info
+from .helpers import login
 
 URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 STATUS_OK = {"ffmpeg": True, "js_runtime": "node", "download_dir": "/tmp/x", "download_dir_writable": True,
@@ -27,6 +29,7 @@ def post(client, path, payload):
 class ApiTests(TestCase):
     def setUp(self):
         self.client = Client()
+        self.user = login(self.client)
         patcher = mock.patch.object(analysis_service, "extract_video_info", side_effect=lambda url: make_info())
         self.extract = patcher.start()
         self.addCleanup(patcher.stop)
@@ -97,14 +100,15 @@ class ApiTests(TestCase):
 
     def test_csrf_is_enforced_with_a_json_answer(self, _status):
         strict = Client(enforce_csrf_checks=True)
+        strict.force_login(self.user)
         for path in ("/api/analyze/", "/api/downloads/"):
             response = strict.post(path, data="{}", content_type="application/json")
             self.assertEqual(response.status_code, 403, path)
             self.assertEqual(response.json()["error"]["code"], "csrf_failed")
-        job = DownloadJob.objects.create(video_id="aaaaaaaaaaa", url=URL, options={})
+        job = DownloadJob.objects.create(owner=self.user, video_id="aaaaaaaaaaa", url=URL, options={})
         self.assertEqual(strict.post(f"/api/downloads/{job.id}/cancel/", data="{}", content_type="application/json").status_code, 403)
         self.assertEqual(strict.post(f"/api/downloads/{job.id}/retry/", data="{}", content_type="application/json").status_code, 403)
-        token = strict.get("/").cookies["csrftoken"].value
+        token = strict.get("/").cookies[settings.CSRF_COOKIE_NAME].value
         ok = strict.post("/api/analyze/", data=json.dumps({"url": URL}), content_type="application/json",
                          headers={"X-CSRFToken": token})
         self.assertEqual(ok.status_code, 200)
@@ -181,14 +185,14 @@ class ApiTests(TestCase):
 
     # -- état, annulation, reprise -------------------------------------------------
     def test_list_and_detail(self, _status):
-        job = DownloadJob.objects.create(video_id="aaaaaaaaaaa", url=URL, title="T", status="done", options={})
+        job = DownloadJob.objects.create(owner=self.user, video_id="aaaaaaaaaaa", url=URL, title="T", status="done", options={})
         listing = self.client.get("/api/downloads/").json()["jobs"]
         self.assertEqual([j["id"] for j in listing], [str(job.id)])
         self.assertEqual(self.client.get(f"/api/downloads/{job.id}/").json()["job"]["status"], "done")
         self.assertEqual(self.client.get(f"/api/downloads/{uuid.uuid4()}/").status_code, 404)
 
     def test_stale_running_job_is_marked_interrupted_and_can_be_retried(self, _status):
-        job = DownloadJob.objects.create(video_id="aaaaaaaaaaa", url=URL, status="running", options={})
+        job = DownloadJob.objects.create(owner=self.user, video_id="aaaaaaaaaaa", url=URL, status="running", options={})
         data = self.client.get(f"/api/downloads/{job.id}/").json()["job"]
         self.assertEqual((data["status"], data["error"]["code"], data["error"]["retryable"]), ("failed", "interrupted", True))
         response = post(self.client, f"/api/downloads/{job.id}/retry/", {})
@@ -198,12 +202,12 @@ class ApiTests(TestCase):
         self.launch.assert_called_once()
 
     def test_cannot_retry_or_cancel_in_the_wrong_state(self, _status):
-        done = DownloadJob.objects.create(video_id="aaaaaaaaaaa", url=URL, status="done", options={})
+        done = DownloadJob.objects.create(owner=self.user, video_id="aaaaaaaaaaa", url=URL, status="done", options={})
         self.assertEqual(post(self.client, f"/api/downloads/{done.id}/retry/", {}).status_code, 409)
         self.assertEqual(post(self.client, f"/api/downloads/{done.id}/cancel/", {}).status_code, 409)
 
     def test_cancel_signals_the_running_thread(self, _status):
-        job = DownloadJob.objects.create(video_id="aaaaaaaaaaa", url=URL, status="running", options={})
+        job = DownloadJob.objects.create(owner=self.user, video_id="aaaaaaaaaaa", url=URL, status="running", options={})
         event = threading.Event()
         runner._active[str(job.id)] = event
         self.addCleanup(runner._active.pop, str(job.id), None)
@@ -222,6 +226,7 @@ class ApiTests(TestCase):
 @mock.patch("downloader.views.system_status", return_value=STATUS_OK)
 class FileServingTests(TestCase):
     def setUp(self):
+        self.user = login(self.client)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         override = override_settings(YTMOVIE_DIR=Path(self.tmp.name))
@@ -232,7 +237,7 @@ class FileServingTests(TestCase):
         outside.write_text("hors dossier")
         self.addCleanup(outside.unlink, missing_ok=True)
         self.job = DownloadJob.objects.create(
-            video_id="aaaaaaaaaaa", url=URL, status="done", options={},
+            owner=self.user, video_id="aaaaaaaaaaa", url=URL, status="done", options={},
             files=[{"name": "Titre [abc].mp4", "size": 5, "kind": "video"},
                    {"name": "../ytmovie_outside.txt", "size": 11, "kind": "video"},
                    {"name": "/etc/passwd", "size": 1, "kind": "video"},

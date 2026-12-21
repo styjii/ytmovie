@@ -1,0 +1,25 @@
+{% extends "accounts/auth_base.html" %}
+
+{% block page_title %}Connexion{% endblock %}
+{% block icon %}i-log-in{% endblock %}
+{% block heading %}Connexion{% endblock %}
+{% block lead %}<p class="intro__lead">Retrouvez vos téléchargements et votre liste d'attente.</p>{% endblock %}
+
+{% block content %}
+<form method="post" class="auth-form" novalidate>
+  {% csrf_token %}
+  <input type="hidden" name="next" value="{{ next }}">
+  {% include "accounts/_form_errors.html" %}
+  {% include "accounts/_field.html" with field=form.username %}
+  {% include "accounts/_field.html" with field=form.password %}
+  <label class="check">
+    {{ form.remember }}
+    <span>{{ form.remember.label }}</span>
+  </label>
+  <button type="submit" class="btn btn--primary btn--lg auth-form__submit">Se connecter</button>
+</form>
+<nav class="auth-links" aria-label="Autres actions">
+  <a href="{% url 'accounts:password_reset' %}">Mot de passe oublié ?</a>
+  {% if allow_signup %}<a href="{% url 'accounts:signup' %}">Créer un compte</a>{% endif %}
+</nav>
+{% endblock %}

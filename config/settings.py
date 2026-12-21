@@ -72,6 +72,21 @@ CSRF_TRUSTED_ORIGINS = env.list("DJANGO_CSRF_TRUSTED_ORIGINS", default=[])
 CSRF_COOKIE_HTTPONLY = True
 CSRF_FAILURE_VIEW = "downloader.views.csrf_failure"
 
+# --- Sessions et cookies ---
+# Cookies nommés pour ce projet : sur « localhost », les cookies sont partagés entre tous les ports, et
+# un autre projet Django (« sessionid », « csrftoken ») se déconnecterait mutuellement avec celui-ci.
+SESSION_COOKIE_NAME = "ytmovie_session"
+CSRF_COOKIE_NAME = "ytmovie_csrf"
+SESSION_COOKIE_HTTPONLY = True  # jamais lisible depuis JavaScript
+SESSION_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SAMESITE = "Lax"
+SESSION_COOKIE_AGE = 14 * 24 * 3600  # durée d'une session « rester connecté » (14 jours)
+SESSION_EXPIRE_AT_BROWSER_CLOSE = False  # la case « rester connecté » de la page de connexion décide
+# Derrière HTTPS (proxy inverse), mettre DJANGO_SECURE_COOKIES=True : les cookies ne voyagent plus en clair.
+# Par défaut non, pour que la connexion fonctionne aussi en HTTP sur un réseau local de confiance.
+SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = env.bool("DJANGO_SECURE_COOKIES", default=False)
+SECURE_REFERRER_POLICY = "same-origin"
+
 
 # --------------------------------------------------------------------------
 # YTMovie
@@ -113,7 +128,17 @@ YTMOVIE_ALLOW_INSECURE_COOKIES = env.bool("YTMOVIE_ALLOW_INSECURE_COOKIES", defa
 
 # Authentification de la page Cookies : l'administration Django existante (compte « staff »
 # avec la permission « manage_cookies » ; un superutilisateur l'a d'office).
-LOGIN_URL = "/admin/login/"
+# Comptes : inscription ouverte (YTMOVIE_ALLOW_SIGNUP=False la ferme : les comptes se créent alors avec
+# « manage.py createsuperuser » ou dans l'administration), limites contre les essais répétés.
+LOGIN_URL = "accounts:login"
+LOGIN_REDIRECT_URL = "downloader:index"
+LOGOUT_REDIRECT_URL = "accounts:login"
+YTMOVIE_ALLOW_SIGNUP = env.bool("YTMOVIE_ALLOW_SIGNUP", default=True)
+YTMOVIE_LOGIN_MAX_ATTEMPTS = max(1, env.int("YTMOVIE_LOGIN_MAX_ATTEMPTS", default=5))  # échecs par identifiant et adresse
+YTMOVIE_LOGIN_LOCK_MINUTES = max(1, env.int("YTMOVIE_LOGIN_LOCK_MINUTES", default=15))
+YTMOVIE_SIGNUP_MAX_PER_HOUR = max(1, env.int("YTMOVIE_SIGNUP_MAX_PER_HOUR", default=10))  # par adresse
+YTMOVIE_RESET_MAX_PER_HOUR = max(1, env.int("YTMOVIE_RESET_MAX_PER_HOUR", default=5))  # par adresse
+PASSWORD_RESET_TIMEOUT = 2 * 3600  # validité du lien de réinitialisation, en secondes
 
 # Nombre maximal de téléchargements simultanés (les analyses ne comptent pas).
 YTMOVIE_MAX_CONCURRENT_DOWNLOADS = max(1, env.int("YTMOVIE_MAX_CONCURRENT_DOWNLOADS", default=2))
@@ -160,6 +185,7 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "downloader",
+    "accounts",
 ]
 
 MIDDLEWARE = [
@@ -171,6 +197,9 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    # Refus par défaut : toute page exige un compte connecté, sauf celles marquées `login_not_required`
+    # (connexion, inscription, réinitialisation, et l'API JSON qui répond elle-même 401).
+    "django.contrib.auth.middleware.LoginRequiredMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -221,6 +250,7 @@ AUTH_PASSWORD_VALIDATORS = [
     },
     {
         "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
+        "OPTIONS": {"min_length": 10},
     },
     {
         "NAME": "django.contrib.auth.password_validation.CommonPasswordValidator",
@@ -278,8 +308,27 @@ SECURE_CSP = {
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
-MAILERS = {
-    "default": {
-        "BACKEND": "django.core.mail.backends.console.EmailBackend",
-    },
-}
+# Réinitialisation du mot de passe : sans YTMOVIE_EMAIL_HOST, le message (avec son lien) s'affiche dans la
+# console du serveur ; avec, il part par SMTP (voir .env.example).
+DEFAULT_FROM_EMAIL = env.str("YTMOVIE_EMAIL_FROM", default="YTMovie <webmaster@localhost>")
+_email_host = env.str("YTMOVIE_EMAIL_HOST", default="").strip()
+if _email_host and not TESTING:
+    _email_user = env.str("YTMOVIE_EMAIL_USER", default="").strip()
+    MAILERS = {
+        "default": {
+            "BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+            "OPTIONS": {
+                "host": _email_host,
+                "port": env.int("YTMOVIE_EMAIL_PORT", default=587),
+                "use_tls": env.bool("YTMOVIE_EMAIL_TLS", default=True),
+                "timeout": 15,
+                **({"username": _email_user, "password": env.str("YTMOVIE_EMAIL_PASSWORD", default="")} if _email_user else {}),
+            },
+        },
+    }
+else:
+    MAILERS = {
+        "default": {
+            "BACKEND": "django.core.mail.backends.console.EmailBackend",
+        },
+    }
