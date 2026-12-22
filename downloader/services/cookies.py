@@ -22,7 +22,7 @@ import secrets
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from pathlib import Path
-from typing import Any, Callable, Iterator, TypeVar
+from typing import Any, Callable, Iterator, TypeVar, cast
 
 from django.conf import settings
 from django.core.cache import cache
@@ -311,6 +311,7 @@ def delete_imported() -> bool:
 def configure(mode: object, browser: object = "", profile: object = "") -> CookieSettings:
     if mode not in CookieSettings.Mode.values:
         raise AppError("invalid_cookie_mode", "Mode de cookies inconnu.", 400)
+    mode = CookieSettings.Mode(mode)  # valeur validée ci-dessus : le type précis, pour les modèles
     browser = browser if isinstance(browser, str) else ""
     profile = profile if isinstance(profile, str) else ""
     config = CookieSettings.load()
@@ -348,13 +349,15 @@ def _inspect(source: CookieSource) -> dict:
     from yt_dlp.cookies import extract_cookies_from_browser
 
     try:
-        spec = yt_dlp.parse_options(["--ignore-config", "--cookies-from-browser", source.browser_spec or ""]).ydl_opts[
-            "cookiesfrombrowser"
-        ]
+        parsed_opts = cast(
+            "dict[str, Any]",
+            yt_dlp.parse_options(["--ignore-config", "--cookies-from-browser", source.browser_spec or ""]).ydl_opts,
+        )
+        spec: tuple[Any, ...] = parsed_opts["cookiesfrombrowser"]
         # `cookiesfrombrowser` est le n-uplet (navigateur, profil, trousseau, conteneur), alors que la
         # fonction attend le journal en 3e position : trousseau et conteneur se passent par nom.
         browser, profile, keyring, container = (*spec, None, None, None)[:4]
-        jar = extract_cookies_from_browser(browser, profile, keyring=keyring, container=container)
+        jar = extract_cookies_from_browser(browser or "", profile, keyring=keyring, container=container)
     except BaseException as exc:  # SystemExit de l'analyse des options comprise
         raise classify_exception(exc if isinstance(exc, Exception) else RuntimeError(str(exc))) from None
     kept = [c for c in jar if cookie_file.Cookie(c.domain.lstrip(".") or "x", False, "/", False, 0, "", "").is_kept()]

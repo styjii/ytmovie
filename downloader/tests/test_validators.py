@@ -67,7 +67,7 @@ class RejectedUrlTests(SimpleTestCase):
             "http://127.0.0.1:8000/",
             "http://169.254.169.254/latest/meta-data/",
             "http://[::1]/",
-            f"file:///etc/passwd",
+            "file:///etc/passwd",
             "ftp://youtube.com/watch?v=" + ID,
             "javascript:alert(1)",
             "data:text/html,<script>alert(1)</script>",

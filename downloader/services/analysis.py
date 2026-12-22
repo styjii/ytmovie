@@ -12,7 +12,7 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import re
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 from django.conf import settings
@@ -77,7 +77,7 @@ def extract_video_info(url: str) -> dict[str, Any]:
             info = ydl.extract_info(url, download=False)
             if not info:
                 raise AppError("analysis_failed", f"{site.label} n'a renvoyé aucune information.", 502)
-            return ydl.sanitize_info(info)
+            return cast("dict[str, Any]", ydl.sanitize_info(info))
 
     try:
         info = cookies.run_with_cookies(run, platform=site.key)
@@ -155,8 +155,8 @@ def _upload_date(value: Any) -> str | None:
         return None
 
 
-def _language_entries(codes: list[str], source: dict[str, Any]) -> list[dict[str, str | None]]:
-    entries = []
+def _language_entries(codes: list[str], source: dict[str, Any]) -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
     for code in codes:
         tracks = source.get(code)
         name = tracks[0].get("name") if tracks and isinstance(tracks[0], dict) else None

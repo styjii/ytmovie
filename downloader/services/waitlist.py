@@ -145,9 +145,12 @@ def add_item(
                 409,
             )
         taken = {_key(s) for s in ((i.options or {}).get("filename") for i in pending) if s}
+        stem = options.filename
+        if stem is None:  # `parse_download_request` choisit toujours un nom ; le type, lui, admet None
+            raise AppError("invalid_filename", "Le nom de fichier est manquant.", 400)
         if auto_name:
-            options = dataclasses.replace(options, filename=_unused_name(options.filename, video_id, taken, owner_id))
-        elif _key(options.filename) in taken:
+            options = dataclasses.replace(options, filename=_unused_name(stem, video_id, taken, owner_id))
+        elif _key(stem) in taken:
             raise AppError(
                 "file_exists",
                 "Un autre élément de la liste d'attente utilise déjà ce nom de fichier. Choisissez un autre nom.",

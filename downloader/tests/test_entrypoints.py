@@ -20,7 +20,7 @@ from pathlib import Path
 from django.test import SimpleTestCase
 
 ROOT = Path(__file__).resolve().parents[2]
-BASH = shutil.which("bash")
+BASH = shutil.which("bash") or ""  # vide : absent (les tests qui en ont besoin sont alors ignorés)
 FFMPEG = bool(shutil.which("ffmpeg"))
 POSIX = os.name == "posix"
 BAD_URL = "https://vimeo.com/1"  # refusée avant tout accès réseau : message et code 2
@@ -187,7 +187,7 @@ class MissingFfmpegTests(EntryPointCase):
         wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
         wrapper.chmod(0o755)
         for tool in ("dirname", "readlink"):  # utilisés par ytmovie.sh ; aucun ne fournit FFmpeg
-            (bin_dir / tool).symlink_to(shutil.which(tool))
+            (bin_dir / tool).symlink_to(str(shutil.which(tool)))
         root = make_project(self.parent)
         results = {n: execute(c, BAD_URL, "-y", cwd=root, env=clean_env(path=str(bin_dir)))
                    for n, c in commands(root).items()}

@@ -12,7 +12,7 @@ from core.formats import PROFILES, AutoProfile, CodecProfile, Profile
 class ProfileTests(TestCase):
     def test_profile_is_abstract(self):
         with self.assertRaises(TypeError):
-            Profile("k", "l", None)
+            Profile("k", "l", None)  # pyright: ignore[reportAbstractUsage]  (c'est justement ce que le test vérifie)
 
     def test_each_profile_builds_its_own_selector_and_merge_args(self):
         mp4, auto = PROFILES["mp4"], PROFILES["auto"]

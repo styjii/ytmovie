@@ -250,8 +250,9 @@ class PasswordResetTests(AuthCase):
         return (client or self.client).post("/accounts/password-reset/", {"email": email})
 
     def link(self):
-        body = mail.outbox[-1].body
-        return re.search(r"https?://testserver(/accounts/password-reset/[^\s]+)", body).group(1)
+        found = re.search(r"https?://testserver(/accounts/password-reset/[^\s]+)", str(mail.outbox[-1].body))
+        assert found is not None, "le message ne contient pas de lien"
+        return found.group(1)
 
     def test_a_known_address_receives_one_message_with_a_link_and_no_secret(self):
         response = self.request_reset()

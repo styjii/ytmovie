@@ -5,8 +5,8 @@ import os
 import tempfile
 import threading
 import time
-import uuid
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from django.contrib.auth import get_user_model
@@ -18,7 +18,7 @@ from downloader.services import runner
 from downloader.services.options import DownloadOptions
 
 from .fixtures import make_info
-from .helpers import PAYLOAD, LocalMediaServer, login
+from .helpers import PAYLOAD, LocalMediaServer, login, start_patches
 
 URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 VID = "dQw4w9WgXcQ"
@@ -41,13 +41,12 @@ class FilenameApiTests(TestCase):
         # Chaque compte télécharge dans son propre dossier : c'est là que se trouvent « ses » fichiers.
         self.dir = self.root / f"u{self.user.pk}"
         self.dir.mkdir()
-        for patcher in (
+        start_patches(
+            self,
             override_settings(YTMOVIE_DIR=self.root),
             mock.patch.object(analysis_service, "extract_video_info", side_effect=lambda url: make_info()),
             mock.patch.object(runner, "_launch", side_effect=lambda j: runner._active.__setitem__(str(j.id), threading.Event())),
-        ):
-            patcher.enable() if hasattr(patcher, "enable") else patcher.start()
-            self.addCleanup(patcher.disable if hasattr(patcher, "disable") else patcher.stop)
+        )
         self.addCleanup(runner._active.clear)
 
     def analyze(self):
@@ -253,6 +252,7 @@ class RealDownloadNameTests(TransactionTestCase):
             self.assertEqual(started.status_code, 201, started.content)
             self.assertIn("truncated", [n["code"] for n in started.json()["filename_notes"]])
             job_id = started.json()["job"]["id"]
+            job: dict[str, Any] = {}
             for _ in range(200):
                 time.sleep(0.1)
                 job = client.get(f"/api/downloads/{job_id}/").json()["job"]

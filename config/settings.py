@@ -25,6 +25,12 @@ env = environ.Env()
 environ.Env.read_env(BASE_DIR / ".env")
 
 
+def _env_list(name: str, default: list[str]) -> list[str]:
+    """Liste séparée par des virgules (comme `env.list`, dont le stub de types n'accepte pas de défaut)."""
+    raw = env.str(name, default=",".join(default))
+    return [item for item in raw.split(",") if item]
+
+
 def _absolute(value: str) -> Path:
     """Chemin absolu ; un chemin relatif part de la racine du projet."""
     path = Path(value).expanduser()
@@ -63,11 +69,11 @@ if not SECRET_KEY:
     )
     SECRET_KEY = "django-insecure-cle-de-developpement-a-ne-pas-utiliser-en-production"
 
-ALLOWED_HOSTS = env.list("DJANGO_ALLOWED_HOSTS", default=["localhost", "127.0.0.1", "[::1]"])
+ALLOWED_HOSTS = _env_list("DJANGO_ALLOWED_HOSTS", ["localhost", "127.0.0.1", "[::1]"])
 
 # Origines autorisées pour les requêtes POST (CSRF) derrière un proxy ou en HTTPS,
 # par exemple : https://ytmovie.example.org
-CSRF_TRUSTED_ORIGINS = env.list("DJANGO_CSRF_TRUSTED_ORIGINS", default=[])
+CSRF_TRUSTED_ORIGINS = _env_list("DJANGO_CSRF_TRUSTED_ORIGINS", [])
 # Le jeton CSRF est lu dans la page (balise meta), jamais depuis JavaScript via le cookie.
 CSRF_COOKIE_HTTPONLY = True
 CSRF_FAILURE_VIEW = "downloader.views.csrf_failure"

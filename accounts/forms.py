@@ -21,7 +21,7 @@ def _attrs(field: forms.Field, **attrs: str) -> None:
     field.widget.attrs.update(attrs)
 
 
-class AccessibleMixin:
+class AccessibleMixin(forms.BaseForm):
     """Relie chaque champ à son aide et à ses erreurs pour les lecteurs d'écran (aria-describedby,
     aria-invalid), avec les identifiants que produit `accounts/_field.html`."""
 

@@ -18,7 +18,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, cast
 
 from django.conf import settings
 from django.db import connections
@@ -180,7 +180,7 @@ class ProgressTracker:
     # -- hooks yt-dlp -------------------------------------------------------
     def hook(self, d: dict[str, Any]) -> None:
         if self.cancel is not None and self.cancel.is_set():
-            import yt_dlp
+            import yt_dlp.utils
 
             raise yt_dlp.utils.DownloadCancelled()
         info = d.get("info_dict") or {}
@@ -256,19 +256,21 @@ class ProgressTracker:
         media = self._media()
         done = sum(s.downloaded for s in media)
         measures = [s.measure() for s in media]
-        if not media or any(m is None for m in measures):
+        known = [m for m in measures if m is not None]
+        if not media or len(known) != len(measures):
             return done, None, False
-        return done, sum(m[1] for m in measures), not all(m[2] for m in measures)
+        return done, sum(m[1] for m in known), not all(m[2] for m in known)
 
     def percent(self) -> float | None:
         media = self._media()
         measures = [s.measure() for s in media]
-        if not media or any(m is None for m in measures):
+        known = [m for m in measures if m is not None]
+        if not media or len(known) != len(measures):
             return None
-        total = sum(m[1] for m in measures)
+        total = sum(m[1] for m in known)
         if not total:
             return None
-        value = sum(m[0] * m[1] for m in measures) / total * 100
+        value = sum(m[0] * m[1] for m in known) / total * 100
         # 100 % est réservé au moment où chaque fichier est terminé ; avant, l'estimation
         # (fragments comptés, dernier octet pas encore reçu) reste sous la barre.
         return value if self.downloads_complete() else min(value, 99.9)
@@ -319,9 +321,9 @@ def planner_postprocessor(tracker: ProgressTracker):
     from yt_dlp.postprocessor.common import PostProcessor
 
     class FormatPlanner(PostProcessor):
-        def run(self, info):
-            tracker.plan(info)
-            return [], info
+        def run(self, information: Any) -> tuple[list[str], Any]:  # nom du paramètre : celui de yt-dlp
+            tracker.plan(information)
+            return [], information
 
     return FormatPlanner()
 
@@ -397,7 +399,7 @@ def _ensure_mp4(
 
     Renvoie les fichiers à jour (le nom change si l'extension change) et les remarques à montrer.
     Sans ffprobe, la vérification est impossible : le fichier est conservé et on le dit."""
-    import yt_dlp
+    import yt_dlp.utils
 
     notes: list[str] = []
     result: list[dict[str, Any]] = []
@@ -479,7 +481,7 @@ def execute_download(
     erreurs yt-dlp, DownloadCancelled) pour que l'appelant les présente à sa façon.
     `cookie_notes` : liste que l'appelant garde pour y retrouver les cookies ignorés, même en cas d'échec.
     """
-    import yt_dlp
+    import yt_dlp.utils
 
     started = time.time()
     notes = cookie_notes if cookie_notes is not None else []
@@ -536,7 +538,7 @@ def execute_download(
         return download(source, None)
 
     info, logger = cookies.run_with_cookies(run, notes, platform)
-    files = collect_files(info or {}, spec.video_id, started, filename, directory=Path(download_dir))
+    files = collect_files(cast("dict[str, Any]", info or {}), spec.video_id, started, filename, directory=Path(download_dir))
     if not files:
         if logger.lines:  # yt-dlp a signalé la cause sans lever d'exception
             raise classify_error(" ".join(logger.lines[-3:]), platform)
@@ -557,7 +559,7 @@ def execute_download(
 def failure_from(exc: BaseException, platform: str | None, notes: list[str]) -> AppError:
     """Erreur présentable (message, code, détail) pour n'importe quelle exception d'un téléchargement.
     Même classification dans l'interface web et dans la CLI."""
-    import yt_dlp
+    import yt_dlp.utils
 
     if isinstance(exc, AppError):
         return _annotate(exc, notes)
@@ -571,7 +573,7 @@ def failure_from(exc: BaseException, platform: str | None, notes: list[str]) -> 
 
 def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
     """Exécute la tâche jusqu'au bout (synchrone) et enregistre le résultat. Ne lève jamais."""
-    import yt_dlp
+    import yt_dlp.utils
 
     cookie_notes: list[str] = []  # cookies ignorés ou illisibles : jamais passés sous silence
     platform = None  # plateforme de la vidéo, connue dès que la tâche est lue (messages d'erreur)

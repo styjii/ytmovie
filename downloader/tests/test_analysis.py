@@ -1,3 +1,5 @@
+from typing import Any
+
 from django.test import SimpleTestCase
 
 from downloader.errors import AppError
@@ -101,8 +103,9 @@ class BuildAnalysisTests(SimpleTestCase):
         info = make_info()
         info["thumbnail"] = "https://evil.example/x.jpg"
         info["thumbnails"] = [{"url": "javascript:alert(1)"}, {"url": "http://i.ytimg.com/insecure.jpg"}]
+        thumbnails: list[dict[str, Any]] = info["thumbnails"]
         self.assertEqual(build_analysis(info, PARSED)["video"]["thumbnail"], "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg")
-        info["thumbnails"].append({"url": "https://i.ytimg.com/vi/x/hq720.jpg", "width": 1280})
+        thumbnails.append({"url": "https://i.ytimg.com/vi/x/hq720.jpg", "width": 1280})
         self.assertEqual(build_analysis(info, PARSED)["video"]["thumbnail"], "https://i.ytimg.com/vi/x/hq720.jpg")
 
     def test_vertical_video_is_labelled_by_its_short_side(self):

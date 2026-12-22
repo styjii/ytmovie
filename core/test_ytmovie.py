@@ -5,6 +5,8 @@ import tempfile
 from pathlib import Path
 from unittest import TestCase, mock
 
+from typing import Any, cast
+
 import yt_dlp
 
 from core import command, filenames, formats, tools
@@ -32,7 +34,7 @@ class FormatSelectorTests(TestCase):
 
     def _pick(self, selector, info=None):
         ydl = yt_dlp.YoutubeDL({"format": selector, "quiet": True, "no_warnings": True})
-        result = ydl.process_video_result(copy.deepcopy(info or make_info()), download=False)
+        result: Any = ydl.process_video_result(cast(Any, copy.deepcopy(info or make_info())), download=False)
         return result["requested_formats"]
 
     def test_each_profile_selects_its_own_codec_and_language(self):
@@ -102,7 +104,7 @@ class CommandTests(TestCase):
         args = DownloadCommand(
             "https://youtu.be/x", Path("/tmp/dl"), 720, "fr-FR", formats.build_subtitle_args(["fr"], ["en"]),
         ).arguments()
-        opts = yt_dlp.parse_options(["--ignore-config", *args]).ydl_opts
+        opts = cast("dict[str, Any]", yt_dlp.parse_options(["--ignore-config", *args]).ydl_opts)
         self.assertTrue(opts["noplaylist"])
         self.assertTrue(opts["writesubtitles"])
         self.assertTrue(opts["writeautomaticsub"])
@@ -146,7 +148,7 @@ class FilenameTests(TestCase):
     def test_chosen_name_keeps_the_extension_placeholder_and_escapes_percent(self):
         cmd = DownloadCommand("u", Path("/tmp/dl"), 480, filename="50% %(title)s").arguments()
         self.assertEqual(cmd[cmd.index("-o") + 1], "/tmp/dl/50%% %%(title)s.%(ext)s")
-        opts = yt_dlp.parse_options(["--ignore-config", *cmd]).ydl_opts
+        opts = cast("dict[str, Any]", yt_dlp.parse_options(["--ignore-config", *cmd]).ydl_opts)
         ydl = yt_dlp.YoutubeDL({"outtmpl": opts["outtmpl"], "quiet": True})
         self.assertEqual(ydl.prepare_filename({"id": "x", "title": "T", "ext": "mp4"}), "/tmp/dl/50% %(title)s.mp4")
 

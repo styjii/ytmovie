@@ -79,21 +79,21 @@ class FacebookUrlTests(SimpleTestCase):
     def test_pages_profiles_lists_and_photos_have_clear_messages(self):
         for url in ("https://www.facebook.com/", "https://www.facebook.com/LaPage", "https://www.facebook.com/LaPage/videos",
                     "https://www.facebook.com/watch/", "https://www.facebook.com/profile.php?id=1000123456789",
-                    f"https://www.facebook.com/reel/", "https://www.facebook.com/share/v/",
+                    "https://www.facebook.com/reel/", "https://www.facebook.com/share/v/",
                     "https://www.facebook.com/../posts/1234567890123"):
             self.assertRejected(url, "not_a_video")
         self.assertRejected("https://www.facebook.com/photo.php?fbid=1234567890", "photo_unsupported")
         self.assertRejected("https://www.facebook.com/media/set/?set=a.123", "playlist_unsupported")
 
     def test_lookalikes_redirectors_and_unsafe_urls(self):
-        self.assertRejected(f"https://l.facebook.com/l.php?u=https%3A%2F%2Fexample.com", "unsupported_host")
+        self.assertRejected("https://l.facebook.com/l.php?u=https%3A%2F%2Fexample.com", "unsupported_host")
         for url in (
             f"https://facebook.com.evil.example/watch/?v={FB_ID}",
             f"https://evilfacebook.com/watch/?v={FB_ID}",
             f"https://facebook.com@evil.example/watch/?v={FB_ID}",
             f"https://www.facebook.com:8080/watch/?v={FB_ID}",
             f"https://user:pw@www.facebook.com/watch/?v={FB_ID}",
-            f"file:///etc/passwd",
+            "file:///etc/passwd",
             f"https://www.facebook.com/watch/?v={FB_ID}\nHost: evil",
             "https://fb.watch/",
             "https://fb.watch/a/b",
@@ -122,8 +122,9 @@ class FacebookUrlTests(SimpleTestCase):
 
 class RegistryTests(SimpleTestCase):
     def test_detect(self):
-        self.assertEqual(platforms.detect("youtu.be/x").key, "youtube")
-        self.assertEqual(platforms.detect("https://m.facebook.com/x").key, "facebook")
+        youtube, facebook = platforms.detect("youtu.be/x"), platforms.detect("https://m.facebook.com/x")
+        assert youtube is not None and facebook is not None
+        self.assertEqual((youtube.key, facebook.key), ("youtube", "facebook"))
         self.assertIsNone(platforms.detect("https://evil.example/youtube.com"))
         self.assertIsNone(platforms.detect(""))
 
@@ -138,6 +139,7 @@ class RegistryTests(SimpleTestCase):
 
     def test_cookie_domain_lists_stay_in_sync_with_the_registry(self):
         spec = importlib.util.spec_from_file_location("ytmovie_cookie_agent", BASE / "agent" / "ytmovie_cookie_agent.py")
+        assert spec is not None and spec.loader is not None
         agent = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(agent)
         self.assertEqual(set(agent.KEPT), set(platforms.cookie_domains()))

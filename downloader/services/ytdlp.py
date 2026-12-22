@@ -7,7 +7,8 @@ d'y brancher des hooks de progression sans dupliquer la logique de téléchargem
 
 from __future__ import annotations
 
-from django.conf import settings
+from typing import Any
+
 
 from core.command import common_args
 from core.errors import YTMovieError
@@ -46,7 +47,7 @@ class CollectingLogger:
         self._add(msg, error=True)
 
 
-def build_ydl_opts(args: list[str], source=None) -> tuple[dict, CollectingLogger]:
+def build_ydl_opts(args: list[str], source=None) -> tuple[Any, CollectingLogger]:
     """Options de l'API yt-dlp pour une liste d'arguments de la CLI.
 
     `source` : source de cookies choisie par `services.cookies` (aucun cookie si absente)."""

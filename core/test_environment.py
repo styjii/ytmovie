@@ -70,7 +70,7 @@ class EnsureEnvironmentTests(unittest.TestCase):
         calls = mock.Mock()
         venv_py = mock.Mock(spec=Path)
         venv_py.exists.return_value = venv_exists
-        venv_py.__str__ = lambda self: str(EnsureEnvironmentTests.VENV_PY)
+        venv_py.__str__ = lambda self: str(EnsureEnvironmentTests.VENV_PY)  # pyright: ignore[reportAttributeAccessIssue]
 
         def missing(py=None):
             return list(missing_venv if py is venv_py or str(py) == str(self.VENV_PY) else missing_current)

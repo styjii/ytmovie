@@ -5,6 +5,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from typing import cast
 from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
@@ -17,7 +18,7 @@ from downloader.services import runner, waitlist
 from downloader.services.options import DownloadOptions
 
 from .fixtures import make_info
-from .helpers import PAYLOAD, LocalMediaServer, login
+from .helpers import PAYLOAD, LocalMediaServer, login, start_patches
 
 STATUS_OK = {"ffmpeg": True, "js_runtime": "node", "download_dir": "/tmp/x", "download_dir_writable": True,
              "max_concurrent_downloads": 2}
@@ -49,7 +50,8 @@ class WaitlistTestCase(TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
-        for patcher in (
+        start_patches(
+            self,
             override_settings(YTMOVIE_DIR=self.dir, YTMOVIE_MAX_CONCURRENT_DOWNLOADS=2),
             mock.patch.object(analysis_service, "extract_video_info", side_effect=info_for),
             mock.patch.object(waitlist, "system_status", return_value=STATUS_OK),
@@ -58,9 +60,7 @@ class WaitlistTestCase(TestCase):
                 runner, "_launch",
                 side_effect=lambda job: runner._active.__setitem__(str(job.id), threading.Event()),
             ),
-        ):
-            patcher.start() if hasattr(patcher, "start") else patcher.enable()
-            self.addCleanup(patcher.stop if hasattr(patcher, "stop") else patcher.disable)
+        )
         self.addCleanup(runner._active.clear)
         self.addCleanup(waitlist._scheduled.clear)
 
@@ -94,6 +94,7 @@ class WaitlistTestCase(TestCase):
     def finish(self, item_id: str, status: str = "done") -> DownloadJob:
         """Termine la tâche d'un élément comme le ferait le fil de téléchargement."""
         job = WaitingItem.objects.get(pk=item_id).job
+        assert job is not None, "l'élément n'a pas été lancé"
         runner._active.pop(str(job.id), None)
         DownloadJob.objects.filter(pk=job.pk).update(status=status)
         return job
@@ -184,7 +185,8 @@ class AddTests(WaitlistTestCase):
 
     def test_the_list_is_bounded(self):
         with mock.patch.object(waitlist, "MAX_ITEMS", 2):
-            self.add("aaaaaaaaaaa"), self.add("bbbbbbbbbbb")
+            self.add("aaaaaaaaaaa")
+            self.add("bbbbbbbbbbb")
             response = post(self.client, "/api/waitlist/", {"url": watch("ccccccccccc")})
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json()["error"]["code"], "waitlist_full")
@@ -354,7 +356,9 @@ class ScheduleTests(WaitlistTestCase):
         b, c = self.add("bbbbbbbbbbb")["id"], self.add("ccccccccccc")["id"]
         post(self.client, "/api/waitlist/start-all/")
         post(self.client, "/api/waitlist/reorder/", {"order": [c, b]})
-        job = self.finish(WaitingItem.objects.order_by("position").first().pk)
+        first = WaitingItem.objects.order_by("position").first()
+        assert first is not None
+        job = self.finish(first.pk)
         self.assertTrue(waitlist.dispatch_next())
         self.assertEqual(DownloadJob.objects.exclude(pk=job.pk).latest("created_at").video_id, "ccccccccccc")
 
@@ -398,7 +402,7 @@ class ScheduleTests(WaitlistTestCase):
         post(self.client, "/api/waitlist/start-all/")
         with mock.patch.object(waitlist, "dispatch_next", side_effect=RuntimeError("base verrouillée")), \
                 mock.patch.object(waitlist, "connections"), mock.patch.object(waitlist, "_wake") as wake:
-            waitlist._ensure_dispatcher.reset_mock()
+            cast(mock.Mock, waitlist._ensure_dispatcher).reset_mock()
             # un tour de boucle, exécuté directement
             with mock.patch.object(waitlist, "_dispatcher", None), self.assertLogs("ytmovie", "ERROR"):
                 waitlist._dispatch_loop()
@@ -486,13 +490,12 @@ class RealDownloadTests(TransactionTestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
-        for override in (
+        start_patches(
+            self,
             override_settings(YTMOVIE_DIR=self.dir, YTMOVIE_MAX_CONCURRENT_DOWNLOADS=1),
             mock.patch.object(waitlist, "system_status", return_value=STATUS_OK),
             mock.patch.object(waitlist, "POLL_SECONDS", 0.05),
-        ):
-            override.enable() if hasattr(override, "enable") else override.start()
-            self.addCleanup(override.disable if hasattr(override, "disable") else override.stop)
+        )
         self.addCleanup(runner._active.clear)
         self.addCleanup(waitlist._scheduled.clear)
         self.client = Client()

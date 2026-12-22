@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 from unittest import mock, skipUnless
 
 from django.contrib.auth import get_user_model
@@ -21,7 +22,7 @@ from downloader.models import CookieAgentToken, CookieSettings, DownloadJob
 from downloader.services import browsers, cookie_file, cookie_store, cookies, runner
 from downloader.services.options import DownloadOptions
 
-from .helpers import PAYLOAD, LocalMediaServer
+from .helpers import LocalMediaServer
 
 SECRET = "SUPERSECRETVALUE123"
 FAR = 4102444800  # 2100
@@ -37,7 +38,7 @@ def raw(text=VALID):
     return text.encode("utf-8")
 
 
-class IsolatedMixin:
+class IsolatedMixin(TestCase):
     """Dossier de données, cache et base propres à chaque test."""
 
     def setUp(self):
@@ -397,7 +398,7 @@ class CookieApiTests(IsolatedMixin, TestCase):
         self.assertEqual(r.status_code, 201)
         newer = VALID.replace("SID", "HSID")
         self.assertEqual(self.upload(newer).status_code, 201)
-        self.assertIn("HSID", cookie_store.load())
+        self.assertIn("HSID", cookie_store.load() or "")
 
     def test_invalid_uploads_are_rejected_and_save_nothing(self):
         for content, code in (("", "cookies_file_empty"), ("n'importe quoi", "cookies_file_format"),
@@ -599,7 +600,7 @@ class ImportedCookiesDownloadTests(IsolatedMixin, TransactionTestCase):
         seen = []
         real = runner.build_ydl_opts
 
-        def spy(args, source=None):
+        def spy(args, source: Any = None):
             opts, logger = real(args, source)
             seen.append((source.kind, opts.get("cookiefile"), Path(opts["cookiefile"]).read_text()))
             return opts, logger
@@ -621,11 +622,11 @@ class ImportedCookiesDownloadTests(IsolatedMixin, TransactionTestCase):
         with cookie_store.plaintext_copy() as (path, original):
             path.write_text(original + f".youtube.com\tTRUE\t/\tTRUE\t{FAR}\tVISITOR_INFO1_LIVE\tnew\n")
             cookies._write_back(path, original)
-        self.assertIn("VISITOR_INFO1_LIVE", cookie_store.load())
+        self.assertIn("VISITOR_INFO1_LIVE", cookie_store.load() or "")
         with cookie_store.plaintext_copy() as (path, original), self.assertLogs("ytmovie", "WARNING"):
             path.write_text("fichier corrompu par une panne")
             cookies._write_back(path, original)
-        self.assertIn("VISITOR_INFO1_LIVE", cookie_store.load())  # jamais écrasé par un fichier invalide
+        self.assertIn("VISITOR_INFO1_LIVE", cookie_store.load() or "")  # jamais écrasé par un fichier invalide
 
     def test_missing_env_file_still_reports_the_historical_config_error(self):
         with override_settings(YTMOVIE_COOKIES_FILE=Path("/nonexistent/cookies.txt"), YTMOVIE_COOKIES_FROM_BROWSER=""):
@@ -637,7 +638,10 @@ class ImportedCookiesDownloadTests(IsolatedMixin, TransactionTestCase):
 class YtDlpIntegrationTests(TestCase):
     def test_yt_dlp_internals_used_for_detection_still_exist(self):
         """Si une mise à jour de yt-dlp change ces fonctions internes, ce test le signale."""
-        from yt_dlp.cookies import SUPPORTED_BROWSERS, _firefox_browser_dirs, _get_chromium_based_browser_settings
+        from yt_dlp.cookies import SUPPORTED_BROWSERS
+        from yt_dlp.cookies import _firefox_browser_dirs  # pyright: ignore[reportAttributeAccessIssue]
+        from yt_dlp.cookies import _get_chromium_based_browser_settings  # pyright: ignore[reportAttributeAccessIssue]
+        # (aides internes de yt-dlp : c'est justement ce que ce test surveille)
 
         self.assertIn("firefox", SUPPORTED_BROWSERS)
         self.assertIsInstance(list(_firefox_browser_dirs()), list)

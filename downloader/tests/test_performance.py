@@ -216,9 +216,11 @@ class InfoCacheTests(TestCase):
     def test_recall_returns_an_independent_copy(self):
         info_cache.remember("youtube", "a", make_info())
         first = info_cache.recall("youtube", "a")
+        assert first is not None
         first["formats"].clear()
         first["title"] = "modifié"
         second = info_cache.recall("youtube", "a")
+        assert second is not None
         self.assertTrue(second["formats"])
         self.assertNotEqual(second["title"], "modifié")
 
@@ -266,6 +268,7 @@ class AnalysisRemembersTests(TestCase):
     def test_analysis_is_kept_for_the_download(self):
         info = self.extract()
         kept = info_cache.recall("youtube", VIDEO_ID)
+        assert kept is not None
         self.assertEqual(kept["id"], VIDEO_ID)
         self.assertEqual(len(kept["formats"]), len(info["formats"]))
 

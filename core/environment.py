@@ -19,6 +19,7 @@ import subprocess
 import sys
 import venv
 from pathlib import Path
+from typing import Any
 
 from .errors import YTMovieError
 
@@ -88,7 +89,7 @@ def missing_dependencies(py: Path | None = None) -> list[str]:
 
 
 def pip_install(py: Path) -> None:
-    quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    quiet: dict[str, Any] = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
     subprocess.run([str(py), "-m", "pip", "install", "--upgrade", "pip"], **quiet)
     if REQUIREMENTS.exists():
         cmd = [str(py), "-m", "pip", "install", "-r", str(REQUIREMENTS)]

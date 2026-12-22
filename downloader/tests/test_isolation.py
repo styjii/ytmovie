@@ -2,7 +2,6 @@
 
 import json
 import uuid
-from pathlib import Path
 from unittest import mock
 
 from django.contrib.auth import get_user_model
@@ -10,9 +9,9 @@ from django.core.cache import cache
 from django.test import Client, override_settings
 
 from downloader.models import DownloadJob, VideoAnalysis, WaitingItem
-from downloader.services import files, naming, runner, waitlist
+from downloader.services import files, naming, waitlist
 
-from .helpers import login
+from .helpers import body_of, login
 from .test_waitlist import STATUS_OK, WaitlistTestCase, post, watch
 
 User = get_user_model()
@@ -152,8 +151,8 @@ class WaitlistIsolationTests(TwoUsersCase):
         self.assertTrue(waitlist.dispatch_next())
         self.assertEqual(DownloadJob.objects.get(video_id=A).owner_id, self.user.pk)
         self.assertEqual(DownloadJob.objects.get(video_id=B).owner_id, self.bob.pk)
-        self.assertEqual(WaitingItem.objects.get(pk=a).job.owner_id, self.user.pk)
-        self.assertEqual(WaitingItem.objects.get(pk=b).job.owner_id, self.bob.pk)
+        self.assertEqual(WaitingItem.objects.get(pk=a).job_id, DownloadJob.objects.get(video_id=A).pk)
+        self.assertEqual(WaitingItem.objects.get(pk=b).job_id, DownloadJob.objects.get(video_id=B).pk)
 
     def test_the_free_places_are_shared_fairly_between_lists(self):
         for video in ("a1aaaaaaaaa", "a2aaaaaaaaa"):
@@ -257,7 +256,7 @@ class FileIsolationTests(TwoUsersCase):
         url = f"/downloads/{job.id}/files/0/"
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(b"".join(response.streaming_content), b"CONTENU-alice.mp4")
+        self.assertEqual(body_of(response), b"CONTENU-alice.mp4")
         self.assertEqual(self.bob_client.get(url).status_code, 404)
         self.assertEqual(self.bob_client.get(f"/api/downloads/{job.id}/files/0/check/").status_code, 404)
 
@@ -276,7 +275,7 @@ class FileIsolationTests(TwoUsersCase):
         (self.dir / "ancien.mp4").write_bytes(b"ANCIEN")
         job = DownloadJob.objects.create(owner=self.user, video_id=A, url=watch(A), status="done", options={},
                                          files=[{"name": "ancien.mp4", "size": 6, "kind": "video"}])
-        self.assertEqual(b"".join(self.client.get(f"/downloads/{job.id}/files/0/").streaming_content), b"ANCIEN")
+        self.assertEqual(body_of(self.client.get(f"/downloads/{job.id}/files/0/")), b"ANCIEN")
         self.assertEqual(self.bob_client.get(f"/downloads/{job.id}/files/0/").status_code, 404)
 
 
@@ -333,7 +332,8 @@ class UpgradeTests(TwoUsersCase):
         self.add_as(self.client, "ccccccccccc")
         out = StringIO()
         call_command("claim_legacy_data", "alice", stdout=out)
-        item.refresh_from_db(), job.refresh_from_db()
+        item.refresh_from_db()
+        job.refresh_from_db()
         self.assertEqual((item.owner_id, job.owner_id), (self.user.pk, self.user.pk))
         self.assertEqual(item.position, 1, "après les éléments déjà présents dans la liste d'Alice")
         self.assertEqual(self.listing_of(self.bob_client)["items"], [])

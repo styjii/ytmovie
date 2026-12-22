@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import json
 import shutil
 import subprocess
 import sys
@@ -11,9 +10,11 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import yt_dlp
+import yt_dlp.utils
 from django.core import checks
 from django.core.cache import cache
 from django.core.management import call_command
@@ -138,8 +139,8 @@ class CliDownloadTests(CliBase):
 class CliOptionsTests(CliBase):
     """Les options sont celles que l'analyse autorise, validées par le même code que le web."""
 
-    def captured_spec(self, *argv, info=None):
-        seen = {}
+    def captured_spec(self, *argv, info=None) -> tuple[int, Any, str, str]:
+        seen: dict[str, Any] = {}
 
         def fake(spec, sink, cancel=None, notes=None):
             seen["spec"] = spec
@@ -282,9 +283,9 @@ class CliCookieTests(CliBase):
     """La CLI utilise le même cookies.txt (chiffré) et la même sélection que l'interface web."""
 
     def capture_source(self, *argv, info=None, url=FB):
-        seen = {}
+        seen: dict[str, Any] = {}
 
-        def fake_opts(args, source=None):
+        def fake_opts(args, source: Any = None):
             seen["source"] = source
             seen["content"] = Path(source.file_path).read_text() if getattr(source, "file_path", None) else None
             raise AppError("stop", "arrêt voulu", 500)
@@ -502,7 +503,7 @@ class EntryPointParityTests(TestCase):
     def test_same_description_and_exit_codes_text(self):
         launcher, django = cli.build_parser(), self.django_parser()
         self.assertEqual(launcher.description, django.description)
-        self.assertIn(cli.EPILOG, launcher.epilog)
+        self.assertIn(cli.EPILOG, launcher.epilog or "")
         self.assertEqual(django.epilog, cli.EPILOG)
 
     def test_launcher_tools_are_only_in_the_launcher_help(self):

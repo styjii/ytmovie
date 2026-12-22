@@ -199,6 +199,10 @@ Toutes les pages et toutes les routes de l'API exigent un compte connecté (sauf
 
 Code : application `accounts/` (formulaires, vues, limitation d'essais, gabarits), `downloader/services/waitlist.py` et `files.py` (isolation), `config/settings.py` (sessions, e-mail, middleware).
 
+## Développement : éditeur et vérification des types
+
+Pyright (nvim, VS Code…) lit `pyrightconfig.json` et le `.venv` du projet. Pour qu'il connaisse les modèles et les vues de Django (`Model.objects`, type des champs, `request.user`), installez les stubs dans le même environnement : `pip install -r requirements-dev.txt`, puis relancez l'éditeur. Sans eux, Pyright signale des centaines de fausses erreurs sur du code qui fonctionne. `pyright` en ligne de commande, à la racine, doit afficher `0 errors`.
+
 ## Architecture
 
 ```text

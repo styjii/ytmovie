@@ -152,6 +152,11 @@ def csrf_failure(request: HttpRequest, reason: str = "") -> HttpResponse:
     return default_csrf_failure(request, reason)
 
 
+def current_user_id(request: HttpRequest) -> int:
+    """Identifiant du compte connecté (les vues qui l'appellent exigent une session ouverte)."""
+    return int(request.user.pk or 0)
+
+
 def own_job(request: HttpRequest, job_id) -> DownloadJob:
     """La tâche, si elle appartient au compte connecté ; 404 sinon (même réponse qu'une tâche inconnue)."""
     return get_object_or_404(DownloadJob, pk=job_id, owner=request.user)
@@ -277,7 +282,7 @@ def run_analysis(raw_url: object, owner_id: int | None = None) -> tuple[ParsedVi
 def analyze(request: HttpRequest) -> JsonResponse:
     """Étape 1 : valider l'URL (YouTube ou Facebook, détecté d'après l'adresse) puis lire les
     métadonnées, sans rien télécharger."""
-    parsed, data = run_analysis(read_json(request).get("url"), request.user.pk)
+    parsed, data = run_analysis(read_json(request).get("url"), current_user_id(request))
     purge_old_analyses()
     record = VideoAnalysis.objects.create(
         owner=request.user,
@@ -313,8 +318,8 @@ def check_filename(request: HttpRequest) -> JsonResponse:
     (nettoyé, raccourci), ce qui a été modifié, et refuse un nom déjà pris."""
     payload = read_json(request)
     record = _analysis_record(request, payload.get("analysis_id"))
-    stem, notes = parse_filename(record.data, payload.get("filename"), request.user.pk)
-    naming.ensure_free(stem, record.video_id, request.user.pk)
+    stem, notes = parse_filename(record.data, payload.get("filename"), current_user_id(request))
+    naming.ensure_free(stem, record.video_id, current_user_id(request))
     return JsonResponse({"filename": stem, "notes": notes})
 
 
@@ -339,8 +344,8 @@ def start_download(request: HttpRequest) -> JsonResponse:
             True,
         )
     record = _analysis_record(request, payload.get("analysis_id"))
-    options: DownloadOptions = parse_download_request(record.data, payload, request.user.pk)
-    naming.ensure_free(options.filename, record.video_id, request.user.pk)
+    options: DownloadOptions = parse_download_request(record.data, payload, current_user_id(request))
+    naming.ensure_free(options.filename, record.video_id, current_user_id(request))
     job, created = runner.create_job(record, options)
     response = JsonResponse(
         {
@@ -392,7 +397,7 @@ def download_retry(request: HttpRequest, job_id) -> JsonResponse:
 # --------------------------------------------------------------------------
 @login_required
 @require_GET
-def download_file(request: HttpRequest, job_id, index: int) -> FileResponse:
+def download_file(request: HttpRequest, job_id, index: int) -> FileResponse | HttpResponse:
     """Envoie un fichier enregistré. Le chemin vient de la base, jamais de la requête, et la tâche doit
     appartenir au compte connecté."""
     job = get_object_or_404(DownloadJob, pk=job_id, owner=request.user, status=DownloadJob.Status.DONE)

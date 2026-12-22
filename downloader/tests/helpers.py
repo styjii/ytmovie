@@ -16,7 +16,7 @@ class _Handler(BaseHTTPRequestHandler):
     payload = PAYLOAD
     content_type = "video/mp4"
 
-    def log_message(self, *args):  # silence
+    def log_message(self, format, *args):  # silence
         pass
 
     def _send_head(self, size):
@@ -81,3 +81,22 @@ def login(client, username: str = "alice"):
     user = get_user_model().objects.get_or_create(username=username, defaults={"email": f"{username}@example.org"})[0]
     client.force_login(user)
     return user
+
+
+def start_patches(case, *patchers) -> None:
+    """Démarre chaque `mock.patch` ou `override_settings` et le défait à la fin du test `case`."""
+    for patcher in patchers:
+        if hasattr(patcher, "enable"):  # override_settings
+            patcher.enable()
+            case.addCleanup(patcher.disable)
+        else:  # mock.patch
+            patcher.start()
+            case.addCleanup(patcher.stop)
+
+
+def body_of(response) -> bytes:
+    """Contenu d'une réponse de fichier (`FileResponse`, lue en flux)."""
+    from django.http import FileResponse
+
+    assert isinstance(response, FileResponse), type(response)
+    return b"".join(response.streaming_content)  # type: ignore[arg-type]

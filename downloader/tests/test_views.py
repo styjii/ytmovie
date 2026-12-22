@@ -14,7 +14,7 @@ from downloader.services import analysis as analysis_service
 from downloader.services import runner
 
 from .fixtures import make_info
-from .helpers import login
+from .helpers import body_of, login
 
 URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 STATUS_OK = {"ffmpeg": True, "js_runtime": "node", "download_dir": "/tmp/x", "download_dir_writable": True,
@@ -167,8 +167,6 @@ class ApiTests(TestCase):
         self.assertEqual(self.launch.call_count, 1)
 
     def test_concurrent_download_limit(self, _status):
-        info_by_url = {}
-
         def fake_extract(url):
             info = make_info()
             info["id"] = url[-11:]
@@ -249,7 +247,7 @@ class FileServingTests(TestCase):
     def test_file_is_served_as_attachment(self, _status):
         response = self.get(0)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(b"".join(response.streaming_content), b"VIDEO")
+        self.assertEqual(body_of(response), b"VIDEO")
         self.assertIn("attachment", response["Content-Disposition"])
         self.assertIn("Titre", response["Content-Disposition"])
 

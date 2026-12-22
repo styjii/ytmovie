@@ -1,0 +1,6 @@
+{
+  "include": ["accounts", "agent", "config", "core", "downloader", "manage.py"],
+  "exclude": ["**/__pycache__", ".venv", "data", "staticfiles"],
+  "venvPath": ".",
+  "venv": ".venv"
+}

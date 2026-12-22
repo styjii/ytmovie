@@ -16,6 +16,7 @@ from functools import wraps
 from pathlib import Path
 
 from django.conf import settings
+from django.contrib.auth.models import AbstractUser
 from django.contrib.auth.views import redirect_to_login
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, render
@@ -35,6 +36,8 @@ MULTIPART_OVERHEAD = 8192
 
 def _is_admin(request: HttpRequest) -> bool:
     user = request.user
+    if not isinstance(user, AbstractUser):  # anonyme
+        return False
     return bool(user.is_authenticated and user.is_staff and user.has_perm(PERMISSION))
 
 

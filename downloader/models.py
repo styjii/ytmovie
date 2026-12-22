@@ -1,4 +1,5 @@
 import uuid
+from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.db import models
@@ -26,6 +27,7 @@ class VideoAnalysis(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     owner = owner_field("video_analyses")
+    owner_id: int | None  # colonne de la clé étrangère (annotation de type seulement)
     platform = models.CharField(max_length=PLATFORM_MAX_LENGTH, default="youtube", db_index=True)
     video_id = models.CharField(max_length=VIDEO_ID_MAX_LENGTH, db_index=True)
     url = models.URLField(max_length=300, help_text="URL canonique transmise à yt-dlp.")
@@ -55,6 +57,7 @@ class DownloadJob(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     owner = owner_field("download_jobs")
+    owner_id: int | None
     platform = models.CharField(max_length=PLATFORM_MAX_LENGTH, default="youtube", db_index=True)
     video_id = models.CharField(max_length=VIDEO_ID_MAX_LENGTH, db_index=True)
     url = models.URLField(max_length=300)
@@ -97,6 +100,9 @@ class DownloadJob(models.Model):
         ordering = ["-created_at"]
         verbose_name = "téléchargement"
 
+    if TYPE_CHECKING:  # généré par Django à partir des `choices` ; déclaré ici pour le vérificateur de types
+        def get_status_display(self) -> str: ...
+
     def __str__(self) -> str:
         return f"{self.title or self.video_id} [{self.get_status_display()}]"
 
@@ -119,6 +125,7 @@ class WaitingItem(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     owner = owner_field("waiting_items")
+    owner_id: int | None
     position = models.PositiveIntegerField(db_index=True, help_text="Rang dans la liste de ce compte (0 = premier).")
     platform = models.CharField(max_length=PLATFORM_MAX_LENGTH, default="youtube", db_index=True)
     video_id = models.CharField(max_length=VIDEO_ID_MAX_LENGTH, db_index=True)
@@ -131,6 +138,7 @@ class WaitingItem(models.Model):
         DownloadJob, null=True, blank=True, on_delete=models.SET_NULL, related_name="waiting_items",
         help_text="Téléchargement créé au lancement ; vide tant que la vidéo attend.",
     )
+    job_id: uuid.UUID | None
     start_error = models.JSONField(
         default=dict, blank=True, help_text="Dernière raison pour laquelle le lancement a échoué (avant toute tâche)."
     )

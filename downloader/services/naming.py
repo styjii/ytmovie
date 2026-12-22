@@ -93,11 +93,12 @@ def existing_files(stem: str, owner_id: int | None = None) -> list[str]:
         ) from exc
 
 
-def ensure_free(stem: str, video_id: str, owner_id: int | None = None) -> None:
+def ensure_free(stem: str | None, video_id: str, owner_id: int | None = None) -> None:
     """Refuse un nom déjà pris, plutôt que de laisser yt-dlp « réussir » en réutilisant le fichier
     d'une autre vidéo. Un nom qui contient l'identifiant de cette vidéo est exempté : c'est
-    forcément elle, et yt-dlp reprend ses fichiers (comportement historique)."""
-    if f"[{video_id}]" in stem:
+    forcément elle, et yt-dlp reprend ses fichiers (comportement historique). Sans nom choisi (ancien
+    élément), le nom original est choisi au lancement, parmi les noms libres : rien à vérifier."""
+    if not stem or f"[{video_id}]" in stem:
         return
     found = existing_files(stem, owner_id)
     if found:

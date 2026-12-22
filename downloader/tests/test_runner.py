@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+from typing import Any
 from pathlib import Path
 from unittest import mock
 
@@ -20,7 +21,7 @@ from downloader.services import runner
 from downloader.services.options import DownloadOptions
 
 from .fixtures import make_info
-from .helpers import PAYLOAD, LocalMediaServer
+from .helpers import PAYLOAD, LocalMediaServer, body_of
 
 OPTIONS = DownloadOptions(profile="mp4", resolution="480", cap=480, audio_language=None)
 STATUS_OK = {"ffmpeg": True, "js_runtime": None, "download_dir": "", "download_dir_writable": True,
@@ -136,6 +137,7 @@ class ManagerTests(RunnerTestCase):
             DownloadJob.objects.filter(pk=job.pk).update(url=server.url("/sample.mp4"))
             retried = runner.retry_job(job)
             self.assertEqual(retried.attempts, 2)
+            current = retried
             for _ in range(200):
                 time.sleep(0.1)
                 current = DownloadJob.objects.get(pk=job.pk)
@@ -182,6 +184,7 @@ class FullJourneyTests(RunnerTestCase):
             job_id = started.json()["job"]["id"]
             # 3. suivi de la progression
             states = []
+            job: dict[str, Any] = {}
             for _ in range(300):
                 time.sleep(0.1)
                 job = call("get", f"/api/downloads/{job_id}/").json()["job"]
@@ -195,7 +198,7 @@ class FullJourneyTests(RunnerTestCase):
             link = job["files"][0]["url"]
             response = client.get(link)
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(b"".join(response.streaming_content), PAYLOAD)
+            self.assertEqual(body_of(response), PAYLOAD)
             # 5. historique
             listing = call("get", "/api/downloads/").json()["jobs"]
             self.assertEqual([j["status"] for j in listing], ["done"])
@@ -221,7 +224,7 @@ def probe_streams(path: Path) -> tuple[str, str, str]:
     from core import mediacheck
 
     info = mediacheck.probe(path)
-    return info.video_codec, info.pixel_format, info.audio_codec
+    return str(info.video_codec), str(info.pixel_format), str(info.audio_codec)
 
 
 class FacebookRunJobTests(RunnerTestCase):

@@ -139,7 +139,7 @@ def _profile(path: Path, name: str, default: bool, firefox: bool) -> Profile:
 
 
 def _chromium(key: str) -> Browser:
-    from yt_dlp.cookies import _get_chromium_based_browser_settings
+    from yt_dlp.cookies import _get_chromium_based_browser_settings  # pyright: ignore[reportAttributeAccessIssue]  (aide interne de yt-dlp, absente des stubs)
 
     browser = Browser(key)
     base = Path(_get_chromium_based_browser_settings(key)["browser_dir"])
@@ -194,7 +194,7 @@ def _firefox_names(root: Path) -> dict[str, tuple[str, bool]]:
 
 
 def _firefox() -> Browser:
-    from yt_dlp.cookies import _firefox_browser_dirs
+    from yt_dlp.cookies import _firefox_browser_dirs  # pyright: ignore[reportAttributeAccessIssue]  (aide interne de yt-dlp, absente des stubs)
 
     browser = Browser("firefox")
     seen: set[str] = set()

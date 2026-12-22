@@ -19,7 +19,7 @@ class Command(BaseCommand):
     help = cli.DESCRIPTION
     # Les vérifications système de Django ne s'appliquent pas à cette commande : `cli.run` applique
     # celles du téléchargeur (FFmpeg, configuration .env), exactement comme le lanceur.
-    requires_system_checks = []
+    requires_system_checks = []  # pyright: ignore[reportAssignmentType]  (Django accepte une liste ; le stub dit « str »)
 
     def create_parser(self, prog_name, subcommand, **kwargs):
         kwargs.setdefault("epilog", cli.EPILOG)
