@@ -1,0 +1,38 @@
+{# Champs du formulaire d'options d'une vidéo (format, résolution, audio, sous-titres, nom) : partagés par la page Télécharger et par la fenêtre d'ajout/modification de la liste d'attente. Ils sont pilotés par static/downloader/js/options-form.js. À inclure une seule fois par page (les identifiants sont uniques). #}
+<fieldset class="opt opt--format">
+  <legend>Format et codec</legend>
+  <div class="choice-grid" id="profile-choices"></div>
+</fieldset>
+
+<fieldset class="opt opt--resolution">
+  <legend>Résolution maximale</legend>
+  <div class="segmented" id="resolution-choices" role="radiogroup" aria-label="Résolution maximale"></div>
+  <p class="hint" id="resolution-hint"></p>
+</fieldset>
+
+<fieldset class="opt opt--audio" id="audio-block">
+  <legend>Langue audio</legend>
+  <select id="audio-language" aria-label="Langue audio"></select>
+  <p class="hint" id="audio-hint"></p>
+</fieldset>
+
+<fieldset class="opt opt--subs" id="subs-block">
+  <legend>Sous-titres</legend>
+  <div class="segmented" id="subs-mode" role="radiogroup" aria-label="Type de sous-titres"></div>
+  <div class="subs-panels" id="subs-panels"></div>
+</fieldset>
+
+<fieldset class="opt opt--name" id="name-block">
+  <legend>Nom du fichier</legend>
+  <div class="name-field">
+    <input id="file-name" name="file-name" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"
+           aria-label="Nom du fichier, sans extension" aria-describedby="name-count name-hint name-notes name-error">
+    <span class="name-field__ext" id="name-ext" title="Extension ajoutée automatiquement"></span>
+    <button type="button" class="mini" id="name-reset">Nom proposé</button>
+  </div>
+  <p class="hint name-meta"><span id="name-count"></span><span id="name-hint">Modifiez-le pour raccourcir ou simplifier le nom. L'extension est ajoutée automatiquement, selon le format choisi.</span></p>
+  <ul class="name-notes" id="name-notes" hidden></ul>
+  <div class="field-error error-box" id="name-error" role="alert" hidden></div>
+</fieldset>
+
+<div class="notice notice--error error-box opt--wide" id="form-error" role="alert" hidden></div>

@@ -38,20 +38,34 @@ class TemplateScriptContractTests(SimpleTestCase):
         missing = wanted - self.ids("base.html", "_topbar.html", "waitlist.html")
         self.assertFalse(missing, f"Éléments utilisés par waitlist.js et absents de waitlist.html : {sorted(missing)}")
 
+    def test_options_form_js_ids_exist_in_the_shared_fields(self):
+        """Le formulaire d'options (options-form.js) est piloté par les champs partagés `_options_fields.html`."""
+        wanted = set(re.findall(r'\bq\("#([\w-]+)"\)', read(JS / "options-form.js")))
+        self.assertTrue(wanted, "aucun identifiant trouvé : le motif de recherche ne correspond plus au code")
+        missing = wanted - self.ids("_options_fields.html")
+        self.assertFalse(missing, f"Éléments utilisés par options-form.js et absents de _options_fields.html : {sorted(missing)}")
+
+    def test_both_pages_include_the_shared_fields_and_define_their_form_root(self):
+        for page in ("index.html", "waitlist.html"):
+            source = read(TEMPLATES / page)
+            self.assertIn('{% include "downloader/_options_fields.html" %}', source, page)
+            self.assertIn('id="options-form"', source, page)
+            self.assertNotIn('id="profile-choices"', source, f"{page} ne doit pas dupliquer les champs partagés")
+
     def test_main_js_waitlist_button_exists(self):
         self.assertIn("waitlist-btn", self.ids("index.html"))
 
     def test_icons_used_exist_in_sprite(self):
         sprite = set(re.findall(r'<symbol id="i-([\w-]+)"', read(TEMPLATES / "base.html")))
         used: set[str] = set()
-        for name in ("main.js", "cookies.js", "dom.js", "waitlist.js"):
+        for name in ("main.js", "cookies.js", "dom.js", "waitlist.js", "options-form.js"):
             source = read(JS / name)
             for args in re.findall(r"\bicon\(([^)]*)\)", source):
                 # Valeurs passées à icon() : premier argument ou branches d'un ternaire (pas les comparaisons).
                 used.update(re.findall(r'(?:^|[?:])\s*"([\w-]+)"', args))
             for body in re.findall(r"(?:PILL_ICONS|TOAST_ICONS)\s*=\s*\{([^}]*)\}", source):
                 used.update(re.findall(r':\s*"([\w-]+)"', body))
-        for name in ("base.html", "_topbar.html", "index.html", "cookies.html", "waitlist.html"):
+        for name in ("base.html", "_topbar.html", "index.html", "cookies.html", "waitlist.html", "_options_fields.html"):
             used.update(re.findall(r'href="#i-([\w-]+)"', read(TEMPLATES / name)))
         used.discard("")
         self.assertFalse(used - sprite, f"Icônes absentes du sprite : {sorted(used - sprite)}")

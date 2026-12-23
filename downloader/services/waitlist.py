@@ -92,6 +92,27 @@ def summarize(data: dict[str, Any], options: DownloadOptions) -> dict[str, Any]:
     }
 
 
+def storable_analysis(data: dict[str, Any]) -> dict[str, Any]:
+    """L'analyse telle qu'on la garde avec l'élément : sans ce qui se recalcule à chaque lecture (nom proposé,
+    qui dépend des fichiers présents) ni l'identifiant temporaire de l'analyse."""
+    return {key: value for key, value in data.items() if key not in ("filename", "analysis_id")}
+
+
+def current_choice(item: WaitingItem) -> dict[str, Any]:
+    """Les choix actuels d'un élément, au format de `POST /api/downloads/` (ce que le formulaire préremplit)."""
+    options = item.options or {}
+    return {
+        "profile": options.get("profile"),
+        "resolution": options.get("resolution"),
+        "audio_language": options.get("audio_language"),
+        "subtitles": {
+            "manual": list(options.get("manual_subtitles") or []),
+            "automatic": list(options.get("auto_subtitles") or []),
+        },
+        "filename": options.get("filename"),
+    }
+
+
 # --------------------------------------------------------------------------
 # Nom de fichier : jamais deux éléments en attente pour le même fichier
 # --------------------------------------------------------------------------
@@ -168,7 +189,72 @@ def add_item(
             video=data["video"],
             options=options.to_json(),
             summary=summarize(data, options),
+            analysis=storable_analysis(data),
         )
+    return item, options
+
+
+# --------------------------------------------------------------------------
+# Modifier les options d'un élément qui attend encore
+# --------------------------------------------------------------------------
+def get_item(item_id: Any, owner_id: int) -> WaitingItem:
+    """L'élément de ce compte (404 s'il n'existe pas ou appartient à un autre compte)."""
+    return _get(item_id, owner_id)
+
+
+def ensure_editable(item: WaitingItem) -> None:
+    """Les réglages ne se modifient que tant que le téléchargement n'est pas lancé : ensuite, ils sont ceux de la tâche."""
+    if item.job_id is not None:
+        raise AppError(
+            "item_started",
+            "Le téléchargement de cette vidéo est déjà lancé : ses réglages ne peuvent plus être modifiés.",
+            409,
+        )
+
+
+def remember_analysis(item_id: Any, owner_id: int, data: dict[str, Any]) -> WaitingItem:
+    """Garde l'analyse d'un élément ajouté avant que les analyses soient conservées (relue sur le site)."""
+    with _lock:
+        item = _get(item_id, owner_id)
+        if item.analysis is None and item.job_id is None:
+            item.analysis = storable_analysis(data)
+            item.save(update_fields=["analysis"])
+    return item
+
+
+def update_item(item_id: Any, owner_id: int, payload: dict[str, Any]) -> tuple[WaitingItem, DownloadOptions]:
+    """Enregistre de nouveaux choix pour un élément qui attend : validés contre l'analyse de la vidéo comme à
+    l'ajout (aucune option que la vidéo ne propose pas, même règles de nom), puis appliqués au téléchargement
+    futur (`start_item` relit les options en base au lancement). Sans `filename`, le nom actuel est gardé."""
+    with _lock:
+        item = _get(item_id, owner_id)
+        ensure_editable(item)
+        if not item.analysis:
+            raise AppError(
+                "analysis_missing",
+                "Les choix proposés pour cette vidéo ne sont pas chargés : rouvrez la fenêtre de modification.",
+                409,
+                True,
+            )
+        choice = dict(payload)
+        if "filename" not in choice:
+            choice["filename"] = (item.options or {}).get("filename")
+        options = parse_download_request(item.analysis, choice, owner_id)
+        stem = options.filename
+        if stem is None:  # `parse_download_request` choisit toujours un nom ; le type, lui, admet None
+            raise AppError("invalid_filename", "Le nom de fichier est manquant.", 400)
+        others = WaitingItem.objects.filter(owner_id=owner_id, job__isnull=True).exclude(pk=item.pk)
+        if _key(stem) in {_key(s) for s in ((i.options or {}).get("filename") for i in others) if s}:
+            raise AppError(
+                "file_exists",
+                "Un autre élément de la liste d'attente utilise déjà ce nom de fichier. Choisissez un autre nom.",
+                409,
+            )
+        naming.ensure_free(stem, item.video_id, owner_id)
+        item.options = options.to_json()
+        item.summary = summarize(item.analysis, options)
+        item.start_error = {}  # l'ancienne raison d'échec concernait d'anciens réglages
+        item.save(update_fields=["options", "summary", "start_error"])
     return item, options
 
 

@@ -134,6 +134,11 @@ class WaitingItem(models.Model):
     video = models.JSONField(default=dict, help_text="Fiche de la vidéo au moment de l'ajout.")
     options = models.JSONField(default=dict, help_text="Options validées (DownloadOptions).")
     summary = models.JSONField(default=dict, blank=True, help_text="Résumé lisible des options, pour l'affichage.")
+    analysis = models.JSONField(
+        null=True, blank=True,
+        help_text="Analyse de la vidéo à l'ajout (formats, langues, sous-titres proposés) : elle sert à valider et à "
+        "modifier les options. Vide pour les éléments ajoutés avant cette fonction : relue à la première modification.",
+    )
     job = models.ForeignKey(
         DownloadJob, null=True, blank=True, on_delete=models.SET_NULL, related_name="waiting_items",
         help_text="Téléchargement créé au lancement ; vide tant que la vidéo attend.",

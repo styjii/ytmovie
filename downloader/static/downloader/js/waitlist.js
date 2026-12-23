@@ -3,6 +3,7 @@ import { $, clear, confirmDialog, describeError, fillError, h, icon, toast } fro
 import { downloadFile } from "./files.js";
 import { formatBytes, formatDate, formatDuration, formatEta, formatViews, languageName } from "./format.js";
 import { DOWNLOAD_PHASES, POST_INFO, isPostProcessing, listLabel, nextDelay, uiState } from "./jobs.js";
+import { NAME_ERRORS, createOptionsForm } from "./options-form.js";
 import { initTheme } from "./theme.js";
 import { counts, isBusy, kindOf, moveTo, sameOrder, shiftId, splitItems, summaryText, waitingLabel } from "./waitlist-logic.js";
 
@@ -13,14 +14,21 @@ const state = {
 };
 
 const el = {
-  form: $("#wl-form"), url: $("#wl-url"), addBtn: $("#wl-add-btn"), urlError: $("#wl-url-error"),
+  form: $("#wl-form"), url: $("#wl-url"), addBtn: $("#wl-add-btn"), quickBtn: $("#wl-quick-btn"), urlError: $("#wl-url-error"),
   adding: $("#wl-adding"), addingText: $("#wl-adding-text"),
   notice: $("#wl-notice"), listError: $("#wl-list-error"), initial: $("#wl-initial"),
   toolbar: $("#wl-toolbar"), summary: $("#wl-summary"), startAll: $("#wl-start-all"), startAllLabel: $("#wl-start-all-label"),
   stop: $("#wl-stop"), clear: $("#wl-clear"), empty: $("#wl-empty"),
   queueSection: $("#wl-queue-section"), queue: $("#wl-queue"), queueCount: $("#wl-queue-count"),
   launchedSection: $("#wl-launched-section"), launched: $("#wl-launched"), launchedCount: $("#wl-launched-count"),
+  optDialog: $("#wl-options-dialog"), optTitle: $("#wl-options-title"), optVideo: $("#wl-options-video"),
+  optForm: $("#options-form"), optSummary: $("#wl-options-summary"), optCancel: $("#wl-options-cancel"),
+  optSave: $("#wl-options-save"), optSaveLabel: $("#wl-options-save-label"),
 };
+
+// Le formulaire d'options (format, résolution, audio, sous-titres, nom) est celui de la page Télécharger :
+// il sert ici à ajouter une vidéo avec ses options et à modifier celles d'une vidéo déjà dans la liste.
+const optionsForm = createOptionsForm(el.optForm, { summary: el.optSummary });
 
 const show = (node, visible = true) => { node.hidden = !visible; };
 const setBusy = (btn, busy) => { btn.setAttribute("aria-busy", String(busy)); btn.disabled = busy; };
@@ -77,7 +85,9 @@ async function refresh() {
 
 // Une modification : la réponse (la liste complète) remplace l'affichage ; en cas d'échec, l'erreur est
 // montrée (jamais muette) et la liste relue pour revenir à la réalité du serveur.
-async function mutate(call, { id = null, onSuccess = null } = {}) {
+// `perform` laisse l'erreur remonter (la fenêtre d'options la montre dans son formulaire) ; `mutate` l'affiche
+// sur la ligne et dans un message.
+async function perform(call, { id = null } = {}) {
   const ticket = nextTicket();
   state.pending += 1;
   if (id) { state.busy.add(id); state.errors.delete(id); patchById(id); }
@@ -85,17 +95,26 @@ async function mutate(call, { id = null, onSuccess = null } = {}) {
     const payload = await call();
     state.pending -= 1;
     apply(payload, ticket, { force: true });
-    if (onSuccess) onSuccess(payload);
     return payload;
   } catch (error) {
     state.pending -= 1;
-    if (id) state.errors.set(id, describeError(error));
-    toast(error.message || "L'opération a échoué.", "error");
-    return null;
+    throw error;
   } finally {
     if (id) { state.busy.delete(id); patchById(id); }
     refresh();
     scheduleSync();
+  }
+}
+
+async function mutate(call, { id = null, onSuccess = null } = {}) {
+  try {
+    const payload = await perform(call, { id });
+    if (onSuccess) onSuccess(payload);
+    return payload;
+  } catch (error) {
+    if (id) state.errors.set(id, describeError(error));
+    toast(error.message || "L'opération a échoué.", "error");
+    return null;
   }
 }
 
@@ -126,29 +145,116 @@ function showUrlError(error) {
   el.url.setAttribute("aria-invalid", error ? "true" : "false");
 }
 
-async function addVideo(event) {
-  event.preventDefault();
+// Les deux boutons d'ajout partagent la saisie de l'adresse et l'indicateur d'attente.
+async function withUrl(work) {
   const value = el.url.value.trim();
   if (!value) { showUrlError("Collez l'URL d'une vidéo YouTube ou Facebook."); el.url.focus(); return; }
   showUrlError("");
-  setBusy(el.addBtn, true);
+  setBusy(el.addBtn, true); setBusy(el.quickBtn, true);
   show(el.adding, true);
   const timer = setTimeout(() => { el.addingText.textContent = "Le site met du temps à répondre, patientez..."; }, 8000);
   try {
-    const data = await api.waitlistAdd({ url: value });
-    (data.filename_notes || []).forEach((note) => toast(note.message, "info", 10000));
-    toast(`« ${data.item.video.title} » a été ajoutée à la liste (${plural(data.count, "vidéo", "vidéos")}).`, "success");
-    el.url.value = "";
-    await refresh();
-    scheduleSync();
+    await work(value);
   } catch (error) {
     showUrlError(describeError(error, "La vidéo n'a pas pu être ajoutée."));
   } finally {
     clearTimeout(timer);
     el.addingText.textContent = "Lecture des informations de la vidéo...";
     show(el.adding, false);
-    setBusy(el.addBtn, false);
+    setBusy(el.addBtn, false); setBusy(el.quickBtn, false);
+  }
+}
+
+const added = async (data) => {
+  (data.filename_notes || []).forEach((note) => toast(note.message, "info", 10000));
+  toast(`« ${data.item.video.title} » a été ajoutée à la liste (${plural(data.count, "vidéo", "vidéos")}).`, "success");
+  await refresh();
+  scheduleSync();
+};
+
+// Ajout rapide : réglages par défaut de la page Télécharger, sans formulaire.
+function quickAdd() {
+  return withUrl(async (value) => {
+    await added(await api.waitlistAdd({ url: value }));
+    el.url.value = "";
     el.url.focus();
+  });
+}
+
+// Ajout avec options : la vidéo est analysée, puis le formulaire d'options s'ouvre avant l'enregistrement.
+function configureAndAdd(event) {
+  event.preventDefault();
+  return withUrl(async (value) => {
+    const analysis = await api.analyze(value);
+    openOptions({ mode: "add", analysis, video: analysis.video, analysisId: analysis.analysis_id });
+  });
+}
+
+// ---------------------------------------------------------------- fenêtre d'options (ajout et modification)
+const dialogState = { mode: null, itemId: null, analysisId: null, busy: false };
+
+function openOptions({ mode, analysis, values = null, video, itemId = null, analysisId = null }) {
+  Object.assign(dialogState, { mode, itemId, analysisId, busy: false });
+  el.optTitle.textContent = mode === "edit" ? "Modifier les réglages" : "Choisir les options";
+  el.optVideo.textContent = [video.title, video.channel].filter(Boolean).join(" · ");
+  el.optSaveLabel.textContent = mode === "edit" ? "Enregistrer les modifications" : "Ajouter à la liste";
+  optionsForm.load(analysis, values);
+  el.optDialog.showModal();
+  el.optDialog.scrollTop = 0;
+}
+
+function closeOptions() {
+  if (el.optDialog.open) el.optDialog.close();
+  dialogState.mode = null;
+}
+
+async function submitOptions(event) {
+  event.preventDefault();
+  if (dialogState.busy || !dialogState.mode) return;
+  dialogState.busy = true;
+  setBusy(el.optSave, true);
+  optionsForm.hideError();
+  const { mode, itemId, analysisId } = dialogState;
+  try {
+    if (mode === "add") {
+      const data = await api.waitlistAdd({ analysis_id: analysisId, ...optionsForm.values() });
+      closeOptions();
+      el.url.value = "";
+      await added(data);
+    } else {
+      const payload = await perform(() => api.waitlistUpdate(itemId, optionsForm.values()), { id: itemId });
+      (payload.filename_notes || []).forEach((note) => toast(note.message, "info", 10000));
+      const item = state.items.find((i) => i.id === itemId);
+      closeOptions();
+      toast(`Réglages de « ${item ? item.video.title : "la vidéo"} » enregistrés : ils s'appliqueront au téléchargement.`, "success");
+    }
+  } catch (error) {
+    if (NAME_ERRORS.has(error.code)) optionsForm.showNameError(describeError(error));
+    else if (["analysis_expired", "item_started", "not_found"].includes(error.code)) {
+      // Plus rien à enregistrer ici : l'analyse a expiré, ou la vidéo a été lancée ou retirée entre-temps.
+      closeOptions();
+      if (mode === "add") showUrlError(describeError(error));
+      else toast(error.message, "error");
+      refresh();
+    } else optionsForm.showError(describeError(error, mode === "add" ? "La vidéo n'a pas pu être ajoutée." : "Les modifications n'ont pas pu être enregistrées."));
+  } finally {
+    dialogState.busy = false;
+    setBusy(el.optSave, false);
+  }
+}
+
+// « Modifier » : charge l'analyse et les choix actuels de la vidéo, puis ouvre le formulaire prérempli.
+async function editItem(item) {
+  state.busy.add(item.id); state.errors.delete(item.id); patchById(item.id);
+  try {
+    const data = await api.waitlistItem(item.id);
+    openOptions({ mode: "edit", analysis: data.analysis, values: data.values, video: data.item.video, itemId: item.id });
+  } catch (error) {
+    state.errors.set(item.id, describeError(error));
+    toast(error.message || "Impossible de charger les réglages de cette vidéo.", "error");
+    refresh();
+  } finally {
+    state.busy.delete(item.id); patchById(item.id);
   }
 }
 
@@ -440,6 +546,7 @@ function patchActions(row, item, kind, index, total) {
     content = [
       textButton(kind === "scheduled" ? "Télécharger maintenant" : "Télécharger", "download", "btn--primary", () => startOne(item), busy),
       h("div", { class: "wl-actions__row" },
+        iconButton(`Modifier les réglages de « ${name} »`, "edit", () => editItem(item), busy),
         iconButton(`Monter « ${name} »`, "arrow-up", () => shift(item, -1), busy || index === 0),
         iconButton(`Descendre « ${name} »`, "arrow-down", () => shift(item, 1), busy || index === total - 1),
         remove("Retirer de la liste")),
@@ -525,7 +632,12 @@ window.addEventListener("error", (event) => {
 window.addEventListener("unhandledrejection", (event) => reportClientError(event.reason));
 
 initTheme();
-el.form.addEventListener("submit", addVideo);
+el.form.addEventListener("submit", configureAndAdd);
+el.quickBtn.addEventListener("click", quickAdd);
+el.optForm.addEventListener("submit", submitOptions);
+el.optCancel.addEventListener("click", closeOptions);
+el.optDialog.addEventListener("click", (event) => { if (event.target === el.optDialog) closeOptions(); });
+el.optDialog.addEventListener("close", () => { dialogState.mode = null; });
 el.url.addEventListener("input", () => showUrlError(""));
 el.startAll.addEventListener("click", startAll);
 el.stop.addEventListener("click", stopScheduling);

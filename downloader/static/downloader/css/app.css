@@ -421,6 +421,10 @@ p.notice, p.notice--warn { font-size: .93rem; }
 /* ---------- 14. Dialogue ---------- */
 .dialog { border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); color: var(--text); padding: 0; width: min(32rem, calc(100% - 2rem)); max-height: calc(100dvh - 2rem); box-shadow: 0 30px 70px -20px rgba(0, 0, 0, .6); overflow: auto; }
 .dialog::backdrop { background: var(--scrim); }
+.dialog--wide { width: min(60rem, calc(100% - 2rem)); }
+/* Le formulaire d'options dans une fenêtre : la barre d'actions reste visible en bas pendant le défilement. */
+.dialog .options { padding-top: 1.25rem; }
+.dialog .confirm-bar { z-index: 2; bottom: -1.5rem; position: sticky; margin: 0 -1.5rem -1.5rem; padding: 1rem 1.5rem; background: var(--surface); }
 .dialog[open] { animation: dialog-in .24s var(--ease) both; }
 .dialog[open]::backdrop { animation: fade .24s ease both; }
 @keyframes dialog-in { from { opacity: 0; transform: translateY(14px) scale(.98); } to { opacity: 1; transform: none; } }
@@ -516,7 +520,7 @@ details > summary { padding: .25rem 0; }
 .wl-files { margin-top: .1rem; }
 .wl-actions { grid-area: actions; display: grid; gap: .45rem; justify-items: stretch; min-width: 0; }
 .wl-actions .btn { width: 100%; min-height: 2.5rem; padding: .45rem .9rem; }
-.wl-actions__row { display: flex; gap: .4rem; justify-content: flex-end; }
+.wl-actions__row { display: flex; flex-wrap: wrap; gap: .4rem; justify-content: flex-end; }
 .icon-btn { display: inline-grid; place-items: center; width: 2.5rem; height: 2.5rem; padding: 0; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2); color: var(--text); cursor: pointer; transition: background-color .2s ease, border-color .2s ease, opacity .2s ease, transform .12s ease; }
 .icon-btn:disabled { opacity: .4; cursor: not-allowed; }
 .icon-btn:active:not(:disabled), .mini:active:not(:disabled) { transform: scale(.95); }
@@ -638,6 +642,7 @@ details > summary { padding: .25rem 0; }
   .dialog[open] { animation-name: sheet-in; }
   .dialog__body { padding: 1.25rem 1.25rem calc(1.25rem + env(safe-area-inset-bottom)); }
   .dialog__actions { flex-direction: column-reverse; } .dialog__actions .btn { width: 100%; }
+  .dialog .confirm-bar { bottom: -1.25rem; margin: 0 -1.25rem -1.25rem; padding: .85rem 1.25rem calc(.85rem + env(safe-area-inset-bottom)); border: 0; border-top: 1px solid var(--border); border-radius: 0; box-shadow: none; background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
   .toasts { left: max(.75rem, env(safe-area-inset-left)); right: max(.75rem, env(safe-area-inset-right)); width: auto; }
 }
 @keyframes sheet-in { from { transform: translateY(100%); } to { transform: none; } }

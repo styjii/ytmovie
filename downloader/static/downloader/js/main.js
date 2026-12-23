@@ -1,17 +1,12 @@
-import { api, ApiError } from "./api.js";
-import { $, clear, describeError, fillError, h, icon, toast } from "./dom.js";
+import { api } from "./api.js";
+import { $, clear, describeError, fillError, h, icon, listNotes, toast } from "./dom.js";
 import { downloadFile as fetchFile } from "./files.js";
 import { fit, measure, unitLabel } from "./filename.js";
-import { formatBytes, formatDate, formatDuration, formatEta, formatViews, languageName } from "./format.js";
+import { formatBytes, formatDate, formatDuration, formatEta, formatViews } from "./format.js";
 import { DOWNLOAD_PHASES, JobStore, POST_INFO, formatClock, isPostProcessing, listDue, listLabel, nextDelay, pillLabel, uiState } from "./jobs.js";
+import { NAME_ERRORS, createOptionsForm } from "./options-form.js";
 import { initTheme } from "./theme.js";
 
-const PROFILE_NOTES = {
-  mp4: "Lisible presque partout",
-  webm: "Lecteurs récents",
-  mkv: "Meilleure compression, lecteurs récents",
-  auto: "Le meilleur format que yt-dlp trouve",
-};
 const PHASES = {
   starting: "Préparation", video: "Téléchargement de la vidéo", audio: "Téléchargement de l'audio",
   media: "Téléchargement", subtitles: "Téléchargement des sous-titres", processing: "Finalisation du fichier", merging: "Fusion de la vidéo et de l'audio",
@@ -22,18 +17,12 @@ const END_LABELS = { done: "Téléchargement terminé", failed: "Téléchargemen
 const PILL_ICONS = { pending: "clock", done: "check", failed: "alert", cancelled: "ban" };
 // Étapes affichées : 0 préparation, 1 téléchargement, 2 finalisation.
 const STEP_OF = { starting: 0, video: 1, audio: 1, media: 1, subtitles: 1, processing: 2, merging: 2, extracting_audio: 2, recoding: 2, converting: 2 };
-const SUB_MODES = [
-  { key: "none", label: "Aucun" }, { key: "manual", label: "Manuels" },
-  { key: "auto", label: "Automatiques" }, { key: "both", label: "Manuels et automatiques" },
-];
-
+// `analysis` : l'analyse affichée ; ses choix (format, résolution, audio, sous-titres, nom) vivent dans `form`.
+// `nameLimit` et `nameUnit` ne servent qu'au champ « renommer et réessayer » d'une tâche échouée.
 const state = {
-  analysis: null, profile: null, resolution: null, audio: "", subsMode: "none",
-  manual: new Set(), auto: new Set(), job: null, poll: null, pollStopped: null, listDirty: true, lastListAt: null, phaseSince: null, system: null,
-  nameLimit: null, nameUnit: "bytes", checkedName: null, platforms: [], step: null,
+  analysis: null, job: null, poll: null, pollStopped: null, listDirty: true, lastListAt: null, phaseSince: null, system: null,
+  nameLimit: null, nameUnit: "bytes", platforms: [], step: null,
 };
-// Erreurs qui concernent le nom du fichier : affichées sous le champ, qui reprend le focus.
-const NAME_ERRORS = new Set(["invalid_filename", "file_exists", "filename_too_long", "filename_invalid"]);
 
 // Registre unique des tâches : la liste, la carte ouverte et le suivi y puisent.
 const store = new JobStore();
@@ -44,10 +33,7 @@ const el = {
   loading: $("#analysis-loading"), loadingText: $("#loading-text"), analysis: $("#analysis"),
   thumb: $("#video-thumb"), duration: $("#video-duration"), title: $("#video-title"),
   meta: $("#video-meta"), chips: $("#video-chips"),
-  options: $("#options-form"), profiles: $("#profile-choices"), resolutions: $("#resolution-choices"),
-  resolutionHint: $("#resolution-hint"), audioBlock: $("#audio-block"), audio: $("#audio-language"),
-  audioHint: $("#audio-hint"), subsMode: $("#subs-mode"), subsPanels: $("#subs-panels"),
-  subsBlock: $("#subs-block"), summary: $("#summary"), resetBtn: $("#reset-btn"), reviewBtn: $("#review-btn"), waitBtn: $("#waitlist-btn"),
+  options: $("#options-form"), summary: $("#summary"), resetBtn: $("#reset-btn"), reviewBtn: $("#review-btn"), waitBtn: $("#waitlist-btn"),
   job: $("#job"), jobThumb: $("#job-thumb"), jobTitle: $("#job-title"), jobSub: $("#job-sub"),
   jobPill: $("#job-pill"), pillIcon: $("#job-pill-icon"), pillText: $("#job-pill-text"), steps: $("#job-steps"), metrics: $("#job-metrics"),
   progress: $("#progress"), progressFill: $("#progress-fill"), post: $("#job-post"), postTitle: $("#post-title"), postDetail: $("#post-detail"), postElapsed: $("#post-elapsed"), phase: $("#job-phase"), percent: $("#job-percent"),
@@ -56,11 +42,12 @@ const el = {
   recent: $("#recent"), recentList: $("#recent-list"),
   dialog: $("#confirm-dialog"), confirmVideo: $("#confirm-video"), recap: $("#confirm-recap"), confirmDest: $("#confirm-dest"),
   confirmNotes: $("#confirm-notes"),
-  name: $("#file-name"), nameExt: $("#name-ext"), nameCount: $("#name-count"), nameNotes: $("#name-notes"),
-  nameError: $("#name-error"), nameReset: $("#name-reset"), formError: $("#form-error"),
   jobAlert: $("#job-alert"), jobWarnings: $("#job-warnings"), rename: $("#job-rename"), renameInput: $("#rename-input"),
   renameCount: $("#rename-count"), renameBtn: $("#rename-btn"),
 };
+
+// Le formulaire d'options (format, résolution, audio, sous-titres, nom) est partagé avec la liste d'attente.
+const form = createOptionsForm(el.options, { summary: el.summary });
 
 const show = (node, visible = true) => { node.hidden = !visible; };
 // Miniature indisponible (hors ligne, bloquée) : on garde le cadre sans icône d'image cassée.
@@ -70,9 +57,6 @@ document.addEventListener("error", (event) => {
 document.addEventListener("load", (event) => {
   if (event.target instanceof HTMLImageElement) event.target.style.visibility = "";
 }, true);
-const profileOf = () => state.analysis.profiles.find((p) => p.key === state.profile);
-const resolutionOf = () => profileOf().resolutions.find((r) => r.value === state.resolution);
-const langLabel = (code) => languageName(code);
 const setBusy = (btn, busy) => { btn.setAttribute("aria-busy", String(busy)); btn.disabled = busy; };
 
 // ---------------------------------------------------------------- système
@@ -136,8 +120,6 @@ function updatePlatformHint() {
     : `${found.label} détecté.`;
 }
 
-const platformLabel = () => state.analysis?.platform?.label || "la plateforme";
-
 // ---------------------------------------------------------------- analyse
 function showUrlError(error) {
   if (error) fillError(el.urlError, typeof error === "string" ? { message: error } : error);
@@ -194,233 +176,29 @@ function renderAnalysis(data) {
   chips.filter(Boolean).forEach((c) => el.chips.append(h("li", { text: c })));
   listNotes(el.platformNotes, data.notes || []);
 
-  state.profile = data.default_profile;
-  state.resolution = null;
-  state.audio = data.default_audio_language || "";
-  state.manual = new Set(data.subtitles.default_manual);
-  state.auto = new Set();
-  state.subsMode = state.manual.size ? "manual" : "none";
-  buildProfiles(); buildResolutions(); buildAudio(); buildSubs(); updateSummary();
-  initName(data.filename);
+  form.load(data);
 }
-
-// ---------------------------------------------------------------- options
-function buildProfiles() {
-  clear(el.profiles);
-  state.analysis.profiles.forEach((p) => {
-    const input = h("input", { type: "radio", name: "profile", value: p.key, checked: p.key === state.profile,
-      onchange: () => { state.profile = p.key; buildResolutions(); updateSummary(); updateNameExt(); } });
-    el.profiles.append(h("label", { class: "choice" }, input,
-      h("span", { class: "choice__title", text: p.label }),
-      h("span", { class: "choice__note", text: `${PROFILE_NOTES[p.key] || ""}${PROFILE_NOTES[p.key] ? ". " : ""}Jusqu'à ${p.resolutions[p.resolutions.length - 1].label}` })));
-  });
-}
-
-function buildResolutions() {
-  const prof = profileOf();
-  const values = prof.resolutions.map((r) => r.value);
-  if (!values.includes(state.resolution)) {
-    const previous = Number(state.resolution);
-    const below = prof.resolutions.filter((r) => Number(r.value) <= previous);
-    state.resolution = previous && below.length ? below[below.length - 1].value : prof.default_resolution;
-  }
-  clear(el.resolutions);
-  prof.resolutions.forEach((r) => {
-    const extra = [r.fps && r.fps >= 50 ? `${r.fps} i/s` : "", r.size ? `≈ ${formatBytes(r.size)}` : ""].filter(Boolean).join("  ");
-    el.resolutions.append(h("label", { class: "seg" },
-      h("input", { type: "radio", name: "resolution", value: r.value, checked: r.value === state.resolution,
-        onchange: () => { state.resolution = r.value; updateSummary(); } }),
-      h("span", {}, r.label, extra ? h("small", { text: extra }) : null)));
-  });
-  el.resolutionHint.textContent = `Seules les résolutions disponibles avec ${prof.label} sont proposées. La vidéo est téléchargée dans la meilleure qualité qui ne dépasse pas ce plafond.`;
-}
-
-function buildAudio() {
-  const langs = state.analysis.audio_languages;
-  clear(el.audio);
-  show(el.audio, langs.length > 1);
-  if (langs.length > 1) {
-    el.audio.append(h("option", { value: "", text: `Automatique (piste par défaut de ${platformLabel()})` }));
-    langs.forEach((code) => el.audio.append(h("option", { value: code, text: `${langLabel(code)} (${code})` })));
-    el.audio.value = state.audio;
-    el.audio.onchange = () => { state.audio = el.audio.value; updateSummary(); };
-    el.audioHint.textContent = state.audio ? "Le français est choisi en priorité quand il existe." : "Aucune piste française : la piste par défaut sera utilisée.";
-  } else if (langs.length === 1) {
-    el.audioHint.textContent = `Une seule piste audio : ${langLabel(langs[0])}.`;
-  } else {
-    el.audioHint.textContent = `${platformLabel()} n'indique pas la langue de l'audio : la meilleure piste est utilisée automatiquement.`;
-  }
-}
-
-function buildSubs() {
-  const { manual, automatic } = state.analysis.subtitles;
-  clear(el.subsMode);
-  SUB_MODES.forEach((m) => {
-    const available = m.key === "none" || (m.key === "manual" && manual.length) || (m.key === "auto" && automatic.length)
-      || (m.key === "both" && manual.length && automatic.length);
-    el.subsMode.append(h("label", { class: "seg", title: available ? "" : "Indisponible pour cette vidéo" },
-      h("input", { type: "radio", name: "subs-mode", value: m.key, checked: m.key === state.subsMode, disabled: !available,
-        onchange: () => { state.subsMode = m.key; buildSubPanels(); updateSummary(); } }),
-      h("span", { text: m.label })));
-  });
-  buildSubPanels();
-}
-
-function subPanel(title, entries, selected) {
-  const count = h("span", { class: "sub-panel__count" });
-  const list = h("ul", { class: "sub-panel__list" });
-  const rows = entries.map((entry) => {
-    const label = languageName(entry.code, entry.name);
-    const box = h("input", { type: "checkbox", value: entry.code, checked: selected.has(entry.code),
-      onchange: () => { box.checked ? selected.add(entry.code) : selected.delete(entry.code); refresh(); updateSummary(); } });
-    const row = h("li", { "data-q": `${label} ${entry.code}`.toLowerCase() }, h("label", {}, box, label, h("code", { text: entry.code })));
-    list.append(row);
-    return { row, box, code: entry.code };
-  });
-  const visible = () => rows.filter((r) => !r.row.hidden);
-  const refresh = () => { count.textContent = `${selected.size} sélectionné(s) sur ${entries.length}`; };
-  const search = h("input", { type: "search", placeholder: "Filtrer...", "aria-label": `Filtrer les sous-titres ${title.toLowerCase()}`,
-    oninput: () => { const q = search.value.trim().toLowerCase(); rows.forEach((r) => { r.row.hidden = q && !r.row.dataset.q.includes(q); }); } });
-  const setVisible = (on) => { visible().forEach((r) => { r.box.checked = on; on ? selected.add(r.code) : selected.delete(r.code); }); refresh(); updateSummary(); };
-  refresh();
-  return h("div", { class: "sub-panel" },
-    h("div", { class: "sub-panel__head" }, h("span", { text: `Sous-titres ${title.toLowerCase()}` }), count),
-    h("div", { class: "sub-panel__tools" }, search,
-      h("button", { type: "button", class: "mini", text: "Tout", onclick: () => setVisible(true) }),
-      h("button", { type: "button", class: "mini", text: "Aucun", onclick: () => setVisible(false) })),
-    list);
-}
-
-function buildSubPanels() {
-  clear(el.subsPanels);
-  const { manual, automatic } = state.analysis.subtitles;
-  if (["manual", "both"].includes(state.subsMode)) el.subsPanels.append(subPanel("Manuels", manual, state.manual));
-  if (["auto", "both"].includes(state.subsMode)) el.subsPanels.append(subPanel("Automatiques", automatic, state.auto));
-}
-
-function selectedSubs() {
-  return {
-    manual: ["manual", "both"].includes(state.subsMode) ? [...state.manual] : [],
-    automatic: ["auto", "both"].includes(state.subsMode) ? [...state.auto] : [],
-  };
-}
-
-function describe() {
-  const prof = profileOf(), res = resolutionOf(), subs = selectedSubs();
-  const nSubs = subs.manual.length + subs.automatic.length;
-  return {
-    name: `${state.checkedName ?? el.name.value}${profileExtension() === ".ext" ? " (extension automatique)" : profileExtension()}`,
-    format: prof.label,
-    resolution: `${res.label} maximum`,
-    audio: state.analysis.audio_languages.length > 1 ? (state.audio ? langLabel(state.audio) : "Automatique") : (state.analysis.audio_languages[0] ? langLabel(state.analysis.audio_languages[0]) : "Automatique"),
-    subtitles: nSubs ? [...subs.manual.map((c) => `${langLabel(c)} (manuel)`), ...subs.automatic.map((c) => `${langLabel(c)} (auto)`)].join(", ") : "Aucun",
-    nSubs, size: res.size,
-  };
-}
-
-function updateSummary() {
-  const d = describe();
-  clear(el.summary);
-  el.summary.append(h("strong", { text: d.format }), `, ${d.resolution}, audio ${d.audio.toLowerCase()}, `,
-    d.nSubs ? `${d.nSubs} sous-titre(s)` : "sans sous-titres", d.size ? `, environ ${formatBytes(d.size)}` : "");
-}
-
-// ---------------------------------------------------------------- nom du fichier
-const profileExtension = () => (profileOf().container ? `.${profileOf().container}` : ".ext");
-
-function updateNameExt() {
-  const container = profileOf().container;
-  el.nameExt.textContent = profileExtension();
-  el.nameExt.title = container
-    ? `Extension ajoutée automatiquement : .${container}`
-    : "Extension choisie par yt-dlp selon le format retenu (.mp4, .mkv ou .webm)";
-}
-
-function updateNameCount() {
-  const limit = state.nameLimit;
-  const used = measure(el.name.value, state.nameUnit);
-  el.nameCount.textContent = limit ? `${used} / ${limit} ${unitLabel(state.nameUnit)}. ` : "";
-  el.nameCount.dataset.near = String(Boolean(limit) && used >= limit * 0.9);
-}
-
-function listNotes(list, notes) {
-  clear(list);
-  notes.forEach((note) => list.append(h("li", { text: typeof note === "string" ? note : note.message })));
-  show(list, notes.length > 0);
-}
-
-function clearNameFeedback() {
-  listNotes(el.nameNotes, []);
-  clear(el.nameError); show(el.nameError, false);
-  el.name.setAttribute("aria-invalid", "false");
-}
-
-function showNameError(error) {
-  fillError(el.nameError, error);
-  show(el.nameError, true);
-  el.name.setAttribute("aria-invalid", "true");
-  el.name.focus();
-}
-
-function initName(info) {
-  state.nameLimit = info?.limit ?? null;
-  state.nameUnit = info?.unit ?? "bytes";
-  state.checkedName = null;
-  el.name.value = info?.suggested ?? "";
-  clearNameFeedback(); hideFormError(); updateNameCount(); updateNameExt();
-}
-
-// Limite la longueur au fil de la frappe (comme un maxlength, mais en octets) et le dit.
-function onNameInput() {
-  state.checkedName = null;
-  hideFormError(); clear(el.nameError); show(el.nameError, false); el.name.setAttribute("aria-invalid", "false");
-  const fitted = fit(el.name.value, state.nameLimit, state.nameUnit);
-  if (fitted !== el.name.value) {
-    const caret = Math.min(el.name.selectionStart ?? fitted.length, fitted.length);
-    el.name.value = fitted;
-    el.name.setSelectionRange(caret, caret);
-    listNotes(el.nameNotes, [`Longueur maximale atteinte : ${state.nameLimit} ${unitLabel(state.nameUnit)}, la limite du système de fichiers du serveur. Le nom a été raccourci.`]);
-  } else {
-    listNotes(el.nameNotes, []);
-  }
-  updateNameCount();
-}
-
-function resetName() {
-  initName(state.analysis.filename);
-  el.name.focus();
-}
-
-function showFormError(error) {
-  fillError(el.formError, error);
-  show(el.formError, true);
-  el.formError.scrollIntoView({ behavior: "smooth", block: "center" });
-}
-function hideFormError() { clear(el.formError); show(el.formError, false); }
 
 // ---------------------------------------------------------------- confirmation
 async function openConfirm(event) {
   event.preventDefault();
-  hideFormError();
-  if (state.system && !state.system.ffmpeg) { showFormError({ message: "FFmpeg est introuvable sur le serveur : installez-le d'abord.", code: "ffmpeg_missing" }); return; }
+  form.hideError();
+  if (state.system && !state.system.ffmpeg) { form.showError({ message: "FFmpeg est introuvable sur le serveur : installez-le d'abord.", code: "ffmpeg_missing" }); return; }
   // Le serveur dit quel nom sera réellement utilisé (nettoyé, raccourci) et si le fichier existe déjà.
   setBusy(el.reviewBtn, true);
   let check;
   try {
-    check = await api.checkFilename({ analysis_id: state.analysis.analysis_id, filename: el.name.value });
+    check = await api.checkFilename({ analysis_id: state.analysis.analysis_id, filename: form.values().filename });
   } catch (error) {
     if (error.code === "analysis_expired") { show(el.analysis, false); showUrlError(describeError(error)); el.url.focus(); }
-    else if (NAME_ERRORS.has(error.code)) showNameError(describeError(error));
-    else showFormError(describeError(error, "Impossible de vérifier le nom du fichier."));
+    else if (NAME_ERRORS.has(error.code)) form.showNameError(describeError(error));
+    else form.showError(describeError(error, "Impossible de vérifier le nom du fichier."));
     return;
   } finally {
     setBusy(el.reviewBtn, false);
   }
-  state.checkedName = check.filename;
-  el.name.value = check.filename;
-  clearNameFeedback(); updateNameCount();
-  listNotes(el.nameNotes, check.notes);
-  const d = describe();
+  form.acceptName(check.filename, check.notes);
+  const d = form.describe();
   el.confirmVideo.textContent = state.analysis.video.title;
   listNotes(el.confirmNotes, check.notes);
   clear(el.recap);
@@ -433,19 +211,15 @@ async function openConfirm(event) {
 async function startDownload() {
   setBusy(el.reviewBtn, true);
   try {
-    const subs = selectedSubs();
-    const data = await api.startDownload({
-      analysis_id: state.analysis.analysis_id, profile: state.profile, resolution: state.resolution,
-      audio_language: state.audio || null, subtitles: subs, filename: state.checkedName ?? el.name.value,
-    });
+    const data = await api.startDownload({ analysis_id: state.analysis.analysis_id, ...form.values() });
     if (data.already_running) toast("Cette vidéo est déjà en cours de téléchargement : voici sa progression.", "info");
     (data.filename_notes || []).forEach((note) => toast(note.message, "info", 10000));
     openJob(adopt(data.job));
     requestList();
   } catch (error) {
     if (error.code === "analysis_expired") { show(el.analysis, false); showUrlError(describeError(error)); el.url.focus(); }
-    else if (NAME_ERRORS.has(error.code)) showNameError(describeError(error));
-    else showFormError(describeError(error, "Le téléchargement n'a pas pu démarrer."));
+    else if (NAME_ERRORS.has(error.code)) form.showNameError(describeError(error));
+    else form.showError(describeError(error, "Le téléchargement n'a pas pu démarrer."));
     toast(error.message || "Le téléchargement n'a pas pu démarrer.", "error");
   } finally {
     setBusy(el.reviewBtn, false);
@@ -456,21 +230,17 @@ async function startDownload() {
 // Met la vidéo de côté avec les choix faits ici, sans rien télécharger. Le serveur valide les choix
 // et le nom exactement comme pour un téléchargement (et refuse une vidéo déjà dans la liste).
 async function addToWaitlist() {
-  hideFormError();
+  form.hideError();
   setBusy(el.waitBtn, true);
   try {
-    const subs = selectedSubs();
-    const data = await api.waitlistAdd({
-      analysis_id: state.analysis.analysis_id, profile: state.profile, resolution: state.resolution,
-      audio_language: state.audio || null, subtitles: subs, filename: el.name.value,
-    });
+    const data = await api.waitlistAdd({ analysis_id: state.analysis.analysis_id, ...form.values() });
     (data.filename_notes || []).forEach((note) => toast(note.message, "info", 10000));
     toast(`« ${data.item.video.title} » est dans la liste d'attente (${data.count} au total). Retrouvez-la dans l'onglet « Liste d'attente ».`, "success", 8000);
     resetAll();
   } catch (error) {
     if (error.code === "analysis_expired") { show(el.analysis, false); showUrlError(describeError(error)); el.url.focus(); }
-    else if (NAME_ERRORS.has(error.code)) showNameError(describeError(error));
-    else showFormError(describeError(error, "La vidéo n'a pas pu être ajoutée à la liste d'attente."));
+    else if (NAME_ERRORS.has(error.code)) form.showNameError(describeError(error));
+    else form.showError(describeError(error, "La vidéo n'a pas pu être ajoutée à la liste d'attente."));
     toast(error.message || "La vidéo n'a pas pu être ajoutée à la liste d'attente.", "error");
   } finally {
     setBusy(el.waitBtn, false);
@@ -884,8 +654,6 @@ window.addEventListener("error", (event) => {
 window.addEventListener("unhandledrejection", (event) => reportClientError(event.reason));
 
 initTheme();
-el.name.addEventListener("input", onNameInput);
-el.nameReset.addEventListener("click", resetName);
 el.renameInput.addEventListener("input", () => {
   const fitted = fit(el.renameInput.value, state.nameLimit, state.nameUnit);
   if (fitted !== el.renameInput.value) el.renameInput.value = fitted;

@@ -19,6 +19,12 @@ export function h(tag, props = {}, ...children) {
 export const $ = (selector, root = document) => root.querySelector(selector);
 export const clear = (el) => el.replaceChildren();
 
+// Liste de remarques (un <li> par note, texte ou { message }) ; la liste est masquée quand il n'y en a pas.
+export function listNotes(list, notes) {
+  list.replaceChildren(...notes.map((note) => h("li", { text: typeof note === "string" ? note : note.message })));
+  list.hidden = notes.length === 0;
+}
+
 // Icône du jeu d'icônes inclus dans base.html (<symbol id="i-...">).
 const SVG_NS = "http://www.w3.org/2000/svg";
 export function icon(name) {

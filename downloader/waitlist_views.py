@@ -19,7 +19,7 @@ from core import platforms
 
 from .errors import AppError
 from .models import WaitingItem
-from .services import runner, waitlist
+from .services import naming, runner, waitlist
 from .views import _analysis_record, api, current_user_id, job_payload, read_json, run_analysis
 
 
@@ -120,10 +120,38 @@ def _totals(request: HttpRequest) -> dict:
     return {"count": WaitingItem.objects.filter(owner=request.user).count()}
 
 
-@api("DELETE")
+def edit_payload(request: HttpRequest, item: WaitingItem) -> dict:
+    """Tout ce qu'il faut pour préremplir le formulaire d'options d'un élément : l'analyse (formats, langues,
+    sous-titres proposés, nom proposé et limite de longueur) et les choix actuels."""
+    analysis = item.analysis or {}
+    scheduled = waitlist.scheduled_ids(current_user_id(request))
+    return {
+        "item": item_payload(item, scheduled),
+        "analysis": {**analysis, "filename": naming.name_info(analysis["video"], current_user_id(request))},
+        "values": waitlist.current_choice(item),
+    }
+
+
+@api("GET", "PATCH", "DELETE")
 def item_detail(request: HttpRequest, item_id) -> JsonResponse:
-    waitlist.remove_item(item_id, current_user_id(request))
-    return JsonResponse(waitlist_payload(request))
+    """GET : les choix actuels et l'analyse (pour modifier) ; PATCH : enregistre de nouveaux choix, au format
+    de `POST /api/downloads/` ; DELETE : retire l'élément."""
+    owner = current_user_id(request)
+    if request.method == "DELETE":
+        waitlist.remove_item(item_id, owner)
+        return JsonResponse(waitlist_payload(request))
+    item = waitlist.get_item(item_id, owner)
+    waitlist.ensure_editable(item)
+    if not item.analysis:
+        # Élément ajouté avant que les analyses soient conservées : on relit la vidéo une seule fois.
+        _parsed, data = run_analysis(item.url, owner)
+        item = waitlist.remember_analysis(item_id, owner, data)
+    if request.method == "GET":
+        return JsonResponse(edit_payload(request, item))
+    item, options = waitlist.update_item(item_id, owner, read_json(request))
+    return JsonResponse(
+        {"item_id": str(item.id), "filename_notes": list(options.filename_notes), **waitlist_payload(request)}
+    )
 
 
 @api("POST")

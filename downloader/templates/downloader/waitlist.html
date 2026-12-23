@@ -20,12 +20,15 @@
       </div>
       <button class="btn btn--primary btn--lg" type="submit" id="wl-add-btn">
         <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>
-        <span class="btn__label">Ajouter à la liste</span>
+        <span class="btn__label">Choisir les options et ajouter</span>
+      </button>
+      <button class="btn btn--ghost btn--lg" type="button" id="wl-quick-btn">
+        <span class="btn__label">Ajout rapide</span>
       </button>
     </form>
     <div class="field-error error-box" id="wl-url-error" role="alert" hidden></div>
     <p class="loading-text" id="wl-adding" aria-live="polite" hidden><span class="spinner spinner--inline" aria-hidden="true"></span><span id="wl-adding-text">Lecture des informations de la vidéo...</span></p>
-    <p class="hint" id="wl-hint">La vidéo est analysée puis ajoutée avec les réglages habituels (MP4 H.264, 480p ou la plus proche, français en priorité). Pour choisir la qualité, la langue ou les sous-titres, utilisez plutôt le bouton « Ajouter à la liste d'attente » de la page <a href="{% url 'downloader:index' %}">Télécharger</a>.</p>
+    <p class="hint" id="wl-hint">« Choisir les options et ajouter » analyse la vidéo puis vous laisse régler le nom, le format, la qualité, la langue et les sous-titres, comme sur la page <a href="{% url 'downloader:index' %}">Télécharger</a>. « Ajout rapide » l'ajoute tout de suite avec les réglages habituels (MP4 H.264, 480p ou la plus proche, français en priorité) ; le bouton « Modifier » de chaque vidéo permet de les changer ensuite.</p>
   </section>
 
   <div class="notice notice--warn" id="wl-notice" role="status" hidden></div>
@@ -77,6 +80,32 @@
 <footer class="footer">
   <p>Téléchargez uniquement des contenus que vous avez le droit d'enregistrer.</p>
 </footer>
+
+<dialog class="dialog dialog--wide" id="wl-options-dialog" aria-labelledby="wl-options-title">
+  <div class="dialog__body">
+    <header class="dialog__head">
+      <span class="dialog__icon" aria-hidden="true"><svg class="icon"><use href="#i-list"/></svg></span>
+      <div>
+        <h2 id="wl-options-title">Réglages de la vidéo</h2>
+        <p class="dialog__video" id="wl-options-video"></p>
+      </div>
+    </header>
+    <form class="options" id="options-form" novalidate>
+      {% include "downloader/_options_fields.html" %}
+
+      <div class="confirm-bar">
+        <div class="confirm-bar__summary" id="wl-options-summary" aria-live="polite"></div>
+        <div class="confirm-bar__actions">
+          <button type="button" class="btn btn--ghost" id="wl-options-cancel">Annuler</button>
+          <button type="submit" class="btn btn--primary" id="wl-options-save">
+            <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
+            <span class="btn__label" id="wl-options-save-label">Enregistrer</span>
+          </button>
+        </div>
+      </div>
+    </form>
+  </div>
+</dialog>
 
 <div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
 
