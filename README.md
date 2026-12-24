@@ -520,3 +520,15 @@ Ne télécharger que des contenus que vous avez le droit de télécharger. Respe
 ---
 
 Construit sur [yt-dlp](https://github.com/yt-dlp/yt-dlp), [FFmpeg](https://ffmpeg.org/) et [Django](https://www.djangoproject.com/). Police Archivo (licence SIL OFL, voir `downloader/static/downloader/fonts/OFL-Archivo.txt`).
+
+## API (Django REST Framework)
+
+Les routes `/api/…` sont des vues DRF. Après une mise à jour : `pip install -r requirements.txt` (aucune migration).
+
+- `downloader/api/` : classe de base, authentification (session ou jeton), permissions, serializers, erreurs.
+- `downloader/services/` : logique métier. Les vues valident, appellent un service et sérialisent.
+- Une nouvelle vue hérite de `BaseAPIView` : compte connecté exigé, CSRF, JSON uniquement, `Cache-Control: no-store`.
+  Filtrez toujours les objets par `owner=request.user`.
+- Erreurs : `{"error": {"code", "message", "retryable", "detail"?}}`.
+- Un corps de requête doit être en `application/json` (ou `multipart/form-data` pour les cookies), sinon 415.
+- Les analyses sont limitées à `YTMOVIE_ANALYZE_MAX_PER_MINUTE` (60) par compte, puis 429.

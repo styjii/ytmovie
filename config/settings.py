@@ -154,6 +154,9 @@ PASSWORD_RESET_TIMEOUT = 2 * 3600  # validité du lien de réinitialisation, en 
 # Nombre maximal de téléchargements simultanés (les analyses ne comptent pas).
 YTMOVIE_MAX_CONCURRENT_DOWNLOADS = max(1, env.int("YTMOVIE_MAX_CONCURRENT_DOWNLOADS", default=2))
 
+# Analyses (requêtes vers les sites) autorisées par compte et par minute.
+YTMOVIE_ANALYZE_MAX_PER_MINUTE = max(1, env.int("YTMOVIE_ANALYZE_MAX_PER_MINUTE", default=10_000 if TESTING else 60))  # tests : compteur partagé
+
 # Performances. Par défaut tout est réglé d'après la machine (cœurs, mémoire, tâches simultanées) ;
 # chaque réglage peut être forcé dans .env (« auto » = automatique).
 YTMOVIE_RESOURCES = hardware.detect()
@@ -195,6 +198,7 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    "rest_framework",
     "downloader",
     "accounts",
 ]
@@ -216,6 +220,16 @@ MIDDLEWARE = [
     # En dernier : remplace la page 404 technique quand DEBUG=True (voir config/errors.py).
     "config.errors.DebugNotFoundMiddleware",
 ]
+
+# API (Django REST Framework). Refus par défaut : toute nouvelle vue exige un compte connecté.
+REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": ["downloader.api.authentication.AppSessionAuthentication"],
+    "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
+    "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],  # pas d'API navigable
+    "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
+    "EXCEPTION_HANDLER": "downloader.api.exceptions.exception_handler",
+    "URL_FORMAT_OVERRIDE": None,
+}
 
 ROOT_URLCONF = "config.urls"
 

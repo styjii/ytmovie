@@ -9,183 +9,150 @@ Les opérations qui transportent des cookies exigent aussi HTTPS ou un accès de
 from __future__ import annotations
 
 import io
-import json
-import logging
 import zipfile
-from functools import wraps
 from pathlib import Path
 
 from django.conf import settings
-from django.contrib.auth.models import AbstractUser
 from django.contrib.auth.views import redirect_to_login
-from django.http import HttpRequest, HttpResponse, JsonResponse
+from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, render
-from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET
+from rest_framework.parsers import MultiPartParser
+from rest_framework.response import Response
 
+from .api.authentication import AgentTokenAuthentication
+from .api.base import BaseAPIView
+from .api.parsers import LimitedJSONParser
+from .api.permissions import (
+    HasAgentToken,
+    IsCookieAdmin,
+    SecureTransport,
+    is_cookie_admin,
+    require_secure_transport,
+    transport_ok,
+)
+from .api.serializers import (
+    CookieCheckSerializer,
+    CookieConfigSerializer,
+    CookieContentSerializer,
+    TokenCreateSerializer,
+)
 from .errors import AppError
 from .models import CookieAgentToken
 from .services import browsers, cookies
-from .views import api, read_json
 
-log = logging.getLogger("ytmovie")
-PERMISSION = "downloader.manage_cookies"
 EXTENSION_DIR = Path(__file__).resolve().parent / "extension"
 MULTIPART_OVERHEAD = 8192
 
 
-def _is_admin(request: HttpRequest) -> bool:
-    user = request.user
-    if not isinstance(user, AbstractUser):  # anonyme
-        return False
-    return bool(user.is_authenticated and user.is_staff and user.has_perm(PERMISSION))
+class CookieAdminView(BaseAPIView):
+    permission_classes = [IsCookieAdmin]
 
 
-def require_admin(request: HttpRequest) -> None:
-    if not request.user.is_authenticated:
-        raise AppError("auth_required", "Connexion requise : connectez-vous avec un compte administrateur, puis revenez ici.", 401)
-    if not _is_admin(request):
-        raise AppError("forbidden", "Ce compte n'a pas le droit de gérer les cookies (permission « manage_cookies »).", 403)
+class CookieUploadMixin(BaseAPIView):
+    """Contenu envoyé : fichier multipart (champ « file ») ou JSON {"cookies": "..."}."""
 
+    parser_classes = [LimitedJSONParser, MultiPartParser]
 
-def transport_ok(request: HttpRequest) -> bool:
-    return bool(settings.YTMOVIE_ALLOW_INSECURE_COOKIES or request.is_secure() or browsers.request_is_local(request))
+    @property
+    def max_body_bytes(self) -> int:
+        return settings.YTMOVIE_COOKIES_MAX_BYTES + MULTIPART_OVERHEAD
 
-
-def require_secure(request: HttpRequest) -> None:
-    if not transport_ok(request):
+    def too_large(self):
         raise AppError(
-            "insecure_transport",
-            "Des cookies de session ne doivent pas transiter en clair. Accédez à l'application en HTTPS (proxy inverse), "
-            "via un tunnel SSH vers localhost, ou, sur un réseau de confiance, définissez YTMOVIE_ALLOW_INSECURE_COOKIES=True dans .env.",
-            403,
+            "payload_too_large",
+            f"Fichier trop volumineux ({settings.YTMOVIE_COOKIES_MAX_BYTES // 1024} Ko maximum).",
+            413,
         )
 
-
-def admin_api(*methods: str, secure: bool = False):
-    def decorator(view):
-        @wraps(view)
-        def inner(request, *args, **kwargs):
-            require_admin(request)
-            if secure:
-                require_secure(request)
-            return view(request, *args, **kwargs)
-
-        return api(*methods, public=True)(inner)  # connexion et droits vérifiés par require_admin
-
-    return decorator
-
-
-def _limit_body(request: HttpRequest) -> None:
-    try:
-        length = int(request.META.get("CONTENT_LENGTH") or 0)
-    except ValueError:
-        length = 0
-    if length > settings.YTMOVIE_COOKIES_MAX_BYTES + MULTIPART_OVERHEAD:
-        raise AppError("payload_too_large", f"Fichier trop volumineux ({settings.YTMOVIE_COOKIES_MAX_BYTES // 1024} Ko maximum).", 413)
-
-
-def _cookie_bytes(request: HttpRequest) -> bytes:
-    """Contenu envoyé : fichier multipart (champ « file ») ou JSON {"cookies": "..."}."""
-    _limit_body(request)
-    if request.content_type == "multipart/form-data":
-        upload = request.FILES.get("file")
-        if upload is None:
-            raise AppError("no_file", "Aucun fichier reçu.", 400)
-        return upload.read(settings.YTMOVIE_COOKIES_MAX_BYTES + 1)
-    text = read_cookie_json(request).get("cookies")
-    if not isinstance(text, str):
-        raise AppError("no_file", "Aucun contenu de cookies reçu.", 400)
-    return text.encode("utf-8")
-
-
-def read_cookie_json(request: HttpRequest) -> dict:
-    try:
-        data = json.loads(request.body or b"{}")
-    except (ValueError, UnicodeDecodeError):
-        raise AppError("invalid_json", "Requête illisible (JSON attendu).", 400) from None
-    if not isinstance(data, dict):
-        raise AppError("invalid_json", "Requête illisible (objet JSON attendu).", 400)
-    return data
+    def cookie_bytes(self) -> bytes:
+        if self.request._request.content_type == "multipart/form-data":
+            self.body()  # contrôle la taille
+            upload = self.request.FILES.get("file")
+            if upload is None:
+                raise AppError("no_file", "Aucun fichier reçu.", 400)
+            return upload.read(settings.YTMOVIE_COOKIES_MAX_BYTES + 1)
+        return self.validated(CookieContentSerializer)["cookies"].encode("utf-8")
 
 
 # ----------------------------------------------------------------------------- API (administrateur)
-@admin_api("GET")
-def overview(request: HttpRequest) -> JsonResponse:
-    data = cookies.overview()
-    data["client"] = {"local": browsers.request_is_local(request), "secure_transport": transport_ok(request)}
-    return JsonResponse(data)
+class CookieOverviewView(CookieAdminView):
+    def get(self, request):
+        data = cookies.overview()
+        data["client"] = {"local": browsers.request_is_local(request), "secure_transport": transport_ok(request)}
+        return Response(data)
 
 
-@admin_api("GET")
-def detected_browsers(request: HttpRequest) -> JsonResponse:
-    found = browsers.detect(refresh=request.GET.get("refresh") == "1")
-    return JsonResponse({
-        "environment": browsers.environment(),
-        "browsers": [b.public() for b in found if b.installed or b.error],
-        "supported": [{"key": k, "label": browsers.LABELS.get(k, k.title())} for k in browsers.supported_browsers()],
-    })
+class BrowsersView(CookieAdminView):
+    def get(self, request):
+        found = browsers.detect(refresh=request.query_params.get("refresh") == "1")
+        return Response({
+            "environment": browsers.environment(),
+            "browsers": [b.public() for b in found if b.installed or b.error],
+            "supported": [{"key": k, "label": browsers.LABELS.get(k, k.title())} for k in browsers.supported_browsers()],
+        })
 
 
-@admin_api("POST")
-def configure(request: HttpRequest) -> JsonResponse:
-    payload = read_json(request)
-    cookies.configure(payload.get("mode"), payload.get("browser", ""), payload.get("profile", ""))
-    return JsonResponse(cookies.overview())
+class CookieConfigView(CookieAdminView):
+    def post(self, request):
+        data = self.validated(CookieConfigSerializer)
+        cookies.configure(data["mode"], data["browser"], data["profile"])
+        return Response(cookies.overview())
 
 
-@admin_api("POST", "DELETE")
-def import_file(request: HttpRequest) -> JsonResponse:
-    if request.method == "DELETE":
-        return JsonResponse({"deleted": cookies.delete_imported(), "overview": cookies.overview()})
-    require_secure(request)
-    summary = cookies.import_cookies(_cookie_bytes(request), via=f"interface ({request.user.get_username()})")
-    return JsonResponse({"summary": summary, "overview": cookies.overview()}, status=201)
+class CookieImportView(CookieUploadMixin, CookieAdminView):
+    def post(self, request):
+        require_secure_transport(request)  # l'envoi seulement : la suppression reste possible en HTTP
+        summary = cookies.import_cookies(self.cookie_bytes(), via=f"interface ({request.user.get_username()})")
+        return Response({"summary": summary, "overview": cookies.overview()}, status=201)
+
+    def delete(self, request):
+        return Response({"deleted": cookies.delete_imported(), "overview": cookies.overview()})
 
 
-@admin_api("POST")
-def check(request: HttpRequest) -> JsonResponse:
-    payload = read_json(request)
-    return JsonResponse({"check": cookies.check(live=payload.get("live") is True)})
+class CookieCheckView(CookieAdminView):
+    def post(self, request):
+        return Response({"check": cookies.check(live=self.validated(CookieCheckSerializer)["live"])})
 
 
-@admin_api("POST", secure=True)
-def create_token(request: HttpRequest) -> JsonResponse:
-    token, row = cookies.create_token(read_json(request).get("label"))
-    # Le jeton n'est montré qu'ici, une seule fois : seule son empreinte est conservée.
-    return JsonResponse({"token": token, "id": str(row.id), "expires_at": row.expires_at.isoformat()}, status=201)
+class TokenCreateView(CookieAdminView):
+    permission_classes = [IsCookieAdmin, SecureTransport]
+
+    def post(self, request):
+        token, row = cookies.create_token(self.validated(TokenCreateSerializer)["label"])
+        # Le jeton n'est montré qu'ici, une seule fois : seule son empreinte est conservée.
+        return Response({"token": token, "id": str(row.id), "expires_at": row.expires_at.isoformat()}, status=201)
 
 
-@admin_api("DELETE")
-def revoke_token(request: HttpRequest, token_id) -> JsonResponse:
-    get_object_or_404(CookieAgentToken, pk=token_id).delete()
-    return JsonResponse({"revoked": True})
+class TokenRevokeView(CookieAdminView):
+    def delete(self, request, token_id):
+        get_object_or_404(CookieAgentToken, pk=token_id).delete()
+        return Response({"revoked": True})
 
 
 # ----------------------------------------------------------------------------- import par jeton
-@csrf_exempt  # authentifié par jeton (en-tête Authorization), pas par cookie de session : pas de CSRF possible
-@api("POST", public=True)
-def agent_import(request: HttpRequest) -> JsonResponse:
-    require_secure(request)
-    header = request.META.get("HTTP_AUTHORIZATION", "")
-    token = header[7:].strip() if header.lower().startswith("bearer ") else ""
-    row = cookies.authenticate_token(token, request.META.get("REMOTE_ADDR", ""))
-    summary = cookies.import_cookies(_cookie_bytes(request), via=f"extension ou agent « {row.label} »")
-    return JsonResponse({"ok": True, "mode": "file", "summary": summary}, status=201)
+class AgentImportView(CookieUploadMixin):
+    authentication_classes = [AgentTokenAuthentication]
+    permission_classes = [HasAgentToken]
+    csrf_protected = False  # authentifié par l'en-tête Authorization, jamais par un cookie de session
+
+    def post(self, request):
+        summary = cookies.import_cookies(self.cookie_bytes(), via=f"extension ou agent « {request.auth.label} »")
+        return Response({"ok": True, "mode": "file", "summary": summary}, status=201)
 
 
 # ----------------------------------------------------------------------------- pages
 def cookies_page(request: HttpRequest) -> HttpResponse:
     if not request.user.is_authenticated:
         return redirect_to_login(request.get_full_path())  # page de connexion de l'application
-    if not _is_admin(request):
+    if not is_cookie_admin(request.user):
         return render(request, "downloader/cookies.html", {"forbidden": True}, status=403)
     return render(request, "downloader/cookies.html", {"forbidden": False})
 
 
 @require_GET
 def extension_zip(request: HttpRequest) -> HttpResponse:
-    if not _is_admin(request):
+    if not is_cookie_admin(request.user):
         return HttpResponse("Accès refusé.", status=403, content_type="text/plain; charset=utf-8")
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:

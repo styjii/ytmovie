@@ -4,6 +4,7 @@
 
 # --- Application web ---
 Django>=6.1.4,<6.2
+djangorestframework>=3.17,<4   # API JSON
 django-environ>=0.12        # lecture du fichier .env
 whitenoise>=6.9             # fichiers statiques même avec DJANGO_DEBUG=False
 
