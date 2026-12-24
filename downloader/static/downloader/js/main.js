@@ -272,10 +272,12 @@ function renderJob(job) {
 
   const downloading = job.active && DOWNLOAD_PHASES.has(job.phase);
   const post = isPostProcessing(job);
-  const measurable = downloading || (job.active && job.phase === "converting");
+  // Fusion : pourcentage estimé, disponible dès que le fichier de sortie grossit.
+  const merging = post && job.phase === "merging" && job.progress > 0 && job.progress < 100;
+  const measurable = downloading || merging || (job.active && job.phase === "converting");
   // Post-traitement sans pourcentage (fusion, extraction...) : le transfert est fini, la barre est
   // pleine et un balayage indique que le travail continue. Pas de pourcentage inventé.
-  const processing = post && job.phase !== "converting";
+  const processing = post && job.phase !== "converting" && !merging;
   const indeterminate = job.active && !processing && (!measurable || job.progress === 0 && !job.total_bytes);
   const pct = job.status === "done" || processing ? 100 : job.progress;
   el.progress.dataset.processing = String(processing);

@@ -82,6 +82,7 @@ POST_PHASES = {
 PLANNER_NAME = "FormatPlanner"
 SPEED_WINDOW_SECONDS = 5.0
 MIN_SPEED_SPAN_SECONDS = 0.5
+MERGE_POLL_SECONDS = 0.5
 
 
 class _Stream:
@@ -166,6 +167,9 @@ class ProgressTracker:
         self.phase = "starting"
         self.speed: float | None = None
         self.eta: int | None = None
+        self._estimated_step = False  # fusion : pourcentage estimé d'après la taille écrite
+        self._merge_stop = threading.Event()
+        self._merge_thread: threading.Thread | None = None
 
     # -- plan : formats choisis par yt-dlp, connus avant le premier octet ---------
     def plan(self, info: dict[str, Any]) -> None:
@@ -216,6 +220,8 @@ class ProgressTracker:
 
     def postprocessor_hook(self, d: dict[str, Any]) -> None:
         name = str(d.get("postprocessor") or "")
+        if POST_PHASES.get(name) == "merging" and d.get("status") == "finished":
+            self.close()
         if d.get("status") != "started" or name == PLANNER_NAME:
             return
         # Certains post-traitements tournent AVANT le téléchargement (ex. conversion des
@@ -225,6 +231,54 @@ class ProgressTracker:
         self.phase = POST_PHASES.get(name, "processing")
         self.speed, self.eta = None, None
         self.flush(force=True)
+        if self.phase == "merging":
+            self._watch_merge(d.get("info_dict") or {})
+
+    # -- fusion ---------------------------------------------------------------
+    def _watch_merge(self, info: dict[str, Any]) -> None:
+        """yt-dlp n'annonce aucune progression pendant la fusion. Elle copie les flux sans les
+        réencoder : le fichier temporaire approche donc la somme des fichiers d'entrée."""
+        output = info.get("filepath")
+        try:
+            expected = sum(Path(p).stat().st_size for p in info.get("__files_to_merge") or [])
+        except OSError:
+            return
+        if not output or not expected:
+            return
+        from yt_dlp.utils import prepend_extension
+
+        temporary = Path(prepend_extension(str(output), "temp"))
+        self.close()
+        self._merge_stop = threading.Event()
+        self._estimated_step = True
+        self._progress = 0.0
+        self.flush(force=True)
+
+        def watch() -> None:
+            try:
+                while not self._merge_stop.wait(MERGE_POLL_SECONDS):
+                    try:
+                        written = temporary.stat().st_size
+                    except OSError:  # pas encore créé, ou déjà renommé
+                        continue
+                    # 99 % au plus : FFmpeg finalise encore le fichier après la copie.
+                    value = min(99.0, written / expected * 100)
+                    if value > self._progress:
+                        self._progress = value
+                        self.flush(force=True)
+            finally:
+                connections.close_all()
+
+        self._merge_thread = threading.Thread(target=watch, daemon=True)
+        self._merge_thread.start()
+
+    def close(self) -> None:
+        """Arrête le suivi de la fusion (terminée, en échec ou interrompue)."""
+        self._merge_stop.set()
+        if self._merge_thread is not None:
+            self._merge_thread.join()
+            self._merge_thread = None
+        self._estimated_step = False
 
     # -- calculs --------------------------------------------------------------
     @staticmethod
@@ -308,7 +362,7 @@ class ProgressTracker:
                 "progress": round(self._progress, 1),
                 "downloaded_bytes": downloaded,
                 "total_bytes": total,
-                "total_estimated": estimated,
+                "total_estimated": estimated or self._estimated_step,
                 "speed": self.speed,
                 "eta": self.eta,
             }
@@ -511,13 +565,16 @@ def execute_download(
         tracker = ProgressTracker(None, cancel, sink)
         opts["progress_hooks"] = [tracker.hook]
         opts["postprocessor_hooks"] = [tracker.postprocessor_hook]
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            ydl.add_post_processor(planner_postprocessor(tracker), when="before_dl")
-            if analysis is not None:
-                result = ydl.process_ie_result(analysis, download=True)  # sans nouvelle extraction
-            else:
-                result = ydl.extract_info(spec.url, download=True)
-            return ydl.sanitize_info(result), logger
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                ydl.add_post_processor(planner_postprocessor(tracker), when="before_dl")
+                if analysis is not None:
+                    result = ydl.process_ie_result(analysis, download=True)  # sans nouvelle extraction
+                else:
+                    result = ydl.extract_info(spec.url, download=True)
+                return ydl.sanitize_info(result), logger
+        finally:
+            tracker.close()
 
     reusable = [settings.YTMOVIE_REUSE_ANALYSIS]
 

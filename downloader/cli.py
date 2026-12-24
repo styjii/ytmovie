@@ -145,7 +145,9 @@ class TerminalProgress:
         self.state.update(fields)
         phase = self.state.get("phase") or "media"
         progress = float(self.state.get("progress") or 0)
-        measurable = phase in ("video", "audio", "media", "subtitles", "converting")
+        measurable = phase in ("video", "audio", "media", "subtitles", "converting") or (
+            phase == "merging" and progress < 100  # fusion : estimation d'après la taille écrite
+        )
         label = PHASES.get(phase, "Téléchargement")
         approx = "~" if self.state.get("total_estimated") else ""
         # Post-traitement sans mesure (fusion, extraction audio…) : pas de pourcentage, il serait faux.
