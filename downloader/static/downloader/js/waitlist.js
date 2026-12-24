@@ -7,9 +7,10 @@ import { NAME_ERRORS, createOptionsForm } from "./options-form.js";
 import { initTheme } from "./theme.js";
 import { counts, isBusy, kindOf, moveTo, sameOrder, shiftId, splitItems, summaryText, waitingLabel } from "./waitlist-logic.js";
 
+/** @type {WaitlistState} */
 const state = {
   items: [], scheduledCount: 0, capacity: null, system: null, loaded: false,
-  ticket: 0, applied: 0, pending: 0, failures: 0, timer: null, inFlight: null, rerun: false,
+  ticket: 0, applied: 0, pending: 0, failures: 0, timer: undefined, inFlight: null, rerun: false,
   drag: null, busy: new Set(), errors: new Map(),
 };
 
@@ -87,6 +88,7 @@ async function refresh() {
 // montrée (jamais muette) et la liste relue pour revenir à la réalité du serveur.
 // `perform` laisse l'erreur remonter (la fenêtre d'options la montre dans son formulaire) ; `mutate` l'affiche
 // sur la ligne et dans un message.
+/** @param {() => Promise<any>} call @param {{ id?: string | null }} [options] */
 async function perform(call, { id = null } = {}) {
   const ticket = nextTicket();
   state.pending += 1;
@@ -106,6 +108,7 @@ async function perform(call, { id = null } = {}) {
   }
 }
 
+/** @param {() => Promise<any>} call @param {{ id?: string | null, onSuccess?: ((payload: any) => void) | null }} [options] */
 async function mutate(call, { id = null, onSuccess = null } = {}) {
   try {
     const payload = await perform(call, { id });
@@ -121,19 +124,21 @@ async function mutate(call, { id = null, onSuccess = null } = {}) {
 function scheduleSync() {
   clearTimeout(state.timer);
   const delay = nextDelay({ openActive: isBusy(state.items), othersActive: false, hidden: document.hidden, failures: state.failures });
-  state.timer = delay == null ? null : setTimeout(async () => { await refresh(); scheduleSync(); }, delay);
+  state.timer = delay == null ? undefined : setTimeout(async () => { await refresh(); scheduleSync(); }, delay);
 }
 
 // ---------------------------------------------------------------- système
 async function loadSystem() {
   try {
     state.system = await api.status();
-  } catch (error) {
+  } catch {
     return; // l'état du serveur n'est qu'une aide : la liste fonctionne sans
   }
+  const { system } = state;
+  if (!system) return;
   const problems = [];
-  if (!state.system.ffmpeg) problems.push("FFmpeg est introuvable sur le serveur : la liste peut se remplir, mais aucun téléchargement ne démarrera tant qu'il n'est pas installé.");
-  if (!state.system.download_dir_writable) problems.push("Le dossier de téléchargement n'est pas accessible en écriture. Corrigez YTMOVIE_DIR dans .env.");
+  if (!system.ffmpeg) problems.push("FFmpeg est introuvable sur le serveur : la liste peut se remplir, mais aucun téléchargement ne démarrera tant qu'il n'est pas installé.");
+  if (!system.download_dir_writable) problems.push("Le dossier de téléchargement n'est pas accessible en écriture. Corrigez YTMOVIE_DIR dans .env.");
   el.notice.textContent = problems.join(" ");
   show(el.notice, problems.length > 0);
 }
@@ -145,12 +150,18 @@ function showUrlError(error) {
   el.url.setAttribute("aria-invalid", error ? "true" : "false");
 }
 
-// Les deux boutons d'ajout partagent la saisie de l'adresse et l'indicateur d'attente.
-async function withUrl(work) {
+// Les deux boutons d'ajout partagent la saisie de l'adresse et l'indicateur d'attente, mais seul celui
+// qui a déclenché l'ajout passe en chargement. Un second ajout est ignoré tant que le premier dure.
+let addingVideo = false;
+
+/** @param {HTMLElement} trigger @param {(url: string) => Promise<void>} work */
+async function withUrl(trigger, work) {
+  if (addingVideo) return;
   const value = el.url.value.trim();
   if (!value) { showUrlError("Collez l'URL d'une vidéo YouTube ou Facebook."); el.url.focus(); return; }
   showUrlError("");
-  setBusy(el.addBtn, true); setBusy(el.quickBtn, true);
+  addingVideo = true;
+  setBusy(trigger, true);
   show(el.adding, true);
   const timer = setTimeout(() => { el.addingText.textContent = "Le site met du temps à répondre, patientez..."; }, 8000);
   try {
@@ -161,7 +172,8 @@ async function withUrl(work) {
     clearTimeout(timer);
     el.addingText.textContent = "Lecture des informations de la vidéo...";
     show(el.adding, false);
-    setBusy(el.addBtn, false); setBusy(el.quickBtn, false);
+    setBusy(trigger, false);
+    addingVideo = false;
   }
 }
 
@@ -174,7 +186,7 @@ const added = async (data) => {
 
 // Ajout rapide : réglages par défaut de la page Télécharger, sans formulaire.
 function quickAdd() {
-  return withUrl(async (value) => {
+  return withUrl(el.quickBtn, async (value) => {
     await added(await api.waitlistAdd({ url: value }));
     el.url.value = "";
     el.url.focus();
@@ -184,7 +196,7 @@ function quickAdd() {
 // Ajout avec options : la vidéo est analysée, puis le formulaire d'options s'ouvre avant l'enregistrement.
 function configureAndAdd(event) {
   event.preventDefault();
-  return withUrl(async (value) => {
+  return withUrl(el.addBtn, async (value) => {
     const analysis = await api.analyze(value);
     openOptions({ mode: "add", analysis, video: analysis.video, analysisId: analysis.analysis_id });
   });
@@ -346,7 +358,7 @@ function startDrag(event, row) {
     list.removeEventListener("pointerup", onUp);
     list.removeEventListener("pointercancel", onCancel);
     document.removeEventListener("keydown", onKey);
-    try { list.releasePointerCapture(event.pointerId); } catch (e) { /* déjà relâchée */ }
+    try { list.releasePointerCapture(event.pointerId); } catch { /* déjà relâchée */ }
     li.classList.remove("is-dragging");
     list.classList.remove("is-sorting");
     const after = [...list.children].map((c) => c.dataset.id);
@@ -439,7 +451,7 @@ function patchStatic(row, item) {
   const chips = [
     { text: item.platform.label }, { text: o.format }, { text: `${o.resolution} max` }, { text: audioLabel(o) }, subs,
     o.size ? { text: `≈ ${formatBytes(o.size)}`, title: "Taille estimée" } : null,
-  ].filter(Boolean);
+  ].flatMap((chip) => (chip ? [chip] : []));
   row.chips.replaceChildren(...chips.map((c) => h("li", { text: c.text, title: c.title || "" })));
   row.file.replaceChildren("Fichier : ", h("code", { text: `${o.filename || ""}${extension(item)}` }), o.container ? "" : " (extension choisie au téléchargement)");
   (o.notes || []).forEach((note) => row.file.append(h("span", { class: "wl-note", text: note })));

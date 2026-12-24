@@ -61,3 +61,6 @@ Thumbs.db
 data/
 cookies.key
 *.enc
+
+# Outils JavaScript
+node_modules/

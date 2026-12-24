@@ -38,6 +38,6 @@ export function languageName(code, fallback) {
     names = names || new Intl.DisplayNames(["fr"], { type: "language" });
     const label = names.of(code);
     if (label && label !== code) return label.charAt(0).toUpperCase() + label.slice(1);
-  } catch (e) { /* code non reconnu */ }
+  } catch { /* code non reconnu */ }
   return fallback || code;
 }

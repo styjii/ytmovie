@@ -5,8 +5,11 @@ import { request, api, ApiError } from "../../static/downloader/js/api.js";
 let calls, redirected, reply;
 beforeEach(() => {
   calls = []; redirected = null;
-  globalThis.document = { querySelector: () => ({ content: "jeton" }) };
-  globalThis.location = { pathname: "/waitlist/", search: "", assign: (url) => { redirected = url; } };
+  // Doublures minimales du navigateur : seuls les membres utilisés par api.js.
+  Object.assign(globalThis, {
+    document: { querySelector: () => ({ content: "jeton" }) },
+    location: { pathname: "/waitlist/", search: "", assign: (/** @type {string} */ url) => { redirected = url; } },
+  });
   globalThis.fetch = async (path, options) => { calls.push({ path, ...options }); return reply(); };
   reply = () => new Response("{}", { status: 200 });
 });
@@ -33,6 +36,6 @@ test("les pannes deviennent des erreurs lisibles", async () => {
     [() => new Response('{"error":{"code":"x","message":"non"}}', { status: 400 }), "x", false],
   ]) {
     reply = behaviour;
-    await assert.rejects(request("/a"), (e) => e.code === code && e.retryable === retryable);
+    await assert.rejects(request("/a"), (/** @type {any} */ e) => e.code === code && e.retryable === retryable);
   }
 });

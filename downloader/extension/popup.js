@@ -1,7 +1,8 @@
 import { checkServerUrl, toNetscape } from "./netscape.js";
 
 const api = globalThis.browser ?? globalThis.chrome;
-const $ = (id) => document.getElementById(id);
+// Les identifiants sont ceux de popup.html.
+const $ = (id) => /** @type {HTMLInputElement} */ (document.getElementById(id));
 const out = (text, kind = "") => { $("out").textContent = text; $("out").className = kind; };
 
 (async () => {

@@ -8,8 +8,9 @@ export class ApiError extends Error {
   }
 }
 
-const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content || "";
+const csrf = () => /** @type {HTMLMetaElement | null} */ (document.querySelector('meta[name="csrf-token"]'))?.content || "";
 
+/** @param {string} path @param {{ method?: string, body?: object }} [options] */
 export async function request(path, { method = "GET", body } = {}) {
   let response;
   try {

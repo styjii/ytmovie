@@ -18,7 +18,7 @@ export function fit(text, limit, unit = "bytes") {
     kept += char;
     used += width;
   }
-  return kept.replace(/[ .\u200d\ufe0f]+$/u, "");
+  return kept.replace(/(?: |\.|\u200d|\ufe0f)+$/u, "");
 }
 
 export const unitLabel = (unit) => (unit === "utf16" ? "unités" : "octets");

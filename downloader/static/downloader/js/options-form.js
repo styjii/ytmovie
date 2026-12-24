@@ -26,6 +26,7 @@ const SUB_MODES = [
 // Erreurs qui concernent le nom du fichier : affichées sous le champ, qui reprend le focus.
 export const NAME_ERRORS = new Set(["invalid_filename", "file_exists", "filename_too_long", "filename_invalid"]);
 
+/** @param {HTMLElement} root @param {{ summary?: HTMLElement | null }} [options] */
 export function createOptionsForm(root, { summary = null } = {}) {
   const q = (selector) => root.querySelector(selector);
   const el = {
@@ -35,16 +36,29 @@ export function createOptionsForm(root, { summary = null } = {}) {
     name: q("#file-name"), nameExt: q("#name-ext"), nameCount: q("#name-count"), nameNotes: q("#name-notes"),
     nameError: q("#name-error"), nameReset: q("#name-reset"), formError: q("#form-error"),
   };
+  /** @type {{ analysis: Analysis | null, profile: string | null, resolution: string | null, audio: string, subsMode: string,
+   *   manual: Set<string>, auto: Set<string>, nameInfo: any, nameLimit: number | null, nameUnit: string }} */
   const state = {
     analysis: null, profile: null, resolution: null, audio: "", subsMode: "none",
     manual: new Set(), auto: new Set(), nameInfo: null, nameLimit: null, nameUnit: "bytes",
   };
   const show = (node, visible = true) => { node.hidden = !visible; };
-  const profileOf = () => state.analysis.profiles.find((p) => p.key === state.profile);
-  const resolutionOf = () => profileOf().resolutions.find((r) => r.value === state.resolution);
+  const loaded = () => {
+    if (!state.analysis) throw new Error("Formulaire d'options non chargé.");
+    return state.analysis;
+  };
+  // La sélection vient toujours des choix de l'analyse : son absence est une erreur de programmation.
+  /** @template T @param {T | undefined} value @returns {T} */
+  const selected = (value) => {
+    if (value === undefined) throw new Error("Aucune option sélectionnée.");
+    return value;
+  };
+  const profileOf = () => selected(loaded().profiles.find((p) => p.key === state.profile));
+  const resolutionOf = () => selected(profileOf().resolutions.find((r) => r.value === state.resolution));
   const platformLabel = () => state.analysis?.platform?.label || "la plateforme";
 
   // ------------------------------------------------------------ chargement
+  /** @param {Analysis} analysis @param {SavedChoice | null} [values] */
   function load(analysis, values = null) {
     state.analysis = analysis;
     const choice = initialChoice(analysis, values);
@@ -58,7 +72,7 @@ export function createOptionsForm(root, { summary = null } = {}) {
   // ------------------------------------------------------------ options
   function buildProfiles() {
     clear(el.profiles);
-    state.analysis.profiles.forEach((p) => {
+    loaded().profiles.forEach((p) => {
       const input = h("input", { type: "radio", name: "profile", value: p.key, checked: p.key === state.profile,
         onchange: () => { state.profile = p.key; buildResolutions(); updateSummary(); updateNameExt(); } });
       el.profiles.append(h("label", { class: "choice" }, input,
@@ -82,7 +96,7 @@ export function createOptionsForm(root, { summary = null } = {}) {
   }
 
   function buildAudio() {
-    const langs = state.analysis.audio_languages;
+    const langs = loaded().audio_languages;
     clear(el.audio);
     show(el.audio, langs.length > 1);
     if (langs.length > 1) {
@@ -99,7 +113,7 @@ export function createOptionsForm(root, { summary = null } = {}) {
   }
 
   function buildSubs() {
-    const { manual, automatic } = state.analysis.subtitles;
+    const { manual, automatic } = loaded().subtitles;
     clear(el.subsMode);
     SUB_MODES.forEach((m) => {
       const available = m.key === "none" || (m.key === "manual" && manual.length) || (m.key === "auto" && automatic.length)
@@ -139,7 +153,7 @@ export function createOptionsForm(root, { summary = null } = {}) {
 
   function buildSubPanels() {
     clear(el.subsPanels);
-    const { manual, automatic } = state.analysis.subtitles;
+    const { manual, automatic } = loaded().subtitles;
     if (["manual", "both"].includes(state.subsMode)) el.subsPanels.append(subPanel("Manuels", manual, state.manual));
     if (["auto", "both"].includes(state.subsMode)) el.subsPanels.append(subPanel("Automatiques", automatic, state.auto));
   }
@@ -163,7 +177,7 @@ export function createOptionsForm(root, { summary = null } = {}) {
   function describe() {
     const prof = profileOf(), res = resolutionOf(), subs = selectedSubs();
     const nSubs = subs.manual.length + subs.automatic.length;
-    const languages = state.analysis.audio_languages;
+    const languages = loaded().audio_languages;
     return {
       name: `${el.name.value}${profileExtension() === ".ext" ? " (extension automatique)" : profileExtension()}`,
       format: prof.label,
@@ -197,7 +211,7 @@ export function createOptionsForm(root, { summary = null } = {}) {
     const limit = state.nameLimit;
     const used = measure(el.name.value, state.nameUnit);
     el.nameCount.textContent = limit ? `${used} / ${limit} ${unitLabel(state.nameUnit)}. ` : "";
-    el.nameCount.dataset.near = String(Boolean(limit) && used >= limit * 0.9);
+    el.nameCount.dataset.near = String(!!limit && used >= limit * 0.9);
   }
 
   function clearNameFeedback() {
@@ -214,6 +228,7 @@ export function createOptionsForm(root, { summary = null } = {}) {
   }
 
   // `current` : le nom déjà choisi (modification) ; sinon le nom proposé par le serveur.
+  /** @param {any} info @param {string | null} [current] */
   function initName(info, current = null) {
     state.nameInfo = info;
     state.nameLimit = info?.limit ?? null;

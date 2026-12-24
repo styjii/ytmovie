@@ -19,8 +19,9 @@ const PILL_ICONS = { pending: "clock", done: "check", failed: "alert", cancelled
 const STEP_OF = { starting: 0, video: 1, audio: 1, media: 1, subtitles: 1, processing: 2, merging: 2, extracting_audio: 2, recoding: 2, converting: 2 };
 // `analysis` : l'analyse affichée ; ses choix (format, résolution, audio, sous-titres, nom) vivent dans `form`.
 // `nameLimit` et `nameUnit` ne servent qu'au champ « renommer et réessayer » d'une tâche échouée.
+/** @type {MainState} */
 const state = {
-  analysis: null, job: null, poll: null, pollStopped: null, listDirty: true, lastListAt: null, phaseSince: null, system: null,
+  analysis: null, job: null, poll: undefined, pollStopped: null, listDirty: true, lastListAt: null, phaseSince: null, system: null,
   nameLimit: null, nameUnit: "bytes", platforms: [], step: null,
 };
 
@@ -70,6 +71,7 @@ async function loadSystem() {
     return;
   }
   const s = state.system;
+  if (!s) return;
   clear(el.statusList);
   const items = [
     [s.ffmpeg, s.ffmpeg ? "FFmpeg prêt" : "FFmpeg introuvable"],
@@ -92,16 +94,17 @@ async function loadSystem() {
 async function loadPlatforms() {
   try {
     state.platforms = (await api.platforms()).platforms;
-  } catch (error) {
+  } catch {
     state.platforms = []; // sans liste, pas d'aide à la saisie : l'analyse fonctionne quand même
   }
 }
 
+/** @param {string} value @returns {Partial<Platform> | null} */
 function detectPlatform(value) {
   const text = value.trim();
   if (!text) return null;
   let host = "";
-  try { host = new URL(text.includes("://") ? text : `https://${text}`).hostname.toLowerCase().replace(/\.$/, ""); } catch (e) { return { unknown: false, partial: true }; }
+  try { host = new URL(text.includes("://") ? text : `https://${text}`).hostname.toLowerCase().replace(/\.$/, ""); } catch { return { unknown: false, partial: true }; }
   const found = state.platforms.find((p) => p.hosts.includes(host));
   if (found) return found;
   // Tant que l'adresse n'a pas de chemin, elle est peut-être encore en cours de saisie.
@@ -111,9 +114,9 @@ function detectPlatform(value) {
 
 function updatePlatformHint() {
   const found = state.platforms.length ? detectPlatform(el.url.value) : null;
-  const visible = Boolean(found) && !found.partial;
+  const visible = found !== null && !found.partial;
   show(el.urlPlatform, visible);
-  if (!visible) return;
+  if (!found || !visible) return;
   el.urlPlatform.dataset.state = found.unknown ? "unknown" : "ok";
   el.urlPlatform.textContent = found.unknown
     ? `Site non reconnu : seules les adresses ${state.platforms.map((p) => p.label).join(" et ")} sont acceptées.`
@@ -185,10 +188,12 @@ async function openConfirm(event) {
   form.hideError();
   if (state.system && !state.system.ffmpeg) { form.showError({ message: "FFmpeg est introuvable sur le serveur : installez-le d'abord.", code: "ffmpeg_missing" }); return; }
   // Le serveur dit quel nom sera réellement utilisé (nettoyé, raccourci) et si le fichier existe déjà.
+  const { analysis } = state;
+  if (!analysis) return;
   setBusy(el.reviewBtn, true);
   let check;
   try {
-    check = await api.checkFilename({ analysis_id: state.analysis.analysis_id, filename: form.values().filename });
+    check = await api.checkFilename({ analysis_id: analysis.analysis_id, filename: form.values().filename });
   } catch (error) {
     if (error.code === "analysis_expired") { show(el.analysis, false); showUrlError(describeError(error)); el.url.focus(); }
     else if (NAME_ERRORS.has(error.code)) form.showNameError(describeError(error));
@@ -199,7 +204,7 @@ async function openConfirm(event) {
   }
   form.acceptName(check.filename, check.notes);
   const d = form.describe();
-  el.confirmVideo.textContent = state.analysis.video.title;
+  el.confirmVideo.textContent = analysis.video.title;
   listNotes(el.confirmNotes, check.notes);
   clear(el.recap);
   [["Nom du fichier", d.name], ["Format", d.format], ["Résolution", d.resolution], ["Langue audio", d.audio], ["Sous-titres", d.subtitles], ["Taille estimée", d.size ? `environ ${formatBytes(d.size)}` : "inconnue"]]
@@ -209,9 +214,11 @@ async function openConfirm(event) {
 }
 
 async function startDownload() {
+  const { analysis } = state;
+  if (!analysis) return;
   setBusy(el.reviewBtn, true);
   try {
-    const data = await api.startDownload({ analysis_id: state.analysis.analysis_id, ...form.values() });
+    const data = await api.startDownload({ analysis_id: analysis.analysis_id, ...form.values() });
     if (data.already_running) toast("Cette vidéo est déjà en cours de téléchargement : voici sa progression.", "info");
     (data.filename_notes || []).forEach((note) => toast(note.message, "info", 10000));
     openJob(adopt(data.job));
@@ -230,10 +237,12 @@ async function startDownload() {
 // Met la vidéo de côté avec les choix faits ici, sans rien télécharger. Le serveur valide les choix
 // et le nom exactement comme pour un téléchargement (et refuse une vidéo déjà dans la liste).
 async function addToWaitlist() {
+  const { analysis } = state;
+  if (!analysis) return;
   form.hideError();
   setBusy(el.waitBtn, true);
   try {
-    const data = await api.waitlistAdd({ analysis_id: state.analysis.analysis_id, ...form.values() });
+    const data = await api.waitlistAdd({ analysis_id: analysis.analysis_id, ...form.values() });
     (data.filename_notes || []).forEach((note) => toast(note.message, "info", 10000));
     toast(`« ${data.item.video.title} » est dans la liste d'attente (${data.count} au total). Retrouvez-la dans l'onglet « Liste d'attente ».`, "success", 8000);
     resetAll();
@@ -267,7 +276,7 @@ function renderJob(job) {
   el.jobSub.textContent = sub;
 
   const ui = uiState(job);
-  if (state.phaseSince?.id !== job.id || state.phaseSince.phase !== job.phase) state.phaseSince = { id: job.id, phase: job.phase, at: Date.now() };
+  if (state.phaseSince?.id !== job.id || state.phaseSince?.phase !== job.phase) state.phaseSince = { id: job.id, phase: job.phase, at: Date.now() };
   renderState(job, ui);
 
   const downloading = job.active && DOWNLOAD_PHASES.has(job.phase);
@@ -352,7 +361,7 @@ function renderState(job, ui) {
   }
   let current = STEP_OF[job.phase];
   if (job.status === "pending") current = 0;
-  if (current === undefined) current = state.step?.id === job.id ? state.step.value : (job.progress > 0 ? 1 : 0);
+  if (current === undefined) current = state.step && state.step.id === job.id ? state.step.value : (job.progress > 0 ? 1 : 0);
   if (job.active && STEP_OF[job.phase] !== undefined) state.step = { id: job.id, value: current };
   [...el.steps.children].forEach((li, index) => {
     const stage = ui === "done" || index < current ? "done" : index === current ? "current" : "todo";
@@ -417,7 +426,7 @@ const othersActive = () => store.order.some((id) => id !== state.job?.id && stor
 
 function scheduleSync() {
   clearTimeout(state.poll);
-  state.poll = null;
+  state.poll = undefined;
   const delay = nextDelay({ openActive: openActive(), othersActive: othersActive(), hidden: document.hidden, failures: Math.max(pollFailures, listFailures) });
   if (delay != null) state.poll = setTimeout(syncTick, delay);
 }
@@ -426,11 +435,12 @@ async function syncTick() {
   if (ticking) { rerun = true; return; }
   ticking = true;
   clearTimeout(state.poll);
-  state.poll = null;
+  state.poll = undefined;
   try {
     const work = [];
     const open = openActive();
-    if (open) work.push(refreshOpen(state.job.id));
+    const id = openId();
+    if (open && id) work.push(refreshOpen(id));
     if (listDue({ now: Date.now(), lastListAt: state.lastListAt, dirty: state.listDirty, openActive: open, othersActive: othersActive(), hidden: document.hidden })) work.push(requestList());
     await Promise.all(work);
   } catch (error) {
@@ -500,7 +510,9 @@ function announceEnd(job) {
   else if (job.status === "failed") toast(`Le téléchargement a échoué${job.error?.message ? ` : ${job.error.message}` : "."}`, "error");
 }
 
-async function jobAction(fn, id = state.job.id, onSuccess = null) {
+/** @param {(jobId: string) => Promise<any>} fn @param {string} [id] @param {(() => void) | null} [onSuccess] */
+async function jobAction(fn, id = state.job?.id, onSuccess = null) {
+  if (!id) return;
   hideJobAlert();
   const ticket = store.ticket();
   try {
@@ -519,6 +531,7 @@ async function jobAction(fn, id = state.job.id, onSuccess = null) {
 
 async function renameAndRetry(event) {
   event.preventDefault();
+  if (!state.job) return;
   setBusy(el.renameBtn, true);
   const id = state.job.id;
   const value = el.renameInput.value;

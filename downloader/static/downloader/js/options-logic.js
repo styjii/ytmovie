@@ -15,6 +15,7 @@ const codes = (entries) => new Set((entries || []).map((entry) => entry.code));
 // Les choix de départ du formulaire. Sans `values` : ceux que la page Télécharger présélectionne. Avec
 // `values` (modification d'une vidéo de la liste d'attente) : les choix existants, dont on ne garde que ce que
 // l'analyse propose encore (l'analyse peut avoir changé depuis l'ajout).
+/** @param {Pick<Analysis, "profiles" | "default_profile" | "audio_languages" | "default_audio_language" | "subtitles">} analysis @param {SavedChoice | null} [values] */
 export function initialChoice(analysis, values = null) {
   const languages = analysis.audio_languages || [];
   if (!values) {
@@ -30,7 +31,7 @@ export function initialChoice(analysis, values = null) {
   return {
     profile: analysis.profiles.some((p) => p.key === values.profile) ? values.profile : analysis.default_profile,
     resolution: values.resolution == null ? null : String(values.resolution),
-    audio: languages.includes(values.audio_language) ? values.audio_language : "",
+    audio: values.audio_language && languages.includes(values.audio_language) ? values.audio_language : "",
     manual, auto,
     subsMode: manual.length && auto.length ? "both" : manual.length ? "manual" : auto.length ? "auto" : "none",
   };

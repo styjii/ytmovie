@@ -68,7 +68,7 @@ export function toast(message, kind = "info", ms = 6000) {
     item.addEventListener("focusout", resume);
   }
   box.append(item);
-  while (box.children.length > MAX_TOASTS) box.firstElementChild.remove();
+  while (box.children.length > MAX_TOASTS) box.firstElementChild?.remove();
 }
 
 // Confirmation modale (remplace window.confirm) : renvoie une promesse « oui / non ».
@@ -90,6 +90,7 @@ export function confirmDialog({ title, message = "", confirmLabel = "Confirmer",
 }
 
 // Affiche une erreur : la phrase lisible, puis (repliés) le code et le texte technique d'origine.
+/** @param {HTMLElement} box @param {ErrorInfo} [error] */
 export function fillError(box, { message, code, status, detail } = {}) {
   const technical = [code ? `Code : ${code}` : "", status ? `Statut HTTP : ${status}` : ""].filter(Boolean).join("   ");
   box.replaceChildren(h("p", { class: "error-box__message", text: message || "Erreur inconnue." }));
@@ -102,6 +103,7 @@ export function fillError(box, { message, code, status, detail } = {}) {
 }
 
 // Erreur quelconque (ApiError ou exception JavaScript) -> contenu pour `fillError`.
+/** @param {any} error @returns {ErrorInfo} */
 export function describeError(error, fallback = "Erreur inattendue.") {
   if (error && typeof error === "object" && "message" in error && ("code" in error || "detail" in error)) return error;
   return { message: fallback, code: "client_error", detail: `${error?.name || "Erreur"}: ${error?.message || error}` };

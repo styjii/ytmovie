@@ -92,6 +92,34 @@ class BrowserTests(StaticLiveServerTestCase):
         self.page.wait_for_load_state("networkidle")
         self.assertEqual(self.errors, [])
 
+    def test_only_the_clicked_add_button_shows_loading(self):
+        self.log_in()
+        self.page.goto("/waitlist/")
+        for clicked, other, path in (("#wl-quick-btn", "#wl-add-btn", "/api/waitlist/"),
+                                     ("#wl-add-btn", "#wl-quick-btn", "/api/analyze/")):
+            held = []
+
+            def hold(route):
+                if route.request.method == "POST":
+                    held.append(route)  # la requête reste en attente : on observe le chargement
+                else:
+                    route.continue_()
+
+            self.page.route(f"**{path}", hold)
+            self.page.fill("#wl-url", "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+            with self.page.expect_request(lambda r: r.url.endswith(path) and r.method == "POST"):
+                self.page.click(clicked)
+            expect(self.page.locator(clicked)).to_have_attribute("aria-busy", "true")
+            expect(self.page.locator(other)).not_to_have_attribute("aria-busy", "true")
+            expect(self.page.locator(other)).to_be_enabled()
+            self.page.click(other)  # ignoré : pas de second ajout en parallèle
+            expect(self.page.locator(other)).not_to_have_attribute("aria-busy", "true")
+            self.assertEqual(len(held), 1)
+            held[0].continue_()
+            expect(self.page.locator(clicked)).to_be_enabled()
+            self.page.unroute(f"**{path}")
+        self.assertEqual(self.errors, [])
+
     def test_an_unsupported_address_shows_an_error(self):
         self.log_in()
         self.page.fill("#url", "https://example.org/video")

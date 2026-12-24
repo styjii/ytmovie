@@ -8,7 +8,7 @@
     } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) {
       theme = "light";
     }
-  } catch (e) {
+  } catch {
     /* stockage indisponible : thème par défaut */
   }
   document.documentElement.setAttribute("data-theme", theme);

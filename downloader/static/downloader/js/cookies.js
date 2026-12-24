@@ -12,6 +12,7 @@ const MODES = [
   ["file", "Fichier importé", "Utilise le fichier cookies.txt importé (conservé chiffré sur le serveur)."],
   ["none", "Aucun cookie", "N'utilise jamais de cookies."],
 ];
+/** @type {CookiesState} */
 let state = { overview: null, browsers: null, token: null, draft: null };
 
 function showError(error) {
@@ -75,7 +76,7 @@ function environmentPanel(o) {
 
 function sourcePanel(o) {
   const draft = (state.draft ||= { mode: o.mode, browser: o.browser, profile: o.profile });
-  const detected = state.browsers.browsers;
+  const detected = state.browsers?.browsers ?? [];
   const radios = MODES.map(([value, label, help]) =>
     h("label", { class: "choice" },
       h("input", { type: "radio", name: "mode", value, checked: draft.mode === value, onchange: () => { draft.mode = value; render(); } }),
@@ -85,7 +86,7 @@ function sourcePanel(o) {
   if (draft.mode === "browser") {
     const select = h("select", { id: "c-browser", "aria-label": "Navigateur", onchange: (e) => { draft.browser = e.target.value; draft.profile = ""; render(); } },
       h("option", { value: "", text: "— choisir —" }),
-      ...state.browsers.supported.map((b) => {
+      ...(state.browsers?.supported ?? []).map((b) => {
         const found = detected.find((d) => d.key === b.key);
         return h("option", { value: b.key, selected: draft.browser === b.key, text: b.label + (found?.installed ? (found.usable ? "" : " (non lisible)") : " (non détecté)") });
       }));
@@ -148,12 +149,13 @@ function agentPanel(o) {
     h("button", { type: "button", class: "btn btn--primary", text: "Créer un jeton", onclick: (e) => guarded(e.currentTarget, async () => {
       state.token = await api.tokenCreate(label.value); await load();
     }) })));
-  if (state.token) {
+  const created = state.token;
+  if (created) {
     const box = h("div", { class: "notice notice--warn" },
       h("p", {}, h("strong", { text: "Copiez ce jeton maintenant : il ne sera plus affiché." })),
-      h("code", { class: "token", text: state.token.token }),
+      h("code", { class: "token", text: created.token }),
       h("div", { class: "row" },
-        h("button", { type: "button", class: "mini", text: "Copier", onclick: async () => { try { await navigator.clipboard.writeText(state.token.token); toast("Jeton copié.", "info"); } catch (e) { showError(e); } } }),
+        h("button", { type: "button", class: "mini", text: "Copier", onclick: async () => { try { await navigator.clipboard.writeText(created.token); toast("Jeton copié.", "info"); } catch (e) { showError(e); } } }),
         h("button", { type: "button", class: "mini", text: "J'ai noté le jeton", onclick: () => { state.token = null; render(); } })));
     parts.push(box);
   }

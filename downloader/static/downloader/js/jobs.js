@@ -81,6 +81,7 @@ export class JobStore {
   // cette liste est la plus récente reçue, fixe l'ordre d'affichage. Les tâches apprises APRÈS
   // l'envoi de cette requête (création, réponse plus récente) n'y figurent pas encore : on les
   // garde plutôt que de les faire disparaître.
+  /** @param {any[]} jobs @param {number} ticket @param {string | null} [keepId] */
   applyList(jobs, ticket, keepId = null) {
     const changedIds = [];
     for (const job of jobs) if (this.apply(job, ticket).changed) changedIds.push(job.id);
@@ -105,6 +106,7 @@ export class JobStore {
 // Délai avant la prochaine synchronisation, ou null : rien à surveiller, on s'arrête.
 // Actif : 1 s (4 s si l'onglet est masqué). Au repos : 15 s, onglet visible seulement (le retour
 // d'un onglet masqué relance tout de suite). En cas d'échec : 1, 2, 4, 8 s, sans insister davantage.
+/** @param {{ openActive?: boolean, othersActive?: boolean, hidden: boolean, failures?: number }} state */
 export function nextDelay({ openActive, othersActive, hidden, failures = 0 }) {
   if (failures > 0) return Math.min(1000 * 2 ** (failures - 1), 8000);
   if (openActive || othersActive) return hidden ? 4000 : 1000;

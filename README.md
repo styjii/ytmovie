@@ -426,6 +426,8 @@ Trois niveaux :
 
 Pour le bout en bout : `pip install playwright && playwright install chromium`. Ils sont ignorés par défaut ; sous proot, Chromium peut rester bloqué, ne les activez pas.
 
+Qualité du JavaScript (ESLint, types vérifiés par TypeScript, tests Node) : `npm install` puis `npm run check`.
+
 ```bash
 python manage.py check                       # configuration et prérequis
 python manage.py makemigrations --check      # migrations à jour
