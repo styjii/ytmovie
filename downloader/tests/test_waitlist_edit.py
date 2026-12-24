@@ -279,7 +279,3 @@ class ContractTests(EditCase):
         self.assertIn('id="wl-options-dialog"', waitlist_page)
         self.assertIn('id="wl-quick-btn"', waitlist_page)
         self.assertNotIn("{%", waitlist_page)
-
-    def test_static_scripts_are_served(self):
-        for name in ("options-form.js", "options-logic.js"):
-            self.assertEqual(self.client.get(f"/static/downloader/js/{name}").status_code, 200, name)

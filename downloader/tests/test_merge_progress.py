@@ -1,11 +1,17 @@
 """Pourcentage estimé pendant la fusion."""
 
+import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 from unittest import mock
 
 from django.test import SimpleTestCase
+from yt_dlp import YoutubeDL
+from yt_dlp.postprocessor.ffmpeg import FFmpegMergerPP
+
+from core.tools import ffmpeg_available
 
 from downloader.services import runner
 
@@ -28,3 +34,33 @@ class MergeProgressTests(SimpleTestCase):
             tracker.close()
         self.assertEqual((sent[-1]["phase"], sent[-1]["progress"]), ("merging", 50.0))
         self.assertTrue(sent[-1]["total_estimated"])
+
+    def test_closing_after_a_failed_merge_stops_the_watcher(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder, "v.mp4")
+            source.write_bytes(b"x")
+            tracker = runner.ProgressTracker(None, None, lambda state: None)
+            before = threading.active_count()
+            tracker.postprocessor_hook({"status": "started", "postprocessor": "Merger", "info_dict": {
+                "filepath": str(Path(folder, "out.mp4")), "__files_to_merge": [str(source)]}})
+            tracker.close()
+        self.assertEqual(threading.active_count(), before)
+
+    def test_real_yt_dlp_merger_hands_the_tracker_what_it_needs(self):
+        """Contrat avec yt-dlp : une mise à jour qui renommerait ces clés ferait disparaître le pourcentage."""
+        if not ffmpeg_available():
+            self.skipTest("FFmpeg introuvable")
+        seen = []
+        with tempfile.TemporaryDirectory() as folder:
+            video, audio, output = (str(Path(folder, n)) for n in ("v.mp4", "a.m4a", "out.mp4"))
+            for target, source in ((video, "color=s=64x64:d=1"), (audio, "sine=d=1")):
+                subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", source, target], check=True)
+            with YoutubeDL({"quiet": True, "postprocessor_hooks": [seen.append]}) as ydl:
+                ydl.run_pp(FFmpegMergerPP(ydl), {
+                    "filepath": output, "ext": "mp4", "__files_to_merge": [video, audio],
+                    "requested_formats": [{"vcodec": "h264", "acodec": "none", "protocol": "https", "filepath": video},
+                                          {"vcodec": "none", "acodec": "aac", "protocol": "https", "filepath": audio}]})
+            self.assertTrue(Path(output).is_file())
+        started = next(d for d in seen if d["status"] == "started")
+        self.assertEqual(started["info_dict"]["filepath"], output)
+        self.assertEqual(started["info_dict"]["__files_to_merge"], [video, audio])

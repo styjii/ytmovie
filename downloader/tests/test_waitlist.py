@@ -457,10 +457,6 @@ class PageTests(WaitlistTestCase):
     def test_download_page_offers_the_add_to_waitlist_button(self):
         self.assertIn('id="waitlist-btn"', self.client.get("/").content.decode())
 
-    def test_static_assets_are_served(self):
-        for name in ("waitlist.js", "waitlist-logic.js", "files.js"):
-            self.assertEqual(self.client.get(f"/static/downloader/js/{name}").status_code, 200, name)
-
     def test_api_refuses_unknown_methods(self):
         self.assertEqual(self.client.put("/api/waitlist/").status_code, 405)
         self.assertEqual(self.client.get("/api/waitlist/start-all/").status_code, 405)

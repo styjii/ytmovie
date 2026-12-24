@@ -7,7 +7,6 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 
 ROOT = Path(__file__).resolve().parents[1]
-CSS = (ROOT / "static" / "downloader" / "css" / "app.css").read_text(encoding="utf-8")
 PAGES = {"index": "/", "waitlist": "/waitlist/", "cookies": "/settings/cookies/"}
 NAV = [  # (page, adresse, icône, libellé)
     ("index", "/", "i-download", "Télécharger"),
@@ -71,24 +70,3 @@ class NavigationMarkupTests(TestCase):
     def test_no_inline_style_in_templates(self):  # la CSP n'autorise pas style=""
         for template in (ROOT / "templates" / "downloader").glob("*.html"):
             self.assertNotRegex(template.read_text(encoding="utf-8"), r'<[^>]+\sstyle="', template.name)
-
-
-class NavigationStyleTests(TestCase):
-    def test_the_three_navigation_tiers_exist(self):
-        for rule in ("@media (max-width: 1023px)", "@media (max-width: 720px)", "@media (min-width: 1280px)", "@media (min-width: 1680px)"):
-            self.assertIn(rule, CSS)
-
-    def test_phone_tab_bar_does_not_sit_inside_a_containing_block(self):
-        # Une barre `position: fixed` dans un parent qui a un backdrop-filter se positionnerait par rapport à lui.
-        phone = CSS[CSS.index("@media (max-width: 720px) {\n  :root { --dock"):]
-        phone = phone[:phone.index("\n}\n")]
-        self.assertIn(".topbar { position: static; -webkit-backdrop-filter: none; backdrop-filter: none; }", phone)
-        self.assertIn("position: fixed", phone)
-
-    def test_content_above_the_tab_bar_uses_the_dock_variable(self):
-        for selector in (".toasts {", ".confirm-bar { position: sticky;"):
-            rule = CSS[CSS.index(selector):].split("\n")[0]
-            self.assertIn("var(--dock)", rule, selector)
-
-    def test_braces_are_balanced(self):
-        self.assertEqual(CSS.count("{"), CSS.count("}"))

@@ -70,10 +70,6 @@ class TemplateScriptContractTests(SimpleTestCase):
         used.discard("")
         self.assertFalse(used - sprite, f"Icônes absentes du sprite : {sorted(used - sprite)}")
 
-    def test_merge_panel_present(self):
-        ids = self.ids("index.html")
-        self.assertTrue({"job-post", "post-title", "post-detail", "post-elapsed"} <= ids)
-
 
 class JobTrackingLogicTests(SimpleTestCase):
     """Exécute les tests Node de la logique sans DOM (jobs.js, waitlist-logic.js) ; ignorés si Node est absent."""

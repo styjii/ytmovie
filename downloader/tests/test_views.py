@@ -54,7 +54,9 @@ class ApiTests(TestCase):
         self.assertEqual(self.client.post("/").status_code, 405)
 
     def test_static_assets_are_served(self, _status):
-        for path in ("/static/downloader/css/app.css", "/static/downloader/js/main.js", "/static/downloader/fonts/archivo-variable.woff2"):
+        root = Path(__file__).resolve().parent.parent / "static"
+        assets = [p for p in root.rglob("*") if p.suffix in (".css", ".js", ".woff2")]
+        for path in (f"/static/{p.relative_to(root).as_posix()}" for p in assets):
             self.assertEqual(self.client.get(path).status_code, 200, path)
 
     # -- analyse ---------------------------------------------------------------

@@ -2,3 +2,6 @@
 # Stubs de types de Django pour Pyright : sans eux, Pyright ne connaît ni `Model.objects`, ni le type
 # des champs, ni `request.user`, et signale des centaines de fausses erreurs dans nvim / VS Code.
 django-types
+
+# Tests de bout en bout (facultatif) : puis `playwright install chromium`
+playwright

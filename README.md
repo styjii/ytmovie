@@ -416,6 +416,16 @@ Les tests n'ont besoin ni d'Internet ni de YouTube : l'analyse est testée sur d
 
 La liste d'attente a ses propres tests (`downloader/tests/test_waitlist.py` : API, ordre, planification, persistance, et deux parcours réels avec téléchargement contre le serveur HTTP local). L'ajout avec options et la modification des réglages sont couverts par `downloader/tests/test_waitlist_edit.py` (enregistrement en base, application au téléchargement futur, validation, éléments déjà lancés, anciens éléments, isolation entre comptes). La logique de suivi de l'interface (`static/downloader/js/jobs.js`, `waitlist-logic.js` et `options-logic.js` : états, libellés, ordre, garde d'ordre des réponses, cadence) est testée avec Node (`node --test downloader/tests/js/*.test.mjs`) ; `python manage.py test` l'exécute aussi (ignoré si Node est absent) et vérifie que chaque élément et chaque icône utilisés par le JavaScript existent dans les templates.
 
+Trois niveaux :
+
+| Niveau | Contenu | Commande |
+|---|---|---|
+| Unitaires et intégration (Django) | services, API, comptes, CLI, fichiers, agent | `python manage.py test --exclude-tag=e2e` |
+| JavaScript | modules sans DOM et client API | `node --test downloader/tests/js/*.test.mjs` |
+| Bout en bout (facultatif) | connexion, analyse, confirmation, liste d'attente dans Chromium | `python manage.py test --tag=e2e` |
+
+Pour le bout en bout : `pip install playwright && playwright install chromium`. Sans eux, ces tests sont ignorés.
+
 ```bash
 python manage.py check                       # configuration et prérequis
 python manage.py makemigrations --check      # migrations à jour
