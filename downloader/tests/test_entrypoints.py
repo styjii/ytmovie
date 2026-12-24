@@ -25,7 +25,7 @@ FFMPEG = bool(shutil.which("ffmpeg"))
 POSIX = os.name == "posix"
 BAD_URL = "https://vimeo.com/1"  # refusée avant tout accès réseau : message et code 2
 DEFAULT_ENV = "DJANGO_DEBUG=True\n"
-IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "tests", "node_modules")
+IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "tests", "node_modules", ".venv")
 
 
 def make_project(parent: Path, env_file: str = DEFAULT_ENV) -> Path:

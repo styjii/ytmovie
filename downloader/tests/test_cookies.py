@@ -253,7 +253,8 @@ class SourceSelectionTests(IsolatedMixin, TestCase):
         for args in (("nimporte",), ("browser", "netscape"), ("browser", "firefox", "../../etc"), ("file",)):
             with self.assertRaises(AppError, msg=args):
                 cookies.configure(*args)
-        cookies.configure("browser", "firefox", "perso")
+        with mock.patch.object(browsers, "find", return_value=(None, None)):  # indépendant des profils de la machine
+            cookies.configure("browser", "firefox", "perso")
         self.assertEqual((CookieSettings.load().browser, CookieSettings.load().profile), ("firefox", "perso"))
 
 
@@ -295,7 +296,8 @@ class RunWithCookiesTests(IsolatedMixin, TestCase):
         self.assertEqual(CookieSettings.load().last_error["code"], "bot_check")
 
     def test_configured_sources_are_never_skipped(self):
-        cookies.configure("browser", "firefox", "perso")
+        with mock.patch.object(browsers, "find", return_value=(None, None)):
+            cookies.configure("browser", "firefox", "perso")
         tried = []
 
         def action(source):

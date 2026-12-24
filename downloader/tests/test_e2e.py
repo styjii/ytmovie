@@ -1,4 +1,5 @@
-"""Parcours dans un vrai navigateur (Playwright). Ignorés si Playwright ou Chromium est absent.
+"""Parcours dans un vrai navigateur (Playwright). Désactivés par défaut (YTMOVIE_E2E=1 pour les lancer) : sous proot, Chromium peut bloquer
+indéfiniment au lieu de signaler une erreur.
 
 yt-dlp et le lancement du téléchargement sont simulés : le téléchargement réel est couvert par
 `test_runner.py`."""
@@ -23,6 +24,7 @@ except ImportError:
 
 
 @tag("e2e")
+@skipUnless(os.environ.get("YTMOVIE_E2E") == "1", "bout en bout désactivé : définir YTMOVIE_E2E=1")
 @skipUnless(sync_playwright, "Playwright n'est pas installé")
 class BrowserTests(StaticLiveServerTestCase):
     @classmethod
@@ -74,9 +76,8 @@ class BrowserTests(StaticLiveServerTestCase):
         self.analyze()
         self.page.click("#review-btn")
         self.assertFalse(DownloadJob.objects.exists(), "rien avant la confirmation")
-        self.page.click("#confirm-ok")
-        expect(self.page.locator("#confirm-ok")).to_be_hidden()
-        self.page.wait_for_load_state("networkidle")
+        with self.page.expect_response(lambda r: r.url.endswith("/api/downloads/") and r.request.method == "POST"):
+            self.page.click("#confirm-ok")
         self.assertEqual(DownloadJob.objects.count(), 1)
         self.assertEqual(self.errors, [])
 

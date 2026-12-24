@@ -422,9 +422,9 @@ Trois niveaux :
 |---|---|---|
 | Unitaires et intégration (Django) | services, API, comptes, CLI, fichiers, agent | `python manage.py test --exclude-tag=e2e` |
 | JavaScript | modules sans DOM et client API | `node --test downloader/tests/js/*.test.mjs` |
-| Bout en bout (facultatif) | connexion, analyse, confirmation, liste d'attente dans Chromium | `python manage.py test --tag=e2e` |
+| Bout en bout (facultatif) | connexion, analyse, confirmation, liste d'attente dans Chromium | `YTMOVIE_E2E=1 python manage.py test --tag=e2e` |
 
-Pour le bout en bout : `pip install playwright && playwright install chromium`. Sans eux, ces tests sont ignorés.
+Pour le bout en bout : `pip install playwright && playwright install chromium`. Ils sont ignorés par défaut ; sous proot, Chromium peut rester bloqué, ne les activez pas.
 
 ```bash
 python manage.py check                       # configuration et prérequis
