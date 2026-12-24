@@ -18,7 +18,7 @@ function showError(error) {
   const info = describeError(error, "Opération impossible.");
   fillError(errorBox, info);
   if (info.code === "auth_required") {
-    errorBox.append(h("p", {}, h("a", { href: "/admin/login/?next=/settings/cookies/", text: "Se connecter" })));
+    errorBox.append(h("p", {}, h("a", { href: "/accounts/login/?next=/settings/cookies/", text: "Se connecter" })));
   }
   errorBox.hidden = false;
   errorBox.scrollIntoView({ behavior: "smooth", block: "center" });

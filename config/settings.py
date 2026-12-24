@@ -17,6 +17,8 @@ from django.utils.csp import CSP
 from core import hardware, platforms
 from core.filenames import DestinationDirectory
 
+from .admin_url import clean_admin_url
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -132,6 +134,9 @@ YTMOVIE_AGENT_TOKEN_DAYS = max(1, env.int("YTMOVIE_AGENT_TOKEN_DAYS", default=30
 # des cookies de session transitent. « True » accepte le HTTP en clair (réseau local de confiance).
 YTMOVIE_ALLOW_INSECURE_COOKIES = env.bool("YTMOVIE_ALLOW_INSECURE_COOKIES", default=False)
 
+# Adresse de l'administration (un seul endroit à modifier : DJANGO_ADMIN_URL dans .env).
+ADMIN_URL = clean_admin_url(env.str("DJANGO_ADMIN_URL", default=""))
+
 # Authentification de la page Cookies : l'administration Django existante (compte « staff »
 # avec la permission « manage_cookies » ; un superutilisateur l'a d'office).
 # Comptes : inscription ouverte (YTMOVIE_ALLOW_SIGNUP=False la ferme : les comptes se créent alors avec
@@ -208,6 +213,8 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.LoginRequiredMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    # En dernier : remplace la page 404 technique quand DEBUG=True (voir config/errors.py).
+    "config.errors.DebugNotFoundMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"

@@ -104,7 +104,8 @@ Tous les paramètres sensibles ou propres à la machine sont dans `.env` (ignor�
 | `YTMOVIE_COOKIES_MAX_BYTES` | Taille maximale d'un fichier de cookies importé | `524288` |
 | `YTMOVIE_AGENT_TOKEN_DAYS` | Durée de validité d'un jeton d'import (extension, agent) | `30` |
 | `YTMOVIE_ALLOW_INSECURE_COOKIES` | Autorise l'import de cookies en HTTP non chiffré hors localhost (réseau de confiance uniquement) | `False` |
-| `YTMOVIE_ALLOW_SIGNUP` | `False` ferme l'inscription (les comptes se créent alors avec `createsuperuser` ou dans `/admin/`) | `True` |
+| `DJANGO_ADMIN_URL` | Chemin de l'administration ([détails](#adresse-de-ladministration)) | `coulisses-7f3k9q/` |
+| `YTMOVIE_ALLOW_SIGNUP` | `False` ferme l'inscription (les comptes se créent alors avec `createsuperuser` ou dans l'administration) | `True` |
 | `DJANGO_SECURE_COOKIES` | `True` derrière HTTPS : cookies de session et CSRF marqués `Secure` (sinon la connexion échouerait en HTTP) | `False` |
 | `YTMOVIE_LOGIN_MAX_ATTEMPTS` · `YTMOVIE_LOGIN_LOCK_MINUTES` | Échecs de connexion tolérés par identifiant et adresse, puis durée du blocage | `5` · `15` |
 | `YTMOVIE_SIGNUP_MAX_PER_HOUR` · `YTMOVIE_RESET_MAX_PER_HOUR` | Inscriptions, et demandes de réinitialisation, par adresse et par heure | `10` · `5` |
@@ -182,6 +183,16 @@ La page **Liste d'attente** (menu en haut, `/waitlist/`) met des vidéos de côt
 - **Persistance.** La liste est enregistrée en base (`WaitingItem`) : elle survit à l'arrêt et au redémarrage du serveur. Seule la *planification* en cours vit en mémoire, comme les tâches en cours : après un redémarrage, les vidéos non démarrées restent dans la liste, et il suffit de relancer. Un lancement qui échoue (par exemple un fichier du même nom apparu entre-temps) affiche sa cause sur la vidéo concernée, sans bloquer les suivantes.
 
 **Intégration.** Aucun second chemin de téléchargement : un élément lancé devient un `DownloadJob` ordinaire, créé par `runner.create_job_for` (la fonction dont `create_job` n'est plus que l'enveloppe), avec les mêmes contrôles (capacité, doublon, nom, FFmpeg). Les URL de flux ne sont pas conservées (elles expirent) : l'extraction est refaite au moment du téléchargement. Code : `services/waitlist.py` (logique et répartiteur), `waitlist_views.py`, `static/downloader/js/waitlist.js` et `waitlist-logic.js` (logique sans DOM, testée avec Node). Le formulaire d'options est partagé avec la page Télécharger : champs dans `templates/downloader/_options_fields.html`, comportement dans `static/downloader/js/options-form.js` (la logique de préremplissage, sans DOM, dans `options-logic.js`, testée avec Node).
+
+## Adresse de l'administration
+
+L'administration Django est servie par défaut à `/coulisses-7f3k9q/` ; `/admin/` répond 404. Cette valeur par défaut figure dans le code : choisissez la vôtre dans `.env`, puis redémarrez le serveur.
+
+```
+DJANGO_ADMIN_URL=votre-chemin-secret/
+```
+
+Les noms évidents (`admin`, `administrator`, `dashboard`) et les préfixes de l'application sont refusés. Masquer l'adresse ne remplace ni les mots de passe solides, ni les permissions, ni la protection CSRF, ni HTTPS. Les URL inexistantes affichent la page 404 de YTMovie, qui ne liste aucune route (même avec `DJANGO_DEBUG=True`). Les autres pages de débogage révèlent le code et les réglages : mettez `False` dès que le serveur est accessible à d'autres.
 
 ## Comptes et authentification
 
@@ -314,7 +325,7 @@ Certaines vidéos (âge, vérification anti-robot, comptes connectés ; pour Fac
 
 ### Accès et sécurité
 
-- La page et l'API exigent un compte de l'administration Django (`/admin/`) qui est « staff » et possède la permission `manage_cookies` ; un superutilisateur l'a d'office. Créer un compte : `python manage.py createsuperuser`. Le reste de l'application (téléchargements) reste ouvert comme avant.
+- La page et l'API exigent un compte de l'administration Django ([adresse configurable](#adresse-de-ladministration)) qui est « staff » et possède la permission `manage_cookies` ; un superutilisateur l'a d'office. Créer un compte : `python manage.py createsuperuser`. Le reste de l'application (téléchargements) reste ouvert comme avant.
 - Protection CSRF, taille limitée (512 Ko), jeton d'import limité en essais (429 au-delà de 10 échecs en 10 minutes).
 - Importer des cookies exige **HTTPS ou un accès depuis le serveur lui-même** (localhost, tunnel SSH). Sur un réseau local de confiance en HTTP, ajouter `YTMOVIE_ALLOW_INSECURE_COOKIES=True` à `.env` en connaissance de cause.
 - Aucune valeur de cookie n'est affichée, renvoyée par l'API, ni écrite dans les journaux ou les messages d'erreur.

@@ -88,7 +88,7 @@ class LoginView(auth_views.LoginView):
 
 
 class AdminLoginView(LoginView):
-    """Connexion de l'administration (`/admin/login/`) : même page, mêmes limites d'essais que la
+    """Connexion de l'administration (`<ADMIN_URL>login/`) : même page, mêmes limites d'essais que la
     connexion de l'application, pour que l'administration ne soit pas une porte dérobée."""
 
     redirect_authenticated_user = False  # un compte connecté sans droits verrait sinon une boucle de redirections

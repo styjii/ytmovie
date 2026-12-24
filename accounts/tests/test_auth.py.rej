@@ -1,0 +1,35 @@
+--- accounts/tests/test_auth.py
++++ accounts/tests/test_auth.py
+@@ -336,24 +337,24 @@
+ class AdminAndCsrfTests(AuthCase):
+     def test_the_admin_login_shares_the_login_page_and_its_attempt_limit(self):
+         self.make_user("root", "root@example.org", is_staff=True, is_superuser=True)
+-        page = self.client.get("/admin/login/?next=/admin/")
++        page = self.client.get(f"{reverse('admin-login')}?next={reverse('admin:index')}")
+         self.assertContains(page, "Connexion")
+         for _ in range(2):
+-            self.assertEqual(self.client.post("/admin/login/", {"username": "root", "password": "<REDACTED>"}).status_code, 200)
+-        self.assertEqual(self.client.post("/admin/login/", {"username": "root", "password": GOOD}).status_code, 429)
++            self.assertEqual(self.client.post(reverse("admin-login"), {"username": "root", "password": "<REDACTED>"}).status_code, 200)
++        self.assertEqual(self.client.post(reverse("admin-login"), {"username": "root", "password": GOOD}).status_code, 429)
+         # le compteur est commun avec la page de connexion de l'application
+         self.assertEqual(self.log_in(username="root").status_code, 429)
+ 
+     def test_the_admin_still_works_for_a_staff_account_and_never_loops_for_others(self):
+         self.make_user("root", "root@example.org", is_staff=True, is_superuser=True)
+-        response = self.client.post("/admin/login/?next=/admin/", {"username": "root", "password": GOOD})
+-        self.assertRedirects(response, "/admin/", fetch_redirect_response=False)
+-        self.assertEqual(self.client.get("/admin/").status_code, 200)
++        response = self.client.post(f"{reverse('admin-login')}?next={reverse('admin:index')}", {"username": "root", "password": GOOD})
++        self.assertRedirects(response, reverse("admin:index"), fetch_redirect_response=False)
++        self.assertEqual(self.client.get(reverse("admin:index")).status_code, 200)
+         simple = Client()
+         self.make_user("simple", "simple@example.org")
+         simple.post("/accounts/login/", {"username": "simple", "password": GOOD})
+-        self.assertEqual(simple.get("/admin/login/?next=/admin/").status_code, 200, "pas de boucle de redirections")
+-        self.assertEqual(simple.get("/admin/").status_code, 302)
++        self.assertEqual(simple.get(f"{reverse('admin-login')}?next={reverse('admin:index')}").status_code, 200, "pas de boucle de redirections")
++        self.assertEqual(simple.get(reverse("admin:index")).status_code, 302)
+ 
+     def test_an_expired_form_is_shown_again_with_an_explanation_not_a_raw_error_page(self):
+         strict = Client(enforce_csrf_checks=True)

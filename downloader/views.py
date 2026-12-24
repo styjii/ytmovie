@@ -145,7 +145,7 @@ def csrf_failure(request: HttpRequest, reason: str = "") -> HttpResponse:
             },
             status=403,
         )
-    if request.path.startswith("/accounts/") or request.path == "/admin/login/":
+    if request.path.startswith("/accounts/") or request.path == reverse("admin-login"):
         # Formulaire resté ouvert trop longtemps (ou cookies effacés) : on le réaffiche, avec une explication.
         messages.warning(request, "Le formulaire a expiré. Réessayez, s'il vous plaît.")
         return redirect(request.get_full_path() if request.method == "GET" else request.path)
