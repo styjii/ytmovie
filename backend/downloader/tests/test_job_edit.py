@@ -1,5 +1,6 @@
 from django.test import Client
 
+from downloader.services import files
 from downloader.models import DownloadJob
 from downloader.services import runner
 
@@ -25,7 +26,7 @@ class JobEditTests(WaitlistTestCase):
     def test_edit_saves_without_starting_and_drops_old_partials(self):
         self.set_status("failed")
         data = self.client.get(self.url).json()
-        folder = self.dir / f"u{self.user.pk}"
+        folder = self.dir / files.user_dir_name(self.user.pk)
         folder.mkdir(exist_ok=True)
         partial = folder / f"{data['values']['filename']}.mp4.part"
         partial.touch()

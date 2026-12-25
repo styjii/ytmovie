@@ -5,7 +5,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from django.test import SimpleTestCase, override_settings
+from django.contrib.auth.models import User
+from django.test import SimpleTestCase, TestCase, override_settings
 
 from downloader.services import files
 
@@ -56,7 +57,11 @@ class CollectFilesTests(FileTestCase):
         self.assertEqual(self.names({"requested_downloads": [{"filepath": str(outside)}]}), [])
 
 
-class ResolveDownloadFileTests(FileTestCase):
+class ResolveDownloadFileTests(FileTestCase, TestCase):
+    def setUp(self):
+        super().setUp()
+        User.objects.create_user("moi", pk=1)
+
     def test_owner_and_root_files_are_accessible(self):
         mine, legacy = self.make("u1/a.mp4"), self.make("old.mp4")
         self.assertEqual(files.resolve_download_file("u1/a.mp4", 1), mine)

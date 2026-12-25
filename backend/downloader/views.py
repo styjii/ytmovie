@@ -31,9 +31,9 @@ from .errors import AppError, describe_exception
 from .models import DownloadJob
 from .services import naming, runner
 from .services.analysis_records import run_analysis, save_analysis
-from .services.files import resolve_download_file
+from .services.files import destination_for, resolve_download_file
 from .services.options import parse_filename
-from .services.system import system_status
+from .services.system import download_dir_writable, system_status
 from .services.waitlist import current_choice
 
 log = logging.getLogger("ytmovie")
@@ -66,7 +66,10 @@ class StatusView(BaseAPIView):
     """Prérequis du serveur (FFmpeg, moteur JS, dossier) : aucune donnée sensible."""
 
     def get(self, request):
-        return Response(system_status())
+        folder = destination_for(request.user.pk)
+        return Response(
+            {**system_status(), "download_dir": str(folder), "download_dir_writable": download_dir_writable(folder)}
+        )
 
 
 class PlatformsView(BaseAPIView):

@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlparse
 
 from django.test import Client, TestCase, TransactionTestCase, override_settings
 
+from downloader.services import files
 from downloader.errors import AppError
 from downloader.models import DownloadJob, WaitingItem
 from downloader.services import analysis as analysis_service
@@ -68,7 +69,7 @@ class WaitlistTestCase(TestCase):
     @property
     def udir(self) -> Path:
         """Dossier de téléchargement du compte de test (un sous-dossier par compte)."""
-        path = self.dir / f"u{self.user.pk}"
+        path = self.dir / files.user_dir_name(self.user.pk)
         path.mkdir(exist_ok=True)
         return path
 
@@ -487,7 +488,7 @@ class RealDownloadTests(TransactionTestCase):
     @property
     def udir(self) -> Path:
         """Dossier de téléchargement du compte de test (un sous-dossier par compte)."""
-        path = self.dir / f"u{self.user.pk}"
+        path = self.dir / files.user_dir_name(self.user.pk)
         path.mkdir(exist_ok=True)
         return path
 

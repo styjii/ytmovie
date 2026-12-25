@@ -23,8 +23,8 @@ def _nearest_existing(path: Path) -> Path:
     return path
 
 
-def download_dir_writable() -> bool:
-    target = _nearest_existing(Path(settings.YTMOVIE_DIR))
+def download_dir_writable(path: Path | None = None) -> bool:
+    target = _nearest_existing(path or Path(settings.YTMOVIE_DIR))
     return target.is_dir() and os.access(target, os.W_OK | os.X_OK)
 
 

@@ -12,6 +12,7 @@ from unittest import mock
 from django.contrib.auth import get_user_model
 from django.test import Client, TestCase, TransactionTestCase, override_settings
 
+from downloader.services import files
 from downloader.models import DownloadJob, VideoAnalysis
 from downloader.services import analysis as analysis_service
 from downloader.services import runner
@@ -39,7 +40,7 @@ class FilenameApiTests(TestCase):
         self.client = Client()
         self.user = login(self.client)
         # Chaque compte télécharge dans son propre dossier : c'est là que se trouvent « ses » fichiers.
-        self.dir = self.root / f"u{self.user.pk}"
+        self.dir = self.root / files.user_dir_name(self.user.pk)
         self.dir.mkdir()
         start_patches(
             self,
@@ -260,7 +261,7 @@ class RealDownloadNameTests(TransactionTestCase):
                     break
         self.assertEqual(job["status"], "done", job.get("error"))
         user = get_user_model().objects.get(username="alice")
-        self.assertTrue((self.dir / f"u{user.pk}" / job["files"][0]["name"]).is_file())
+        self.assertTrue((self.dir / files.user_dir_name(user.pk) / job["files"][0]["name"]).is_file())
 
     def test_subtitle_failures_are_surfaced_as_warnings(self):
         options = DownloadOptions(profile="mp4", resolution="480", cap=480, audio_language=None,

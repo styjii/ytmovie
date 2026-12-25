@@ -18,6 +18,22 @@ def owner_field(related_name: str) -> models.ForeignKey:
     )
 
 
+class UserFolder(models.Model):
+    """Sous-dossier de téléchargement d'un compte (voir `services.files`)."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="download_folder"
+    )
+    name = models.CharField(max_length=120)
+    key = models.CharField(max_length=360, unique=True, help_text="Nom sans distinction de casse.")
+
+    class Meta:
+        verbose_name = "dossier de compte"
+
+    def __str__(self) -> str:
+        return self.name
+
+
 class VideoAnalysis(models.Model):
     """Résultat d'une analyse (extract_info, sans téléchargement).
 

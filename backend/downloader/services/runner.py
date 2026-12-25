@@ -33,7 +33,7 @@ from core.formats import build_subtitle_args
 
 from ..errors import AppError, classify_error, classify_exception, clean_message, describe_exception
 from ..models import DownloadJob, VideoAnalysis
-from .files import collect_files, destination_for, file_entry, resolve_download_file
+from .files import adopt_partials, collect_files, destination_for, file_entry, resolve_download_file
 from .options import DownloadOptions
 from . import cookies, info_cache
 from .ytdlp import build_ydl_opts
@@ -649,7 +649,10 @@ def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
             warnings=[],
             retryable=False,
         )
-        directory = destination_for(job.owner_id) if job.owner_id is not None else None
+        directory = None
+        if job.owner_id is not None:
+            directory = destination_for(job.owner_id)
+            adopt_partials(job.owner_id, options.filename or "")
         spec = DownloadSpec(job.url, job.platform, job.video_id, job.title, options, directory)
         result = execute_download(spec, database_sink(job_id), cancel, cookie_notes)
         total = result.total_bytes
@@ -864,6 +867,8 @@ def ensure_job_editable(job: DownloadJob) -> None:
 
 
 def _discard_partials(owner_id: int | None, stem: str) -> None:
+    if owner_id is not None:
+        adopt_partials(owner_id, stem)  # ceux d'un ancien dossier « u<id> » sont écartés aussi
     folder = destination_for(owner_id)
     if not stem or not folder.is_dir():
         return

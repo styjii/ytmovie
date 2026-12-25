@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import logging
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.db import IntegrityError, transaction
+
+from core.filenames import is_own_file
 
 log = logging.getLogger("ytmovie")
 
@@ -19,19 +24,95 @@ def download_root() -> Path:
     return Path(settings.YTMOVIE_DIR).resolve()
 
 
-# Chaque compte télécharge dans son propre sous-dossier (« u<identifiant> ») : deux utilisateurs ne
-# partagent ni noms de fichiers, ni fichiers, ni conflits de noms. La CLI, elle, écrit à la racine.
-_USER_DIR = re.compile(r"^u\d+$")
+# Tous les chemins de téléchargement sont résolus ici. Chaque compte a son sous-dossier, nommé d'après
+# son identifiant de connexion ; la CLI écrit à la racine. Le nom est attribué une seule fois puis
+# conservé en base (`UserFolder`) : renommer un compte ne déplace rien, et le dossier d'un compte
+# supprimé n'est jamais redonné à un autre.
+_LEGACY_DIR = re.compile(r"^u\d+$", re.IGNORECASE)  # anciens dossiers « u<id> » : noms réservés
+_FORBIDDEN = re.compile(r"[^\w.@+-]")
+_WINDOWS_RESERVED = {"con", "prn", "aux", "nul", *(f"{p}{n}" for p in ("com", "lpt") for n in range(1, 10))}
+_MAX_DIR_BYTES = 100
+_MAX_DIR_TRIES = 1000
+
+
+def legacy_dir_name(owner_id: int) -> str:
+    """Ancien dossier « u<id> », encore lu pour les téléchargements déjà enregistrés."""
+    return f"u{int(owner_id)}"
+
+
+def safe_dir_name(username: str) -> str:
+    """Identifiant transformé en nom de dossier valide sous Linux et Windows."""
+    name = _FORBIDDEN.sub("_", unicodedata.normalize("NFC", username))
+    name = name.encode("utf-8")[:_MAX_DIR_BYTES].decode("utf-8", "ignore").strip(". ")
+    if not name:
+        return "compte"
+    stem, dot, rest = name.partition(".")
+    return f"{stem}_{dot}{rest}" if stem.casefold() in _WINDOWS_RESERVED else name
+
+
+def _used_on_disk(name: str) -> bool:
+    """Un dossier non vide (ou un fichier) porte déjà ce nom, à la casse près."""
+    root = download_root()
+    try:
+        return any(
+            entry.name.casefold() == name.casefold() and (not entry.is_dir() or any(entry.iterdir()))
+            for entry in root.iterdir()
+        )
+    except FileNotFoundError:
+        return False
+    except OSError as exc:  # la vérification d'écriture du téléchargement donnera l'erreur précise
+        log.warning("Dossier de destination illisible (%s) : %s", root, exc)
+        return False
 
 
 def user_dir_name(owner_id: int) -> str:
-    return f"u{int(owner_id)}"
+    """Nom du sous-dossier d'un compte, attribué à la première demande."""
+    from ..models import UserFolder
+
+    known = UserFolder.objects.filter(user_id=owner_id).values_list("name", flat=True)
+    if name := known.first():
+        return name
+    base = safe_dir_name(get_user_model().objects.get(pk=owner_id).get_username())
+    for number in range(1, _MAX_DIR_TRIES):
+        name = base if number == 1 else f"{base}-{number}"
+        if _LEGACY_DIR.match(name) or _used_on_disk(name):
+            continue
+        try:
+            with transaction.atomic():
+                UserFolder.objects.create(user_id=owner_id, name=name, key=name.casefold())
+            return name
+        except IntegrityError:  # nom pris par un autre compte, ou attribution simultanée
+            if current := known.first():
+                return current
+    raise RuntimeError(f"Aucun nom de dossier libre pour le compte {owner_id}.")
 
 
 def destination_for(owner_id: int | None = None) -> Path:
     """Dossier de destination d'un compte (la racine sans compte : CLI, anciens téléchargements)."""
     root = download_root()
     return root if owner_id is None else root / user_dir_name(owner_id)
+
+
+def is_partial(name: str) -> bool:
+    return name.endswith(PARTIAL_SUFFIXES) or ".part-Frag" in name
+
+
+def adopt_partials(owner_id: int, stem: str) -> None:
+    """Reprise après échec : les fichiers partiels restés dans « u<id> » suivent dans le dossier actuel."""
+    old = download_root() / legacy_dir_name(owner_id)
+    if not stem or old.is_symlink() or not old.is_dir():
+        return
+    try:
+        partials = [p for p in old.iterdir() if is_own_file(p.name, stem) and is_partial(p.name)]
+        if not partials:
+            return
+        new = destination_for(owner_id)
+        new.mkdir(parents=True, exist_ok=True)
+        for path in partials:
+            if not (new / path.name).exists():
+                path.rename(new / path.name)
+    except OSError as exc:  # au pire, le téléchargement repart de zéro
+        log.warning("Fichiers partiels non repris (%s) : %s", old, exc)
 
 
 def _kind(path: Path) -> str:
@@ -113,8 +194,8 @@ def collect_files(
 def resolve_download_file(name: str, owner_id: int | None = None) -> Path | None:
     """Chemin réel d'un fichier enregistré, ou None s'il sort du dossier de destination.
 
-    Avec `owner_id`, le fichier ne doit pas se trouver dans le dossier d'un autre compte
-    (contrôle supplémentaire : le chemin vient déjà d'une tâche qui appartient à ce compte)."""
+    Avec `owner_id`, seuls sont admis son dossier, son ancien dossier « u<id> » et les fichiers
+    posés à la racine (anciens téléchargements) ; la tâche appartient déjà à ce compte."""
     root = download_root()
     try:
         target = (root / name).resolve()
@@ -123,7 +204,7 @@ def resolve_download_file(name: str, owner_id: int | None = None) -> Path | None
     if not target.is_relative_to(root) or not target.is_file():
         return None
     if owner_id is not None:
-        top = target.relative_to(root).parts[0]
-        if _USER_DIR.match(top) and top != user_dir_name(owner_id):
+        parts = target.relative_to(root).parts
+        if len(parts) > 1 and parts[0] not in (legacy_dir_name(owner_id), user_dir_name(owner_id)):
             return None
     return target
