@@ -1,0 +1,211 @@
+Mode git : oui
+
+INCLUS (183)
+  + .gitignore
+  + README.md
+  + backend/.env.example
+  + backend/.gitignore
+  + backend/accounts/__init__.py
+  + backend/accounts/apps.py
+  + backend/accounts/forms.py
+  + backend/accounts/templates/accounts/_field.html
+  + backend/accounts/templates/accounts/_form_errors.html
+  + backend/accounts/templates/accounts/auth_base.html
+  + backend/accounts/templates/accounts/login.html
+  + backend/accounts/templates/accounts/password_reset_complete.html
+  + backend/accounts/templates/accounts/password_reset_confirm.html
+  + backend/accounts/templates/accounts/password_reset_done.html
+  + backend/accounts/templates/accounts/password_reset_email.txt
+  + backend/accounts/templates/accounts/password_reset_form.html
+  + backend/accounts/templates/accounts/password_reset_subject.txt
+  + backend/accounts/templates/accounts/signup.html
+  + backend/accounts/templates/accounts/signup_closed.html
+  + backend/accounts/tests/__init__.py
+  + backend/accounts/tests/test_admin_url.py
+  + backend/accounts/tests/test_auth.py  [7 secret(s) masqué(s)]
+  + backend/accounts/throttle.py
+  + backend/accounts/urls.py
+  + backend/accounts/views.py
+  + backend/agent/ytmovie_cookie_agent.py
+  + backend/config/__init__.py
+  + backend/config/admin_url.py
+  + backend/config/asgi.py
+  + backend/config/errors.py
+  + backend/config/settings.py  [2 secret(s) masqué(s)]
+  + backend/config/urls.py
+  + backend/config/wsgi.py
+  + backend/core/__init__.py
+  + backend/core/command.py
+  + backend/core/console.py
+  + backend/core/environment.py
+  + backend/core/errors.py
+  + backend/core/filenames.py
+  + backend/core/formats.py
+  + backend/core/hardware.py
+  + backend/core/mediacheck.py
+  + backend/core/platforms.py
+  + backend/core/test_environment.py
+  + backend/core/test_hardware.py
+  + backend/core/test_mediacheck.py
+  + backend/core/test_oop.py
+  + backend/core/test_ytmovie.py
+  + backend/core/tools.py
+  + backend/core/ytmovie.py
+  + backend/core/ytmovie.sh
+  + backend/downloader/__init__.py
+  + backend/downloader/admin.py
+  + backend/downloader/api/__init__.py
+  + backend/downloader/api/authentication.py
+  + backend/downloader/api/base.py
+  + backend/downloader/api/exceptions.py
+  + backend/downloader/api/parsers.py
+  + backend/downloader/api/permissions.py
+  + backend/downloader/api/serializers.py
+  + backend/downloader/api/throttling.py
+  + backend/downloader/apps.py
+  + backend/downloader/checks.py
+  + backend/downloader/cli.py
+  + backend/downloader/cookie_views.py
+  + backend/downloader/errors.py
+  + backend/downloader/extension/README.txt
+  + backend/downloader/extension/manifest.json
+  + backend/downloader/extension/netscape.js
+  + backend/downloader/extension/popup.html
+  + backend/downloader/extension/popup.js
+  + backend/downloader/management/__init__.py
+  + backend/downloader/management/commands/__init__.py
+  + backend/downloader/management/commands/claim_legacy_data.py
+  + backend/downloader/management/commands/ytmovie.py
+  + backend/downloader/migrations/0001_initial.py
+  + backend/downloader/migrations/0002_job_error_detail_and_warnings.py
+  + backend/downloader/migrations/0003_cookie_settings_and_agent_tokens.py
+  + backend/downloader/migrations/0004_platform_and_longer_video_ids.py
+  + backend/downloader/migrations/0005_job_total_estimated.py
+  + backend/downloader/migrations/0006_waiting_list.py
+  + backend/downloader/migrations/0007_owner.py
+  + backend/downloader/migrations/0008_waitingitem_analysis.py
+  + backend/downloader/migrations/__init__.py
+  + backend/downloader/models.py
+  + backend/downloader/services/__init__.py
+  + backend/downloader/services/analysis.py
+  + backend/downloader/services/analysis_records.py
+  + backend/downloader/services/browsers.py
+  + backend/downloader/services/cookie_file.py
+  + backend/downloader/services/cookie_store.py
+  + backend/downloader/services/cookies.py
+  + backend/downloader/services/files.py
+  + backend/downloader/services/info_cache.py
+  + backend/downloader/services/naming.py
+  + backend/downloader/services/options.py
+  + backend/downloader/services/runner.py
+  + backend/downloader/services/system.py
+  + backend/downloader/services/waitlist.py
+  + backend/downloader/services/ytdlp.py
+  + backend/downloader/static/downloader/css/app.css
+  + backend/downloader/static/downloader/fonts/OFL-Archivo.txt
+  + backend/downloader/static/downloader/img/favicon.svg
+  + backend/downloader/static/downloader/js/api.js
+  + backend/downloader/static/downloader/js/cookies.js
+  + backend/downloader/static/downloader/js/dom.js
+  + backend/downloader/static/downloader/js/filename.js
+  + backend/downloader/static/downloader/js/files.js
+  + backend/downloader/static/downloader/js/format.js
+  + backend/downloader/static/downloader/js/jobs.js
+  + backend/downloader/static/downloader/js/main.js
+  + backend/downloader/static/downloader/js/options-form.js
+  + backend/downloader/static/downloader/js/options-logic.js
+  + backend/downloader/static/downloader/js/theme-init.js
+  + backend/downloader/static/downloader/js/theme-only.js
+  + backend/downloader/static/downloader/js/theme.js
+  + backend/downloader/static/downloader/js/waitlist-logic.js
+  + backend/downloader/static/downloader/js/waitlist.js
+  + backend/downloader/templates/downloader/404.html
+  + backend/downloader/templates/downloader/_options_fields.html
+  + backend/downloader/templates/downloader/_topbar.html
+  + backend/downloader/templates/downloader/base.html
+  + backend/downloader/templates/downloader/cookies.html
+  + backend/downloader/templates/downloader/index.html
+  + backend/downloader/templates/downloader/waitlist.html
+  + backend/downloader/tests/__init__.py
+  + backend/downloader/tests/fixtures.py
+  + backend/downloader/tests/helpers.py
+  + backend/downloader/tests/js/api.test.mjs
+  + backend/downloader/tests/js/format.test.mjs
+  + backend/downloader/tests/js/jobs.test.mjs
+  + backend/downloader/tests/js/jsconfig.json
+  + backend/downloader/tests/js/options.test.mjs
+  + backend/downloader/tests/js/waitlist.test.mjs
+  + backend/downloader/tests/test_agent.py
+  + backend/downloader/tests/test_analysis.py
+  + backend/downloader/tests/test_api_security.py
+  + backend/downloader/tests/test_checks.py
+  + backend/downloader/tests/test_cli.py
+  + backend/downloader/tests/test_cookies.py  [1 secret(s) masqué(s)]
+  + backend/downloader/tests/test_e2e.py
+  + backend/downloader/tests/test_entrypoints.py
+  + backend/downloader/tests/test_filenames.py
+  + backend/downloader/tests/test_files.py
+  + backend/downloader/tests/test_isolation.py  [1 secret(s) masqué(s)]
+  + backend/downloader/tests/test_merge_progress.py
+  + backend/downloader/tests/test_navigation.py
+  + backend/downloader/tests/test_not_found.py
+  + backend/downloader/tests/test_performance.py
+  + backend/downloader/tests/test_platforms.py  [1 secret(s) masqué(s)]
+  + backend/downloader/tests/test_runner.py  [1 secret(s) masqué(s)]
+  + backend/downloader/tests/test_ui.py
+  + backend/downloader/tests/test_validators.py  [1 secret(s) masqué(s)]
+  + backend/downloader/tests/test_views.py
+  + backend/downloader/tests/test_waitlist.py
+  + backend/downloader/tests/test_waitlist_edit.py
+  + backend/downloader/urls.py
+  + backend/downloader/validators.py
+  + backend/downloader/views.py
+  + backend/downloader/waitlist_views.py
+  + backend/manage.py
+  + backend/pyrightconfig.json
+  + backend/requirements-dev.txt
+  + backend/requirements.txt
+  + frontend/.agents/skills/react-router/SKILL.md
+  + frontend/.agents/skills/react-router/references/data-mode.md
+  + frontend/.agents/skills/react-router/references/declarative-mode.md
+  + frontend/.agents/skills/react-router/references/framework-mode.md
+  + frontend/.agents/skills/react-router/references/rsc.md
+  + frontend/.dockerignore
+  + frontend/.gitignore
+  + frontend/Dockerfile
+  + frontend/app/app.css
+  + frontend/app/root.tsx
+  + frontend/app/routes/home.tsx
+  + frontend/app/routes.ts
+  + frontend/app/welcome/logo-dark.svg
+  + frontend/app/welcome/logo-light.svg
+  + frontend/app/welcome/welcome.tsx
+  + frontend/package.json
+  + frontend/react-router.config.ts
+  + frontend/tsconfig.json
+  + frontend/vite.config.ts
+
+EXCLUS (23)
+  - .git/ : VCS (régénérable) [843 fichier(s)]
+  - .ruff_cache/ : cache (régénérable) [2 fichier(s)]
+  - .venv/ : dépendances (régénérable) [10590 fichier(s)]
+  - backend/.env : fichier sensible (« .env »)
+  - backend/accounts/__pycache__/ : cache (régénérable) [6 fichier(s)]
+  - backend/accounts/tests/__pycache__/ : cache (régénérable) [3 fichier(s)]
+  - backend/agent/__pycache__/ : cache (régénérable) [1 fichier(s)]
+  - backend/config/__pycache__/ : cache (régénérable) [6 fichier(s)]
+  - backend/core/.venv/ : dépendances (régénérable) [4 fichier(s)]
+  - backend/core/__pycache__/ : cache (régénérable) [17 fichier(s)]
+  - backend/data/cookies.enc : fichier binaire
+  - backend/data/cookies.key : lien symbolique (non suivi : peut sortir du projet)
+  - backend/db.sqlite3 : fichier binaire
+  - backend/downloader/__pycache__/ : cache (régénérable) [12 fichier(s)]
+  - backend/downloader/api/__pycache__/ : cache (régénérable) [8 fichier(s)]
+  - backend/downloader/management/__pycache__/ : cache (régénérable) [1 fichier(s)]
+  - backend/downloader/management/commands/__pycache__/ : cache (régénérable) [3 fichier(s)]
+  - backend/downloader/migrations/__pycache__/ : cache (régénérable) [9 fichier(s)]
+  - backend/downloader/services/__pycache__/ : cache (régénérable) [17 fichier(s)]
+  - backend/downloader/static/downloader/fonts/archivo-variable.woff2 : fichier binaire
+  - backend/downloader/tests/__pycache__/ : cache (régénérable) [25 fichier(s)]
+  - backend/staticfiles/ : dossier généré/données : ignoré par git, aucun fichier suivi [0 fichier(s)]
+  - frontend/public/favicon.ico : fichier binaire

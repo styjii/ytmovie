@@ -1,66 +1,10 @@
-# Environnement virtuel du projet : .venv à la racine, partagé par le web, manage.py et la CLI
+# Environnements virtuels
 .venv/
 venv/
-env/
+ENV/
 
-# Secrets et configuration locale
-.env
-.env.*
-!.env.example
-
-# Cookies YouTube
-cookies*.txt
-*cookies*.txt
-*.cookies
-
-# Bases de données locales
-db.sqlite3
-db.sqlite3-*
-test_db.sqlite3*
-*.sqlite3
-*.sqlite3-journal
-*.db
-
-# Python et caches
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.coverage
-htmlcov/
-*.egg-info/
-
-# Django
-staticfiles/
-media/
-*.log
-
-# Téléchargements et fichiers temporaires
-Videos/
-Downloads/
-*.mp4
-*.mkv
-*.webm
-*.m4a
-*.srt
-*.vtt
-*.part
-*.ytdl
-*.tmp
-*.temp
-
-# Éditeurs et système
-.idea/
-.vscode/
-*.swp
+# Système & Éditeurs
 .DS_Store
-Thumbs.db
-
-# Données privées du serveur : cookies importés (chiffrés) et clé de chiffrement
-data/
-cookies.key
-*.enc
-
-# Outils JavaScript
-node_modules/
+*.swp
+.vscode/
+.idea/

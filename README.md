@@ -532,3 +532,12 @@ Les routes `/api/…` sont des vues DRF. Après une mise à jour : `pip install 
 - Erreurs : `{"error": {"code", "message", "retryable", "detail"?}}`.
 - Un corps de requête doit être en `application/json` (ou `multipart/form-data` pour les cookies), sinon 415.
 - Les analyses sont limitées à `YTMOVIE_ANALYZE_MAX_PER_MINUTE` (60) par compte, puis 429.
+
+## Frontend React
+
+    cd backend && python manage.py migrate && python manage.py runserver
+    cd frontend && npm install && npm run dev        # http://localhost:5173
+
+Production : `npm run build && npm run start`. Variable `DJANGO_URL` : adresse de Django
+(défaut http://127.0.0.1:8000). Accès par le réseau local : ajouter `--host` à la commande
+et l'adresse IP à `DJANGO_ALLOWED_HOSTS` dans `backend/.env`.
