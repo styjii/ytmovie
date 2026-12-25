@@ -21,7 +21,7 @@ export default function Settings() {
       <section className="card bg-base-100 card-body">
         <label className="fieldset">Thème
           <select className="select w-full" value={theme} onChange={(e) => choose(e.target.value)}>
-            <option value="">Système</option><option value="light">Clair</option><option value="dark">Sombre</option><option value="nord">Nord</option>
+            <option value="">Système</option><option value="light">Clair</option><option value="dracula">Sombre</option><option value="synthwave">Nord</option>
           </select>
         </label>
       </section>

@@ -156,7 +156,7 @@ Les fichiers statiques sont servis par WhiteNoise, y compris avec `DJANGO_DEBUG=
 
 **Erreurs.** Aucune erreur n'est masquée : chaque message d'erreur (yt-dlp, serveur, réseau, système de fichiers) s'affiche dans l'interface avec une phrase lisible et, repliés sous « Détails techniques », son code et le texte technique d'origine. Les messages d'erreur restent affichés jusqu'à leur fermeture. Un téléchargement terminé mais incomplet (par exemple des sous-titres refusés par YouTube, que yt-dlp ne traite que comme un avertissement) affiche un bandeau d'avertissement. Si l'échec vient du nom du fichier (`Errno 36`, nom refusé), un champ « Renommer et réessayer » apparaît.
 
-Trois thèmes sont disponibles en haut à droite : **Dark**, **Light** et **Nord** (le choix est mémorisé ; sans choix, le thème suit le système). L'interface s'adapte aux écrans mobiles et respecte la préférence « réduire les animations ».
+Trois thèmes sont disponibles dans les paramètres : **Clair** (`light`), **Sombre** (`dracula`) et **Nord** (`synthwave`) (le choix est mémorisé ; sans choix, le thème suit le système). L'interface s'adapte aux écrans mobiles et respecte la préférence « réduire les animations ».
 
 ## Navigation et affichage selon l'écran
 

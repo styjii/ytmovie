@@ -11,7 +11,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <title>YTMovie</title>
         <Meta />
         <Links />
-        <script dangerouslySetInnerHTML={{ __html: "try{var t=localStorage.theme;if(t)document.documentElement.dataset.theme=t}catch(e){}" }} />
+        <script dangerouslySetInnerHTML={{ __html: "try{var t=localStorage.theme,n={dark:'dracula',nord:'synthwave'}[t];if(n)localStorage.theme=t=n;if(t)document.documentElement.dataset.theme=t}catch(e){}" }} />
       </head>
       <body className="min-h-screen bg-base-200">
         {children}

@@ -1,6 +1,6 @@
 @import "tailwindcss";
 @plugin "daisyui" {
-  themes: light --default, dark --prefersdark, nord;
+  themes: light --default, dracula --prefersdark, synthwave;
 }
 
 @media (prefers-reduced-motion: no-preference) {
