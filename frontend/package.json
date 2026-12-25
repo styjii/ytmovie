@@ -3,10 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "react-router build",
-    "dev": "react-router dev",
-    "start": "vite preview --host",
-    "typecheck": "react-router typegen && tsc"
+    "build": "node --import ./quiet-vite.mjs node_modules/@react-router/dev/bin.js build",
+    "dev": "node --import ./quiet-vite.mjs node_modules/@react-router/dev/bin.js dev",
+    "start": "node --import ./quiet-vite.mjs node_modules/vite/bin/vite.js preview --host",
+    "typecheck": "node --import ./quiet-vite.mjs node_modules/@react-router/dev/bin.js typegen && tsc"
   },
   "dependencies": {
     "@react-router/node": "^7",
