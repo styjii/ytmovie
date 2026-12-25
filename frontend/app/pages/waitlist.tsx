@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Alert } from "../components/Alert";
 import { JobCard } from "../components/JobCard";
 import { OptionsForm } from "../components/OptionsForm";
+import { WaitlistSkeleton } from "../components/Skeletons";
 import { UrlForm } from "../components/UrlForm";
 import { useAction } from "../hooks/useAction";
 import { usePoll } from "../hooks/usePoll";
@@ -12,6 +13,7 @@ export default function Waitlist() {
   const list = usePoll<any>("waitlist/", (d) => d.scheduled_count > 0 || d.items.some((i: any) => i.job?.active));
   const [url, setUrl] = useState("");
   const [edit, setEdit] = useState<any>();
+  const [adding, setAdding] = useState(false);
   const { busy, error, run } = useAction();
   const act = (action: () => Promise<unknown>) => run(async () => { await action(); await list.load(); });
   const items: any[] = list.data?.items ?? [];
@@ -22,7 +24,10 @@ export default function Waitlist() {
   };
   return (
     <>
-      <UrlForm url={url} onChange={setUrl} busy={busy} placeholder="Lien à ajouter" label="Ajouter" onSubmit={() => act(() => waitlistService.add({ url })).then((ok) => ok && setUrl(""))}>
+      <UrlForm url={url} onChange={setUrl} busy={busy} placeholder="Lien à ajouter" label="Ajouter" onSubmit={() => {
+        setAdding(true);
+        act(() => waitlistService.add({ url })).then((ok) => { if (ok) setUrl(""); setAdding(false); });
+      }}>
         Ajouter
       </UrlForm>
       <div className="flex flex-wrap gap-2">
@@ -31,7 +36,8 @@ export default function Waitlist() {
         <button className="btn btn-sm" disabled={busy} onClick={() => act(waitlistService.clearFinished)}>Retirer les terminés</button>
       </div>
       <Alert text={error || list.error} />
-      {list.data && items.length === 0 && <p>La liste est vide. Ajoutez un lien ci-dessus.</p>}
+      {!list.data && !list.error && <WaitlistSkeleton label="Chargement de la liste" />}
+      {!adding && list.data && items.length === 0 && <p>La liste est vide. Ajoutez un lien ci-dessus.</p>}
       {items.map((item, i) => (
         <article key={item.id} className="card bg-base-100 p-4 gap-2 appear">
           {item.job ? <JobCard job={item.job} reload={list.load} /> : (
@@ -56,6 +62,7 @@ export default function Waitlist() {
           )}
         </article>
       ))}
+      {adding && <WaitlistSkeleton />}
     </>
   );
 }

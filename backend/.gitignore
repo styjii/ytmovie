@@ -1,29 +1,31 @@
-# Environnements virtuels
+# Secrets et données privées (cookies chiffrés et clé)
+.env
+.env.*
+!.env.example
+/data/
+*.key
+cookies*.txt
+
+# Base de données et fichiers générés
+*.sqlite3
+*.sqlite3-*
+/media/
+/staticfiles/
+local_settings.py
+*.log
+
+# Python
+__pycache__/
+*.py[codz]
+*$py.class
 .venv/
 venv/
 ENV/
 
-# Byte-compiled / optimized / DLL files
-__pycache__/
-*.py[codz]
-*$py.class
-
-# Django
-*.log
-local_settings.py
-db.sqlite3
-db.sqlite3-journal
-media/
-staticfiles/
-
-# Secrets
-.env
-.env.*
-!.env.example
-
-# Tests & outils
+# Tests et outils
 .pytest_cache/
 .coverage
+.coverage.*
 htmlcov/
 .mypy_cache/
 .ruff_cache/
