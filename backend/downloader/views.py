@@ -34,6 +34,7 @@ from .services.analysis_records import run_analysis, save_analysis
 from .services.files import resolve_download_file
 from .services.options import parse_filename
 from .services.system import system_status
+from .services.waitlist import current_choice
 
 log = logging.getLogger("ytmovie")
 
@@ -121,6 +122,32 @@ class DownloadDetailView(JobAPIView):
         job = self.get_job()
         runner.reconcile_stale([job])
         return self.job_response(job)
+
+
+class DownloadEditView(JobAPIView):
+    """GET : analyse fraîche et choix actuels ; PATCH : enregistre de nouveaux choix, sans relancer."""
+
+    def get(self, request, job_id):
+        job = self.get_job()
+        runner.ensure_job_editable(job)
+        self.throttle_analysis()
+        parsed, data = run_analysis(job.url, request.user.pk)
+        record = save_analysis(request.user, parsed, data)
+        return Response({"analysis": {"analysis_id": str(record.id), **data}, "values": current_choice(job)})
+
+    def patch(self, request, job_id):
+        job = self.get_job()
+        runner.ensure_job_editable(job)
+        current = (job.options or {}).get("filename")
+        payload = {"filename": current, **self.body()}
+        serializer = DownloadRequestSerializer(data=payload, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        record, options = serializer.validated_data["analysis"], serializer.validated_data["options"]
+        if (record.platform, record.video_id) != (job.platform, job.video_id):
+            raise AppError("video_mismatch", "Cette analyse concerne une autre vidéo.", 400)
+        if options.filename != current:
+            naming.ensure_free(options.filename, job.video_id, request.user.pk)
+        return self.job_response(runner.update_job_options(job, options))
 
 
 class DownloadCancelView(JobAPIView):

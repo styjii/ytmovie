@@ -27,6 +27,7 @@ urlpatterns = [
     path("api/waitlist/<uuid:item_id>/start/", waitlist_views.WaitlistItemStartView.as_view(), name="waitlist-item-start"),
     path("api/downloads/", views.DownloadListView.as_view(), name="downloads"),
     path("api/downloads/<uuid:job_id>/", views.DownloadDetailView.as_view(), name="download-detail"),
+    path("api/downloads/<uuid:job_id>/edit/", views.DownloadEditView.as_view(), name="download-edit"),
     path("api/downloads/<uuid:job_id>/cancel/", views.DownloadCancelView.as_view(), name="download-cancel"),
     path("api/downloads/<uuid:job_id>/retry/", views.DownloadRetryView.as_view(), name="download-retry"),
     path(

@@ -4,6 +4,9 @@ import { useAction } from "../hooks/useAction";
 import { Alert } from "./Alert";
 import { SubtitlePicker } from "./SubtitlePicker";
 
+// Un choix que la vidéo ne propose plus serait coché sans être visible.
+const offered = (list: { code: string }[], codes: string[]) => codes.filter((c) => list.some((s) => s.code === c));
+
 export function OptionsForm({ analysis, values, label, onSubmit, secondary }: {
   analysis: any; values?: any; label: string; onSubmit: (choice: object) => Promise<unknown>;
   secondary?: { label: string; onClick: (choice: object) => Promise<unknown> };
@@ -11,9 +14,9 @@ export function OptionsForm({ analysis, values, label, onSubmit, secondary }: {
   const [profile, setProfile] = useState<string>(values?.profile ?? analysis.default_profile);
   const current = analysis.profiles.find((p: any) => p.key === profile) ?? analysis.profiles[0];
   const [resolution, setResolution] = useState<string>(values?.resolution ?? "");
-  const [audio, setAudio] = useState<string>(values?.audio_language ?? analysis.default_audio_language ?? "");
-  const [manual, setManual] = useState<string[]>(values?.subtitles?.manual ?? values?.manual_subtitles ?? analysis.subtitles.default_manual);
-  const [auto, setAuto] = useState<string[]>(values?.subtitles?.automatic ?? values?.auto_subtitles ?? []);
+  const [audio, setAudio] = useState<string>(analysis.audio_languages.includes(values?.audio_language) ? values.audio_language : analysis.default_audio_language ?? "");
+  const [manual, setManual] = useState<string[]>(offered(analysis.subtitles.manual, values?.subtitles?.manual ?? values?.manual_subtitles ?? analysis.subtitles.default_manual));
+  const [auto, setAuto] = useState<string[]>(offered(analysis.subtitles.automatic, values?.subtitles?.automatic ?? values?.auto_subtitles ?? []));
   const [filename, setFilename] = useState<string>(values?.filename ?? analysis.filename?.suggested ?? "");
   const { busy, error, run } = useAction();
   const chosen = current.resolutions.some((r: any) => r.value === resolution) ? resolution : current.resolutions[0].value;

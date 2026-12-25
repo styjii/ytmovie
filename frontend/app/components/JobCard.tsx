@@ -1,8 +1,10 @@
-import { RotateCcw, Save, X } from "lucide-react";
-import { useState } from "react";
+import { Pencil, RotateCcw, Save, X } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useAction } from "../hooks/useAction";
 import * as downloads from "../services/downloads";
 import { duration, mo } from "../utils/format";
+import { OptionsForm } from "./OptionsForm";
+import { AnalysisSkeleton } from "./Skeletons";
 import { Alert } from "./Alert";
 
 const STATUS: Record<string, string> = { pending: "En attente", running: "En cours", done: "Terminé", failed: "Échec", cancelled: "Annulé" };
@@ -12,6 +14,15 @@ const BADGE: Record<string, string> = { running: "badge-info", done: "badge-succ
 export function JobCard({ job, reload }: { job: any; reload: () => void }) {
   const [name, setName] = useState<string>(job.filename.stem ?? "");
   const { busy, error, run } = useAction();
+  const [edit, setEdit] = useState<any>();
+  const [saved, setSaved] = useState(false);
+  const retryable = job.status === "failed" || job.status === "cancelled";
+  useEffect(() => setName(job.filename.stem ?? ""), [job.filename.stem]);
+  const toggleEdit = () => {
+    setSaved(false);
+    if (edit) setEdit(undefined);
+    else run(async () => setEdit(await downloads.editData(job.id)));
+  };
   const act = (what: string, body?: object) => run(async () => { await downloads.act(job.id, what, body); reload(); });
   const save = (file: any) => run(async () => {
     await downloads.checkFile(job.id, file.index);
@@ -33,10 +44,23 @@ export function JobCard({ job, reload }: { job: any; reload: () => void }) {
       ))}
       <Alert text={job.error && [job.error.message, job.error.detail].filter(Boolean).join(" ")} />
       {job.warnings.map((w: any, i: number) => <Alert key={i} kind="alert-warning" text={w.message ?? String(w)} />)}
-      {(job.status === "failed" || job.status === "cancelled") && (
+      {retryable && (
+        <button className="btn btn-sm w-fit" disabled={busy} aria-expanded={!!edit} onClick={toggleEdit}>
+          <Pencil size={16} aria-hidden />{edit ? "Fermer" : "Modifier"}
+        </button>
+      )}
+      {retryable && busy && !edit && <AnalysisSkeleton />}
+      {retryable && edit && (
+        <OptionsForm analysis={edit.analysis} values={edit.values} label="Enregistrer" onSubmit={async (choice) => {
+          await downloads.update(job.id, { analysis_id: edit.analysis.analysis_id, ...choice });
+          setEdit(undefined); setSaved(true); reload();
+        }} />
+      )}
+      {retryable && saved && <Alert kind="alert-success" text="Modifications enregistrées. Cliquez sur « Relancer »." />}
+      {retryable && !edit && (
         <div className="join">
           <input aria-label="Nom du fichier" className="input input-sm join-item w-full" value={name} onChange={(e) => setName(e.target.value)} />
-          <button className="btn btn-sm join-item" disabled={busy} onClick={() => act("retry", { filename: name || null })}><RotateCcw size={16} aria-hidden />Relancer</button>
+          <button className="btn btn-sm join-item" disabled={busy} onClick={() => { setSaved(false); act("retry", { filename: name || null }); }}><RotateCcw size={16} aria-hidden />Relancer</button>
         </div>
       )}
       <Alert text={error} />

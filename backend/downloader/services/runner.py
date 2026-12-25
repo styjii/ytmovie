@@ -844,6 +844,35 @@ def retry_job(job: DownloadJob, filename: str | None = None) -> DownloadJob:
     return job
 
 
+def update_job_options(job: DownloadJob, options: DownloadOptions) -> DownloadJob:
+    """Enregistre les nouveaux choix d'une tâche en échec ou annulée, sans la relancer."""
+    with _lock:
+        job.refresh_from_db()
+        ensure_job_editable(job)
+        old, new = job.options or {}, options.to_json()
+        # Un fichier partiel ne doit pas être repris avec un autre format.
+        if any(old.get(k) != new.get(k) for k in ("profile", "resolution", "audio_language")):
+            _discard_partials(job.owner_id, str(old.get("filename") or ""))
+        job.options = new
+        job.save(update_fields=["options"])
+    return job
+
+
+def ensure_job_editable(job: DownloadJob) -> None:
+    if job.status not in (Status.FAILED, Status.CANCELLED):
+        raise AppError("not_editable", "Seul un téléchargement annulé ou en échec peut être modifié.", 409)
+
+
+def _discard_partials(owner_id: int | None, stem: str) -> None:
+    folder = destination_for(owner_id)
+    if not stem or not folder.is_dir():
+        return
+    for path in folder.iterdir():
+        name = path.name
+        if name.startswith(f"{stem}.") and (name.endswith((".part", ".ytdl")) or ".part-Frag" in name):
+            path.unlink(missing_ok=True)
+
+
 def cancel_job(job: DownloadJob) -> DownloadJob:
     """Demande l'annulation ; elle prend effet au prochain événement de progression."""
     with _lock:
