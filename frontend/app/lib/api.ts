@@ -16,7 +16,7 @@ export async function api<T = any>(path: string, method = "GET", body?: unknown)
   }
   const data = await response.json().catch(() => null);
   if (!response.ok) {
-    if (response.status === 401 && location.pathname !== "/login") location.assign("/login");
+    if (response.status === 401 && !/^\/(login|forgot|reset)/.test(location.pathname)) location.assign("/login");
     const e = data?.error;
     throw new Error(e ? [e.message, e.detail].filter(Boolean).join(" ") : `Erreur ${response.status} du serveur.`);
   }

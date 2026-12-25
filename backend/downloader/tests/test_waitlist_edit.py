@@ -268,14 +268,3 @@ class IsolationTests(EditCase):
             response = patch(self.client, self.item_url(mine["id"]), {**CHOICE, "filename": name})
             self.assertEqual(response.status_code, 200, (name, response.content))
 
-
-class ContractTests(EditCase):
-    def test_pages_include_the_shared_options_form(self):
-        index = self.client.get("/").content.decode()
-        waitlist_page = self.client.get("/waitlist/").content.decode()
-        for html in (index, waitlist_page):
-            for element in ("profile-choices", "resolution-choices", "audio-language", "subs-mode", "file-name", "form-error"):
-                self.assertEqual(len(re.findall(rf'id="{element}"', html)), 1, element)
-        self.assertIn('id="wl-options-dialog"', waitlist_page)
-        self.assertIn('id="wl-quick-btn"', waitlist_page)
-        self.assertNotIn("{%", waitlist_page)

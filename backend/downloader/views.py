@@ -13,13 +13,8 @@ from __future__ import annotations
 
 import logging
 
-from django.contrib import messages
-from django.contrib.auth.decorators import login_required
-from django.http import FileResponse, Http404, HttpRequest, HttpResponse, JsonResponse
-from django.shortcuts import get_object_or_404, redirect, render
-from django.urls import reverse
-from django.views.csrf import csrf_failure as default_csrf_failure
-from django.views.decorators.http import require_GET
+from django.http import FileResponse, HttpRequest, HttpResponse, JsonResponse
+from django.shortcuts import get_object_or_404
 from rest_framework.response import Response
 
 from core import platforms
@@ -46,65 +41,10 @@ RECENT_JOBS = 12
 
 
 def csrf_failure(request: HttpRequest, reason: str = "") -> HttpResponse:
-    """Échec CSRF : réponse JSON pour l'API, page standard de Django sinon."""
-    if request.path.startswith("/api/"):
-        return JsonResponse(
-            {
-                "error": {
-                    "code": "csrf_failed",
-                    "message": "Session expirée ou requête refusée. Rechargez la page.",
-                    "retryable": False,
-                }
-            },
-            status=403,
-        )
-    if request.path.startswith("/accounts/") or request.path == reverse("admin-login"):
-        # Formulaire resté ouvert trop longtemps (ou cookies effacés) : on le réaffiche, avec une explication.
-        messages.warning(request, "Le formulaire a expiré. Réessayez, s'il vous plaît.")
-        return redirect(request.get_full_path() if request.method == "GET" else request.path)
-    return default_csrf_failure(request, reason)
+    error = {"code": "csrf_failed", "message": "Session expirée ou requête refusée. Rechargez la page.", "retryable": False}
+    return JsonResponse({"error": error}, status=403)
 
 
-# --------------------------------------------------------------------------
-# Page
-# --------------------------------------------------------------------------
-@login_required
-@require_GET
-def index(request: HttpRequest) -> HttpResponse:
-    return render(request, "downloader/index.html")
-
-
-# --------------------------------------------------------------------------
-# Fichiers (transfert binaire : vue Django ordinaire)
-# --------------------------------------------------------------------------
-@login_required
-@require_GET
-def download_file(request: HttpRequest, job_id, index: int) -> FileResponse | HttpResponse:
-    """Envoie un fichier enregistré. Le chemin vient de la base, jamais de la requête, et la tâche doit
-    appartenir au compte connecté."""
-    job = get_object_or_404(DownloadJob, pk=job_id, owner=request.user, status=DownloadJob.Status.DONE)
-    try:
-        entry = job.files[index]
-    except (IndexError, TypeError):
-        raise Http404("Fichier inconnu.") from None
-    path = resolve_download_file(entry["name"], job.owner_id)
-    if path is None:
-        raise Http404("Le fichier n'est plus présent dans le dossier de téléchargement.")
-    try:
-        handle = open(path, "rb")
-    except OSError as exc:
-        log.exception("Lecture impossible de %s", path)
-        return HttpResponse(
-            f"Le serveur ne peut pas lire ce fichier : {describe_exception(exc)}",
-            status=500,
-            content_type="text/plain; charset=utf-8",
-        )
-    return FileResponse(handle, as_attachment=True, filename=path.name)
-
-
-# --------------------------------------------------------------------------
-# API
-# --------------------------------------------------------------------------
 def require_ffmpeg() -> None:
     if not system_status()["ffmpeg"]:
         raise AppError(
@@ -234,3 +174,16 @@ class DownloadFileCheckView(JobAPIView):
                 describe_exception(exc),
             ) from exc
         return Response({"ok": True, "name": path.name, "size": size})
+
+
+class DownloadFileView(JobAPIView):
+    """Transfert binaire. Le chemin vient de la base, et la tâche appartient au compte connecté."""
+
+    def get(self, request, job_id, index: int):
+        job = self.get_job()
+        if job.status != DownloadJob.Status.DONE or index >= len(job.files or []):
+            raise AppError("file_unknown", "Fichier inconnu.", 404)
+        path = resolve_download_file(job.files[index]["name"], job.owner_id)
+        if path is None:
+            raise AppError("file_missing", "Le fichier n'est plus dans le dossier de destination.", 404)
+        return FileResponse(open(path, "rb"), as_attachment=True, filename=path.name)

@@ -85,7 +85,7 @@ function Cookies() {
           setMessage(check.message ?? JSON.stringify(check));
         })}>Vérifier</button>
         {data?.imported && <button className="btn btn-sm" disabled={busy} onClick={() => act(() => api("cookies/import/", "DELETE"))}>Supprimer le fichier importé</button>}
-        <a className="btn btn-sm" href="/settings/cookies/extension.zip">Télécharger l’extension</a>
+        <a className="btn btn-sm" href="/api/cookies/extension.zip">Télécharger l’extension</a>
         <button className="btn btn-sm" disabled={busy} onClick={() => act(async () => setToken((await api("cookies/tokens/", "POST", { label: "extension" })).token))}>Créer un jeton</button>
       </div>
       <Alert kind="alert-info" text={message} />

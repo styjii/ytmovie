@@ -51,12 +51,7 @@ class AnonymousTests(TwoUsersCase):
     def test_every_page_and_api_route_refuses_anonymous_visitors(self):
         anon = Client()
         item, job = uuid.uuid4(), uuid.uuid4()
-        pages = ["/", "/waitlist/", "/settings/cookies/", "/settings/cookies/extension.zip", f"/downloads/{job}/files/0/"]
-        for path in pages:
-            response = anon.get(path)
-            self.assertEqual(response.status_code, 302, path)
-            self.assertTrue(response["Location"].startswith("/accounts/login/?next="), path)
-        gets = ["/api/status/", "/api/platforms/", "/api/waitlist/", "/api/downloads/", f"/api/downloads/{job}/",
+        gets = ["/api/cookies/extension.zip", f"/api/downloads/{job}/files/0/", "/api/status/", "/api/platforms/", "/api/waitlist/", "/api/downloads/", f"/api/downloads/{job}/",
                 f"/api/downloads/{job}/files/0/check/", "/api/cookies/", "/api/cookies/browsers/"]
         posts = ["/api/analyze/", "/api/filename/", "/api/waitlist/", "/api/waitlist/reorder/", "/api/waitlist/start-all/",
                  "/api/waitlist/stop/", "/api/waitlist/clear-finished/", f"/api/waitlist/{item}/start/", "/api/downloads/",
@@ -253,7 +248,7 @@ class FileIsolationTests(TwoUsersCase):
 
     def test_the_owner_downloads_the_file_and_others_get_a_404(self):
         job = self.make_finished_job(self.user, "alice.mp4")
-        url = f"/downloads/{job.id}/files/0/"
+        url = f"/api/downloads/{job.id}/files/0/"
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(body_of(response), b"CONTENU-alice.mp4")
@@ -267,7 +262,7 @@ class FileIsolationTests(TwoUsersCase):
             owner=self.user, video_id=A, url=watch(A), status="done", options={},
             files=[{"name": bob_job.files[0]["name"], "size": 10, "kind": "video"}],
         )
-        self.assertEqual(self.client.get(f"/downloads/{evil.id}/files/0/").status_code, 404)
+        self.assertEqual(self.client.get(f"/api/downloads/{evil.id}/files/0/").status_code, 404)
         self.assertIsNone(files.resolve_download_file(bob_job.files[0]["name"], self.user.pk))
         self.assertIsNotNone(files.resolve_download_file(bob_job.files[0]["name"], self.bob.pk))
 
@@ -275,8 +270,8 @@ class FileIsolationTests(TwoUsersCase):
         (self.dir / "ancien.mp4").write_bytes(b"ANCIEN")
         job = DownloadJob.objects.create(owner=self.user, video_id=A, url=watch(A), status="done", options={},
                                          files=[{"name": "ancien.mp4", "size": 6, "kind": "video"}])
-        self.assertEqual(body_of(self.client.get(f"/downloads/{job.id}/files/0/")), b"ANCIEN")
-        self.assertEqual(self.bob_client.get(f"/downloads/{job.id}/files/0/").status_code, 404)
+        self.assertEqual(body_of(self.client.get(f"/api/downloads/{job.id}/files/0/")), b"ANCIEN")
+        self.assertEqual(self.bob_client.get(f"/api/downloads/{job.id}/files/0/").status_code, 404)
 
 
 class PersistenceTests(TwoUsersCase):
@@ -286,10 +281,10 @@ class PersistenceTests(TwoUsersCase):
         self.client.force_login(self.user)  # (changer le mot de passe ferme les sessions ouvertes)
         a = self.add_as(self.client, A)["id"]
         job = self.start_download(self.client, "ccccccccccc")
-        self.assertEqual(self.client.post("/accounts/logout/").status_code, 302)
+        self.assertEqual(self.client.post("/api/auth/logout/").status_code, 200)
         self.assertEqual(self.client.get("/api/waitlist/").status_code, 401)
-        response = self.client.post("/accounts/login/", {"username": self.user.username, "password": "<REDACTED>"})
-        self.assertEqual(response.status_code, 302)
+        response = self.client.post("/api/auth/login/", {"username": self.user.username, "password": "un-mot-de-passe-solide-42"}, content_type="application/json")
+        self.assertEqual(response.status_code, 200)
         self.assertEqual([i["id"] for i in self.listing_of(self.client)["items"]], [a])
         self.assertEqual([j["id"] for j in self.client.get("/api/downloads/").json()["jobs"]], [job["id"]])
 

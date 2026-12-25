@@ -45,12 +45,12 @@ class AdminUrlTests(AuthCase):
         ):
             with self.subTest(name=name):
                 self.assertEqual(self.client.get(reverse(name)).status_code, 200)
-        self.assertEqual(self.client.post(reverse("admin:logout")).status_code, 302)  # LOGOUT_REDIRECT_URL
+        self.client.post(reverse("admin:logout"))
         response = self.client.post(reverse("admin-login"), {"username": "root", "password": GOOD})
         self.assertEqual(response.status_code, 302)
 
     def test_public_pages_do_not_reveal_the_admin_path(self):
-        for path in ("/accounts/login/", "/static/downloader/js/cookies.js"):
+        for path in ("/api/auth/session/", "/api/inconnu/"):
             response = self.client.get(path)
             body = b"".join(response.streaming_content) if response.streaming else response.content
             self.assertNotIn(settings.ADMIN_URL.encode(), body, path)

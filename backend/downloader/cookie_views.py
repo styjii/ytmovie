@@ -13,9 +13,8 @@ import zipfile
 from pathlib import Path
 
 from django.conf import settings
-from django.contrib.auth.views import redirect_to_login
-from django.http import HttpRequest, HttpResponse
-from django.shortcuts import get_object_or_404, render
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404
 from django.views.decorators.http import require_GET
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
@@ -141,24 +140,13 @@ class AgentImportView(CookieUploadMixin):
         return Response({"ok": True, "mode": "file", "summary": summary}, status=201)
 
 
-# ----------------------------------------------------------------------------- pages
-def cookies_page(request: HttpRequest) -> HttpResponse:
-    if not request.user.is_authenticated:
-        return redirect_to_login(request.get_full_path())  # page de connexion de l'application
-    if not is_cookie_admin(request.user):
-        return render(request, "downloader/cookies.html", {"forbidden": True}, status=403)
-    return render(request, "downloader/cookies.html", {"forbidden": False})
-
-
-@require_GET
-def extension_zip(request: HttpRequest) -> HttpResponse:
-    if not is_cookie_admin(request.user):
-        return HttpResponse("Accès refusé.", status=403, content_type="text/plain; charset=utf-8")
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        for path in sorted(EXTENSION_DIR.rglob("*")):
-            if path.is_file():
-                archive.write(path, f"ytmovie-cookies/{path.relative_to(EXTENSION_DIR).as_posix()}")
-    response = HttpResponse(buffer.getvalue(), content_type="application/zip")
-    response["Content-Disposition"] = 'attachment; filename="ytmovie-cookies-extension.zip"'
-    return response
+class ExtensionZipView(CookieAdminView):
+    def get(self, request):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            for path in sorted(EXTENSION_DIR.rglob("*")):
+                if path.is_file():
+                    archive.write(path, f"ytmovie-cookies/{path.relative_to(EXTENSION_DIR).as_posix()}")
+        response = HttpResponse(buffer.getvalue(), content_type="application/zip")
+        response["Content-Disposition"] = 'attachment; filename="ytmovie-cookies-extension.zip"'
+        return response

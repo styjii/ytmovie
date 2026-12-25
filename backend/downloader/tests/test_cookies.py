@@ -362,19 +362,13 @@ class CookieApiTests(IsolatedMixin, TestCase):
         client = Client()
         client.force_login(staff)
         self.assertEqual(client.get("/api/cookies/").json()["error"]["code"], "forbidden")
-        self.assertEqual(client.get("/settings/cookies/").status_code, 403)
-        self.assertEqual(client.get("/settings/cookies/extension.zip").status_code, 403)
+        self.assertEqual(client.get("/api/cookies/extension.zip").status_code, 403)
         from django.contrib.auth.models import Permission
         staff.user_permissions.add(Permission.objects.get(codename="manage_cookies"))
         client = Client()
         client.force_login(staff)
         self.assertEqual(client.get("/api/cookies/").status_code, 200)
 
-    def test_page_redirects_anonymous_users_to_the_login_page(self):
-        response = Client().get("/settings/cookies/")
-        self.assertEqual(response.status_code, 302)
-        self.assertTrue(response["Location"].startswith("/accounts/login/?next=/settings/cookies/"))
-        self.assertEqual(self.client.get("/settings/cookies/").status_code, 200)
 
     def test_csrf_is_enforced(self):
         client = Client(enforce_csrf_checks=True)
@@ -549,7 +543,7 @@ class AgentTokenTests(IsolatedMixin, TestCase):
     def test_extension_download_contains_the_extension_only(self):
         import zipfile
 
-        response = self.client.get("/settings/cookies/extension.zip")
+        response = self.client.get("/api/cookies/extension.zip")
         names = zipfile.ZipFile(io.BytesIO(response.content)).namelist()
         self.assertIn("ytmovie-cookies/manifest.json", names)
         self.assertTrue(all(n.startswith("ytmovie-cookies/") for n in names))

@@ -443,20 +443,7 @@ class PersistenceTests(WaitlistTestCase):
         self.assertTrue(self.listing()["items"][0]["job"]["active"])
 
 
-class PageTests(WaitlistTestCase):
-    def test_page_and_navigation(self):
-        for path in ("/waitlist/", "/"):
-            html = self.client.get(path).content.decode()
-            self.assertIn('href="/waitlist/"', html, path)
-        html = self.client.get("/waitlist/").content.decode()
-        self.assertIn('id="wl-queue"', html)
-        self.assertRegex(html, r'href="/waitlist/"[^>]*aria-current="page"')
-        self.assertIn("Content-Security-Policy", self.client.get("/waitlist/").headers)
-        self.assertEqual(self.client.post("/waitlist/").status_code, 405)
-
-    def test_download_page_offers_the_add_to_waitlist_button(self):
-        self.assertIn('id="waitlist-btn"', self.client.get("/").content.decode())
-
+class MethodTests(WaitlistTestCase):
     def test_api_refuses_unknown_methods(self):
         self.assertEqual(self.client.put("/api/waitlist/").status_code, 405)
         self.assertEqual(self.client.get("/api/waitlist/start-all/").status_code, 405)

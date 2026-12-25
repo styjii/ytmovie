@@ -43,21 +43,6 @@ class ApiTests(TestCase):
         self.addCleanup(launch.stop)
         self.addCleanup(runner._active.clear)
 
-    # -- page ----------------------------------------------------------------
-    def test_index_page(self, _status):
-        response = self.client.get("/")
-        self.assertEqual(response.status_code, 200)
-        html = response.content.decode()
-        for needle in ('data-theme-choice="dark"', 'data-theme-choice="light"', 'data-theme-choice="nord"', 'name="csrf-token"'):
-            self.assertIn(needle, html)
-        self.assertIn("Content-Security-Policy", response.headers)
-        self.assertEqual(self.client.post("/").status_code, 405)
-
-    def test_static_assets_are_served(self, _status):
-        root = Path(__file__).resolve().parent.parent / "static"
-        assets = [p for p in root.rglob("*") if p.suffix in (".css", ".js", ".woff2")]
-        for path in (f"/static/{p.relative_to(root).as_posix()}" for p in assets):
-            self.assertEqual(self.client.get(path).status_code, 200, path)
 
     # -- analyse ---------------------------------------------------------------
     def test_analyze_returns_available_options_and_stores_the_analysis(self, _status):
@@ -110,7 +95,7 @@ class ApiTests(TestCase):
         job = DownloadJob.objects.create(owner=self.user, video_id="aaaaaaaaaaa", url=URL, options={})
         self.assertEqual(strict.post(f"/api/downloads/{job.id}/cancel/", data="{}", content_type="application/json").status_code, 403)
         self.assertEqual(strict.post(f"/api/downloads/{job.id}/retry/", data="{}", content_type="application/json").status_code, 403)
-        token = strict.get("/").cookies[settings.CSRF_COOKIE_NAME].value
+        token = strict.get("/api/auth/session/").json()["csrf"]
         ok = strict.post("/api/analyze/", data=json.dumps({"url": URL}), content_type="application/json",
                          headers={"X-CSRFToken": token})
         self.assertEqual(ok.status_code, 200)
@@ -244,7 +229,7 @@ class FileServingTests(TestCase):
                    {"name": "absent.mp4", "size": 1, "kind": "video"}])
 
     def get(self, index, job=None):
-        return self.client.get(f"/downloads/{(job or self.job).id}/files/{index}/")
+        return self.client.get(f"/api/downloads/{(job or self.job).id}/files/{index}/")
 
     def test_file_is_served_as_attachment(self, _status):
         response = self.get(0)

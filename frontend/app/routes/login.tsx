@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { api, useAction } from "../lib/api";
 import { Alert } from "../lib/ui";
 
@@ -36,7 +36,7 @@ export default function Login() {
         <Alert text={error} />
         <button className="btn btn-primary" disabled={busy}>{signup ? "Créer le compte" : "Se connecter"}</button>
         {open && <button type="button" className="link" onClick={() => setSignup(!signup)}>{signup ? "J’ai déjà un compte" : "Créer un compte"}</button>}
-        {!signup && <a className="link text-sm text-center" href="/accounts/password-reset/">Mot de passe oublié ?</a>}
+        {!signup && <Link className="link text-sm text-center" to="/forgot">Mot de passe oublié ?</Link>}
       </form>
     </main>
   );

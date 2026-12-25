@@ -10,10 +10,6 @@ tÃ¢che comme une autre, et la liste d'attente n'a donc aucun second chemin de tÃ
 from __future__ import annotations
 
 from django.conf import settings
-from django.contrib.auth.decorators import login_required
-from django.http import HttpRequest, HttpResponse
-from django.shortcuts import render
-from django.views.decorators.http import require_GET
 from rest_framework.response import Response
 
 from .api.base import BaseAPIView
@@ -45,15 +41,6 @@ def waitlist_payload(user) -> dict:
         "scheduled_count": sum(1 for i in items if i.job_id is None and str(i.id) in scheduled),
         "capacity": {"running": len(runner.active_jobs()), "max": settings.YTMOVIE_MAX_CONCURRENT_DOWNLOADS},
     }
-
-
-# --------------------------------------------------------------------------
-# Page
-# --------------------------------------------------------------------------
-@login_required
-@require_GET
-def page(request: HttpRequest) -> HttpResponse:
-    return render(request, "downloader/waitlist.html")
 
 
 # --------------------------------------------------------------------------

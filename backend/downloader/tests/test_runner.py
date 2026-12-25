@@ -156,10 +156,10 @@ class FullJourneyTests(RunnerTestCase):
         client = Client(enforce_csrf_checks=True)
         # Connexion par la vraie page (formulaire + protection CSRF), comme un navigateur.
         get_user_model().objects.create_user("alice", "alice@example.org", "un-mot-de-passe-solide")
-        token = client.get("/accounts/login/").cookies[settings.CSRF_COOKIE_NAME].value
-        login = client.post("/accounts/login/", {"username": "alice", "password": "<REDACTED>", "csrfmiddlewaretoken": token})
-        self.assertEqual(login.status_code, 302)
-        token = client.get("/").cookies[settings.CSRF_COOKIE_NAME].value  # le jeton change à la connexion
+        token = client.get("/api/auth/session/").json()["csrf"]
+        login = client.post("/api/auth/login/", {"username": "alice", "password": "un-mot-de-passe-solide"}, content_type="application/json", headers={"X-CSRFToken": token})
+        self.assertEqual(login.status_code, 200)
+        token = client.get("/api/auth/session/").json()["csrf"]  # le jeton change à la connexion
         headers = {"X-CSRFToken": token}
 
         def call(method, path, payload=None):

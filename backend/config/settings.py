@@ -141,9 +141,6 @@ ADMIN_URL = clean_admin_url(env.str("DJANGO_ADMIN_URL", default=""))
 # avec la permission « manage_cookies » ; un superutilisateur l'a d'office).
 # Comptes : inscription ouverte (YTMOVIE_ALLOW_SIGNUP=False la ferme : les comptes se créent alors avec
 # « manage.py createsuperuser » ou dans l'administration), limites contre les essais répétés.
-LOGIN_URL = "accounts:login"
-LOGIN_REDIRECT_URL = "downloader:index"
-LOGOUT_REDIRECT_URL = "accounts:login"
 YTMOVIE_ALLOW_SIGNUP = env.bool("YTMOVIE_ALLOW_SIGNUP", default=True)
 YTMOVIE_LOGIN_MAX_ATTEMPTS = max(1, env.int("YTMOVIE_LOGIN_MAX_ATTEMPTS", default=5))  # échecs par identifiant et adresse
 YTMOVIE_LOGIN_LOCK_MINUTES = max(1, env.int("YTMOVIE_LOGIN_LOCK_MINUTES", default=15))
@@ -214,7 +211,6 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     # Refus par défaut : toute page exige un compte connecté, sauf celles marquées `login_not_required`
     # (connexion, inscription, réinitialisation, et l'API JSON qui répond elle-même 401).
-    "django.contrib.auth.middleware.LoginRequiredMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     # En dernier : remplace la page 404 technique quand DEBUG=True (voir config/errors.py).

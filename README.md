@@ -541,3 +541,10 @@ Les routes `/api/…` sont des vues DRF. Après une mise à jour : `pip install 
 Production : `npm run build && npm run start`. Variable `DJANGO_URL` : adresse de Django
 (défaut http://127.0.0.1:8000). Accès par le réseau local : ajouter `--host` à la commande
 et l'adresse IP à `DJANGO_ALLOWED_HOSTS` dans `backend/.env`.
+
+## Backend : API seule (DRF)
+
+Les pages HTML de Django ont été supprimées ; les sections ci-dessus qui décrivent les templates,
+`static/downloader/` ou les adresses `/accounts/…` et `/settings/cookies/` sont obsolètes.
+Toutes les routes sont sous `/api/` (comptes : `/api/auth/`), sauf l'administration Django.
+L'interface est le dossier `frontend/`, qui doit être lancé en plus de Django.

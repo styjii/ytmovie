@@ -14,6 +14,8 @@ import hashlib
 import time
 from dataclasses import dataclass
 
+from downloader.errors import AppError
+from django.conf import settings
 from django.core.cache import cache
 from django.http import HttpRequest
 
@@ -58,3 +60,15 @@ class Throttle:
 def wait_text(seconds: int) -> str:
     minutes = -(-seconds // 60)
     return "moins d'une minute" if minutes <= 1 else f"{minutes} minutes"
+
+
+def login_keys(request, username):
+    """Par identifiant + adresse (protège un compte), et par adresse seule (balayage de comptes)."""
+    window, limit, ip = settings.YTMOVIE_LOGIN_LOCK_MINUTES * 60, settings.YTMOVIE_LOGIN_MAX_ATTEMPTS, client_ip(request)
+    return [(Throttle("login-user", limit, window), (str(username).strip(), ip)),
+            (Throttle("login-ip", limit * 4, window), (ip,))]
+
+
+def check(keys):
+    if wait := max(t.retry_after(*parts) for t, parts in keys):
+        raise AppError("too_many_requests", f"Trop de tentatives. Réessayez dans {wait_text(wait)}.", 429)
