@@ -3,7 +3,9 @@ node_modules/
 
 # Fichiers générés
 build/
+dist/
 .react-router/
+.vite/
 *.tsbuildinfo
 coverage/
 
@@ -14,4 +16,7 @@ coverage/
 
 # Journaux
 *.log
-.react-router/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*

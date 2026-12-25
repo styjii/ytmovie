@@ -11,15 +11,19 @@ cookies*.txt
 venv/
 ENV/
 
-# Temporaires
+# Journaux et fichiers temporaires
 *.log
 *.tmp
 *.orig
 *.rej
 *.swp
+*~
 
 # Système et éditeurs
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
+
+# Archives du projet
+*.zip
