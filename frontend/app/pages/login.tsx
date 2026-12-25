@@ -1,33 +1,33 @@
 import { LogIn } from "lucide-react";
-import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router";
-import { api, useAction } from "../lib/api";
-import { Alert } from "../lib/ui";
+import { useState } from "react";
+import { Link, redirect, useNavigate } from "react-router";
+import { Alert } from "../components/Alert";
+import { Field } from "../components/Field";
+import { useAction } from "../hooks/useAction";
+import * as authService from "../services/auth";
 
-export default function Login() {
+export async function clientLoader() {
+  const s = await authService.session().catch((e: Error) => ({ error: e.message, user: null, signup_open: false }));
+  if (s.user) throw redirect("/");
+  return s;
+}
+
+export default function Login({ loaderData }: { loaderData: { error?: string; signup_open: boolean } }) {
   const navigate = useNavigate();
+  const open = loaderData.signup_open;
   const [signup, setSignup] = useState(false);
-  const [open, setOpen] = useState(false);
   const { busy, error, run } = useAction();
-  useEffect(() => {
-    run(async () => {
-      const s = await api("auth/session/");
-      if (s.user) navigate("/", { replace: true });
-      setOpen(s.signup_open);
-    });
-  }, []);
   const field = (name: string, label: string, type = "text", auto = name) => (
-    <label className="fieldset">{label}
-      <input className="input w-full" name={name} type={type} autoComplete={auto} required />
-    </label>
+    <Field name={name} label={label} type={type} autoComplete={auto} />
   );
   return (
-    <main className="max-w-sm mx-auto p-4 pt-12 appear">
+    <>
       <h1 className="text-3xl font-bold mb-4">YTMovie</h1>
+      <Alert text={loaderData.error} />
       <form key={String(signup)} className="card bg-base-100 card-body" onSubmit={(e) => {
         e.preventDefault();
         const data = Object.fromEntries(new FormData(e.currentTarget));
-        run(async () => { await api(`auth/${signup ? "signup" : "login"}/`, "POST", data); navigate("/"); });
+        run(async () => { await (signup ? authService.signup : authService.login)(data); navigate("/"); });
       }}>
         {field("username", "Identifiant")}
         {signup && field("email", "Adresse e-mail", "email")}
@@ -39,6 +39,6 @@ export default function Login() {
         {open && <button type="button" className="link" onClick={() => setSignup(!signup)}>{signup ? "J’ai déjà un compte" : "Créer un compte"}</button>}
         {!signup && <Link className="link text-sm text-center" to="/forgot">Mot de passe oublié ?</Link>}
       </form>
-    </main>
+    </>
   );
 }

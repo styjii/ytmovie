@@ -1,7 +1,13 @@
 import { Search } from "lucide-react";
 import { useState } from "react";
-import { api, useAction, usePoll } from "../lib/api";
-import { Alert, JobCard, OptionsForm } from "../lib/ui";
+import { Alert } from "../components/Alert";
+import { JobCard } from "../components/JobCard";
+import { OptionsForm } from "../components/OptionsForm";
+import { UrlForm } from "../components/UrlForm";
+import { useAction } from "../hooks/useAction";
+import { usePoll } from "../hooks/usePoll";
+import * as downloadsService from "../services/downloads";
+import * as waitlistService from "../services/waitlist";
 
 export default function Home() {
   const [url, setUrl] = useState("");
@@ -12,15 +18,12 @@ export default function Home() {
 
   return (
     <>
-      <form className="join w-full" onSubmit={(e) => {
-        e.preventDefault();
+      <UrlForm url={url} onChange={setUrl} busy={busy} placeholder="Lien YouTube ou Facebook" label="Analyser" onSubmit={() => {
         setAnalysis(undefined); setNotice("");
-        run(async () => setAnalysis(await api("analyze/", "POST", { url })));
+        run(async () => setAnalysis(await downloadsService.analyze(url)));
       }}>
-        <input className="input join-item w-full" type="url" required value={url} onChange={(e) => setUrl(e.target.value)}
-          aria-label="Adresse de la vidéo" placeholder="Lien YouTube ou Facebook" />
-        <button className="btn btn-primary join-item" disabled={busy} aria-label="Analyser">{busy ? <span className="loading loading-spinner" /> : <><Search size={18} aria-hidden />Analyser</>}</button>
-      </form>
+        {busy ? <span className="loading loading-spinner" /> : <><Search size={18} aria-hidden />Analyser</>}
+      </UrlForm>
       <Alert text={error} />
       <Alert text={notice} kind="alert-success" />
       {analysis && (
@@ -28,10 +31,10 @@ export default function Home() {
           {analysis.video.thumbnail && <img className="rounded-box w-full max-w-sm" src={analysis.video.thumbnail} alt="" referrerPolicy="no-referrer" />}
           <h2 className="card-title break-words">{analysis.video.title}</h2>
           <OptionsForm analysis={analysis} label="Télécharger" onSubmit={async (choice) => {
-            await api("downloads/", "POST", { analysis_id: analysis.analysis_id, ...choice });
+            await downloadsService.start({ analysis_id: analysis.analysis_id, ...choice });
             setAnalysis(undefined); setUrl(""); jobs.load();
           }} secondary={{ label: "Ajouter à la liste d’attente", onClick: async (choice) => {
-            await api("waitlist/", "POST", { analysis_id: analysis.analysis_id, ...choice });
+            await waitlistService.add({ analysis_id: analysis.analysis_id, ...choice });
             setAnalysis(undefined); setUrl(""); setNotice("Ajouté à la liste d’attente.");
           } }} />
         </section>

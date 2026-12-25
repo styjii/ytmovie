@@ -2,10 +2,10 @@
 
 import type { GetInfo, GetAnnotations } from "react-router/internal";
 
-type Module = typeof import("../login.js")
+type Module = typeof import("../settings.js")
 
 type Info = GetInfo<{
-  file: "routes/login.tsx",
+  file: "pages/settings.tsx",
   module: Module
 }>
 
@@ -13,8 +13,11 @@ type Matches = | [{
   id: "root";
   module: typeof import("../../root.js");
 }, {
-  id: "routes/login";
-  module: typeof import("../login.js");
+  id: "layouts/AppLayout";
+  module: typeof import("../../layouts/AppLayout.js");
+}, {
+  id: "pages/settings";
+  module: typeof import("../settings.js");
 }];
 
 type Annotations = GetAnnotations<Info & { module: Module, matches: Matches }>;

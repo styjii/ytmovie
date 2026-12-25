@@ -2,25 +2,19 @@
 
 import type { GetInfo, GetAnnotations } from "react-router/internal";
 
-type Module = typeof import("../reset.js")
+type Module = typeof import("../AuthLayout.js")
 
 type Info = GetInfo<{
-  file: "routes/reset.tsx",
+  file: "layouts/AuthLayout.tsx",
   module: Module
 }>
 
-type Matches = [{
+type Matches = | [{
   id: "root";
   module: typeof import("../../root.js");
 }, {
-  id: "forgot";
-  module: typeof import("../reset.js");
-}] | [{
-  id: "root";
-  module: typeof import("../../root.js");
-}, {
-  id: "routes/reset";
-  module: typeof import("../reset.js");
+  id: "layouts/AuthLayout";
+  module: typeof import("../AuthLayout.js");
 }];
 
 type Annotations = GetAnnotations<Info & { module: Module, matches: Matches }>;

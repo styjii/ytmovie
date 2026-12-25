@@ -39,42 +39,47 @@ type RouteFiles = {
     id: "root";
     page: "/" | "/login" | "/forgot" | "/reset/:uid/:token" | "/waitlist" | "/settings";
   };
-  "routes/login.tsx": | {
-    id: "routes/login";
+  "layouts/AuthLayout.tsx": | {
+    id: "layouts/AuthLayout";
+    page: "/login" | "/forgot" | "/reset/:uid/:token";
+  };
+  "pages/login.tsx": | {
+    id: "pages/login";
     page: | "/login";
   };
-  "routes/reset.tsx": {
+  "pages/reset.tsx": {
     id: "forgot";
     page: | "/forgot";
   } | {
-    id: "routes/reset";
+    id: "pages/reset";
     page: | "/reset/:uid/:token";
   };
-  "routes/layout.tsx": | {
-    id: "routes/layout";
+  "layouts/AppLayout.tsx": | {
+    id: "layouts/AppLayout";
     page: "/" | "/waitlist" | "/settings";
   };
-  "routes/home.tsx": | {
-    id: "routes/home";
+  "pages/home.tsx": | {
+    id: "pages/home";
     page: | "/";
   };
-  "routes/waitlist.tsx": | {
-    id: "routes/waitlist";
+  "pages/waitlist.tsx": | {
+    id: "pages/waitlist";
     page: | "/waitlist";
   };
-  "routes/settings.tsx": | {
-    id: "routes/settings";
+  "pages/settings.tsx": | {
+    id: "pages/settings";
     page: | "/settings";
   };
 };
 
 type RouteModules = {
   "root": typeof import("./app/root.tsx");
-  "routes/login": typeof import("./app/routes/login.tsx");
-  "forgot": typeof import("./app/routes/reset.tsx");
-  "routes/reset": typeof import("./app/routes/reset.tsx");
-  "routes/layout": typeof import("./app/routes/layout.tsx");
-  "routes/home": typeof import("./app/routes/home.tsx");
-  "routes/waitlist": typeof import("./app/routes/waitlist.tsx");
-  "routes/settings": typeof import("./app/routes/settings.tsx");
+  "layouts/AuthLayout": typeof import("./app/layouts/AuthLayout.tsx");
+  "pages/login": typeof import("./app/pages/login.tsx");
+  "forgot": typeof import("./app/pages/reset.tsx");
+  "pages/reset": typeof import("./app/pages/reset.tsx");
+  "layouts/AppLayout": typeof import("./app/layouts/AppLayout.tsx");
+  "pages/home": typeof import("./app/pages/home.tsx");
+  "pages/waitlist": typeof import("./app/pages/waitlist.tsx");
+  "pages/settings": typeof import("./app/pages/settings.tsx");
 };

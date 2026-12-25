@@ -1,30 +1,34 @@
 import { ArrowDown, ArrowUp, Pencil, Play, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { api, useAction, usePoll } from "../lib/api";
-import { Alert, JobCard, OptionsForm } from "../lib/ui";
+import { Alert } from "../components/Alert";
+import { JobCard } from "../components/JobCard";
+import { OptionsForm } from "../components/OptionsForm";
+import { UrlForm } from "../components/UrlForm";
+import { useAction } from "../hooks/useAction";
+import { usePoll } from "../hooks/usePoll";
+import * as waitlistService from "../services/waitlist";
 
 export default function Waitlist() {
   const list = usePoll<any>("waitlist/", (d) => d.scheduled_count > 0 || d.items.some((i: any) => i.job?.active));
   const [url, setUrl] = useState("");
   const [edit, setEdit] = useState<any>();
   const { busy, error, run } = useAction();
-  const act = (path: string, method = "POST", body?: object) => run(async () => { await api(`waitlist/${path}`, method, body); await list.load(); });
+  const act = (action: () => Promise<unknown>) => run(async () => { await action(); await list.load(); });
   const items: any[] = list.data?.items ?? [];
   const move = (i: number, step: number) => {
     const order = items.map((x) => x.id);
     [order[i], order[i + step]] = [order[i + step], order[i]];
-    act("reorder/", "POST", { order });
+    act(() => waitlistService.reorder(order));
   };
   return (
     <>
-      <form className="join w-full" onSubmit={(e) => { e.preventDefault(); act("", "POST", { url }).then((ok) => ok && setUrl("")); }}>
-        <input className="input join-item w-full" type="url" required value={url} onChange={(e) => setUrl(e.target.value)} aria-label="Adresse de la vidéo" placeholder="Lien à ajouter" />
-        <button className="btn btn-primary join-item" disabled={busy}>Ajouter</button>
-      </form>
+      <UrlForm url={url} onChange={setUrl} busy={busy} placeholder="Lien à ajouter" label="Ajouter" onSubmit={() => act(() => waitlistService.add({ url })).then((ok) => ok && setUrl(""))}>
+        Ajouter
+      </UrlForm>
       <div className="flex flex-wrap gap-2">
-        <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => act("start-all/")}>Tout lancer</button>
-        <button className="btn btn-sm" disabled={busy} onClick={() => act("stop/")}>Arrêter la planification</button>
-        <button className="btn btn-sm" disabled={busy} onClick={() => act("clear-finished/")}>Retirer les terminés</button>
+        <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => act(waitlistService.startAll)}>Tout lancer</button>
+        <button className="btn btn-sm" disabled={busy} onClick={() => act(waitlistService.stop)}>Arrêter la planification</button>
+        <button className="btn btn-sm" disabled={busy} onClick={() => act(waitlistService.clearFinished)}>Retirer les terminés</button>
       </div>
       <Alert text={error || list.error} />
       {list.data && items.length === 0 && <p>La liste est vide. Ajoutez un lien ci-dessus.</p>}
@@ -39,14 +43,14 @@ export default function Waitlist() {
             <button className="btn btn-sm" aria-label="Monter" disabled={busy || i === 0} onClick={() => move(i, -1)}><ArrowUp size={16} aria-hidden /></button>
             <button className="btn btn-sm" aria-label="Descendre" disabled={busy || i === items.length - 1} onClick={() => move(i, 1)}><ArrowDown size={16} aria-hidden /></button>
             {!item.job && <>
-              <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => act(`${item.id}/start/`)}><Play size={16} aria-hidden />Lancer</button>
-              <button className="btn btn-sm" disabled={busy} aria-expanded={edit?.item.id === item.id} onClick={() => edit?.item.id === item.id ? setEdit(undefined) : run(async () => setEdit(await api(`waitlist/${item.id}/`)))}><Pencil size={16} aria-hidden />{edit?.item.id === item.id ? "Fermer" : "Modifier"}</button>
+              <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => act(() => waitlistService.start(item.id))}><Play size={16} aria-hidden />Lancer</button>
+              <button className="btn btn-sm" disabled={busy} aria-expanded={edit?.item.id === item.id} onClick={() => edit?.item.id === item.id ? setEdit(undefined) : run(async () => setEdit(await waitlistService.get(item.id)))}><Pencil size={16} aria-hidden />{edit?.item.id === item.id ? "Fermer" : "Modifier"}</button>
             </>}
-            <button className="btn btn-sm btn-error btn-outline" disabled={busy} onClick={() => act(`${item.id}/`, "DELETE")}><Trash2 size={16} aria-hidden />Retirer</button>
+            <button className="btn btn-sm btn-error btn-outline" disabled={busy} onClick={() => act(() => waitlistService.remove(item.id))}><Trash2 size={16} aria-hidden />Retirer</button>
           </div>
           {!item.job && edit?.item.id === item.id && (
             <OptionsForm analysis={edit.analysis} values={edit.values} label="Enregistrer" onSubmit={async (choice) => {
-              await api(`waitlist/${item.id}/`, "PATCH", choice);
+              await waitlistService.update(item.id, choice);
               setEdit(undefined); await list.load();
             }} />
           )}
