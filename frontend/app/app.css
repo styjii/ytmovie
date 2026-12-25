@@ -2,3 +2,8 @@
 @plugin "daisyui" {
   themes: light --default, dark --prefersdark, nord;
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .appear { animation: appear .25s ease-out; }
+}
+@keyframes appear { from { opacity: 0; transform: translateY(6px); } }

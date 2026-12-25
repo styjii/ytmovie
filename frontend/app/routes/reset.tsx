@@ -13,7 +13,7 @@ export default function Reset() {
     <label className="fieldset">{label}<input className="input w-full" name={name} type={type} required /></label>
   );
   return (
-    <main className="max-w-sm mx-auto p-4 pt-12">
+    <main className="max-w-sm mx-auto p-4 pt-12 appear">
       <form className="card bg-base-100 card-body" onSubmit={(e) => {
         e.preventDefault();
         const data = Object.fromEntries(new FormData(e.currentTarget));
@@ -22,7 +22,7 @@ export default function Reset() {
           setMessage((await api(path, "POST", { ...data, uid, token })).message);
         });
       }}>
-        <h1 className="card-title">Mot de passe oublié</h1>
+        <h1 className="card-title">{uid ? "Nouveau mot de passe" : "Mot de passe oublié"}</h1>
         {uid ? <>{field("password1", "Nouveau mot de passe", "password")}{field("password2", "Confirmation", "password")}</>
           : field("email", "Adresse e-mail du compte", "email")}
         <Alert text={error} />
