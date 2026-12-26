@@ -11,17 +11,39 @@ const STATUS: Record<string, string> = { pending: "En attente", running: "En cou
 const PHASES: Record<string, string> = { starting: "Démarrage", video: "Vidéo", audio: "Audio", subtitles: "Sous-titres", media: "Téléchargement", processing: "Traitement", cancelling: "Annulation" };
 const BADGE: Record<string, string> = { running: "badge-info", done: "badge-success", failed: "badge-error", cancelled: "badge-warning" };
 
-export function JobCard({ job, reload }: { job: any; reload: () => void }) {
+function Settings({ options }: { options: any }) {
+  const rows = [
+    ["Format", options.profile?.toUpperCase()],
+    ["Qualité", options.resolution && `${options.resolution}p`],
+    ["Langue audio", options.audio_language ?? "Par défaut"],
+    ["Sous-titres", options.manual_subtitles?.join(", ") || "Aucun"],
+    ["Sous-titres automatiques", options.auto_subtitles?.join(", ") || "Aucun"],
+  ];
+  return (
+    <dl aria-label="Paramètres de la relance" className="grid grid-cols-[auto_1fr] gap-x-3 text-sm">
+      {rows.map(([label, value]) => <div key={label} className="contents">
+        <dt className="opacity-70">{label}</dt><dd className="break-words min-w-0">{value}</dd>
+      </div>)}
+    </dl>
+  );
+}
+
+export function JobCard({ job, reload }: { job: any; reload: () => unknown }) {
   const [name, setName] = useState<string>(job.filename.stem ?? "");
   const { busy, error, run } = useAction();
   const [edit, setEdit] = useState<any>();
   const [saved, setSaved] = useState(false);
+  const [loading, setLoading] = useState(false); // distinct de `busy` : le squelette ne concerne que « Modifier »
   const retryable = job.status === "failed" || job.status === "cancelled";
   useEffect(() => setName(job.filename.stem ?? ""), [job.filename.stem]);
   const toggleEdit = () => {
     setSaved(false);
     if (edit) setEdit(undefined);
-    else run(async () => setEdit(await downloads.editData(job.id)));
+    else run(async () => {
+      setLoading(true);
+      try { setEdit(await downloads.editData(job.id)); }
+      finally { setLoading(false); }
+    });
   };
   const act = (what: string, body?: object) => run(async () => { await downloads.act(job.id, what, body); reload(); });
   const save = (file: any) => run(async () => {
@@ -49,18 +71,19 @@ export function JobCard({ job, reload }: { job: any; reload: () => void }) {
           <Pencil size={16} aria-hidden />{edit ? "Fermer" : "Modifier"}
         </button>
       )}
-      {retryable && busy && !edit && <AnalysisSkeleton />}
+      {retryable && loading && <AnalysisSkeleton />}
       {retryable && edit && (
-        <OptionsForm analysis={edit.analysis} values={edit.values} label="Enregistrer" onSubmit={async (choice) => {
+        <OptionsForm analysis={edit.analysis} values={edit.values} label="Enregistrer" icon={Save} onSubmit={async (choice) => {
           await downloads.update(job.id, { analysis_id: edit.analysis.analysis_id, ...choice });
-          setEdit(undefined); setSaved(true); reload();
+          setEdit(undefined); setSaved(true); await reload();
         }} />
       )}
-      {retryable && saved && <Alert kind="alert-success" text="Modifications enregistrées. Cliquez sur « Relancer »." />}
-      {retryable && !edit && (
+      {retryable && saved && <Alert kind="alert-success" text="Modifications enregistrées. Vérifiez-les, puis cliquez sur « Valider et relancer »." />}
+      {retryable && !edit && !loading && <Settings options={job.options} />}
+      {retryable && !edit && !loading && (
         <div className="join">
           <input aria-label="Nom du fichier" className="input input-sm join-item w-full" value={name} onChange={(e) => setName(e.target.value)} />
-          <button className="btn btn-sm join-item" disabled={busy} onClick={() => { setSaved(false); act("retry", { filename: name || null }); }}><RotateCcw size={16} aria-hidden />Relancer</button>
+          <button className="btn btn-sm join-item" disabled={busy} onClick={() => { setSaved(false); act("retry", { filename: name || null }); }}><RotateCcw size={16} aria-hidden />Valider et relancer</button>
         </div>
       )}
       <Alert text={error} />

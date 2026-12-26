@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Pencil, Play, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Pencil, Play, Save, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Alert } from "../components/Alert";
 import { JobCard } from "../components/JobCard";
@@ -55,7 +55,7 @@ export default function Waitlist() {
             <button className="btn btn-sm btn-error btn-outline" disabled={busy} onClick={() => act(() => waitlistService.remove(item.id))}><Trash2 size={16} aria-hidden />Retirer</button>
           </div>
           {!item.job && edit?.item.id === item.id && (
-            <OptionsForm analysis={edit.analysis} values={edit.values} label="Enregistrer" onSubmit={async (choice) => {
+            <OptionsForm analysis={edit.analysis} values={edit.values} label="Enregistrer" icon={Save} onSubmit={async (choice) => {
               await waitlistService.update(item.id, choice);
               setEdit(undefined); await list.load();
             }} />
