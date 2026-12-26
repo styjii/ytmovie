@@ -5,13 +5,14 @@ import { useAction } from "../hooks/useAction";
 import { Cookies } from "../components/Cookies";
 import * as settingsService from "../services/settings";
 import { saveTheme } from "../utils/theme";
+import type { ServerStatus, User } from "../types/api";
 
 export default function Settings() {
-  const user = useOutletContext<{ cookie_admin: boolean }>();
-  const [status, setStatus] = useState<any>();
+  const user = useOutletContext<User>();
+  const [status, setStatus] = useState<ServerStatus>();
   const [theme, setTheme] = useState("");
   const { error, run } = useAction();
-  useEffect(() => { setTheme(localStorage.theme ?? ""); run(async () => setStatus(await settingsService.status())); }, []);
+  useEffect(() => { setTheme(localStorage.getItem("theme") ?? ""); run(async () => setStatus(await settingsService.status())); }, []);
   const choose = (value: string) => {
     setTheme(value);
     saveTheme(value);

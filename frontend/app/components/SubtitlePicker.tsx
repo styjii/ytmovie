@@ -1,6 +1,13 @@
-export function SubtitlePicker({ title, list, selected, onChange }: {
-  title: string; list: any[]; selected: string[]; onChange: (v: string[]) => void;
-}) {
+import type { SubtitleLanguage } from "../types/api";
+
+interface SubtitlePickerProps {
+  title: string;
+  list: SubtitleLanguage[];
+  selected: string[];
+  onChange: (codes: string[]) => void;
+}
+
+export function SubtitlePicker({ title, list, selected, onChange }: SubtitlePickerProps) {
   return (
     list.length > 0 && (
       <details className="collapse collapse-arrow bg-base-200">

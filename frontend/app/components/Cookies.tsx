@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { useAction } from "../hooks/useAction";
+import { type Action, useAction } from "../hooks/useAction";
 import * as settingsService from "../services/settings";
 import { Alert } from "./Alert";
+import type { BrowserOption, CookieOverview } from "../types/api";
 
 export function Cookies() {
-  const [data, setData] = useState<any>();
-  const [browsers, setBrowsers] = useState<any[]>([]);
+  const [data, setData] = useState<CookieOverview>();
+  const [browsers, setBrowsers] = useState<BrowserOption[]>([]);
   const [mode, setMode] = useState("auto");
   const [browser, setBrowser] = useState("");
   const [message, setMessage] = useState("");
@@ -16,7 +17,7 @@ export function Cookies() {
     setData(d); setMode(d.mode); setBrowser(d.browser);
   };
   useEffect(() => { run(async () => { await load(); setBrowsers((await settingsService.browsers()).supported); }); }, []);
-  const act = (action: () => Promise<unknown>) => run(async () => { setMessage(""); await action(); await load(); });
+  const act = (action: Action) => run(async () => { setMessage(""); await action(); await load(); });
   return (
     <section className="card bg-base-100 card-body">
       <h2 className="card-title">Cookies</h2>
@@ -55,7 +56,7 @@ export function Cookies() {
       </div>
       <Alert kind="alert-info" text={message} />
       {token && <Alert kind="alert-warning" text={`Jeton affiché une seule fois : ${token}`} />}
-      {data?.tokens.map((t: any) => (
+      {data?.tokens.map((t) => (
         <div key={t.id} className="flex justify-between gap-2 text-sm">
           <span>{t.label}, expire le {new Date(t.expires_at).toLocaleDateString("fr")}</span>
           <button className="link" onClick={() => act(() => settingsService.revokeToken(t.id))}>Révoquer</button>

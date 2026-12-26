@@ -1,0 +1,98 @@
+/** Formes JSON renvoyées par l'API DRF (seuls les champs lus par l'interface sont décrits). */
+
+export interface ApiError { code: string; message: string; detail?: string; retryable: boolean }
+
+// Comptes
+export interface User { username: string; cookie_admin: boolean }
+export interface Session { user: User | null; signup_open: boolean; csrf: string }
+export interface MessageResponse { message: string }
+/** Champs d'un formulaire HTML, tels que `FormData` les donne. */
+export type FormFields = Record<string, FormDataEntryValue>;
+
+// Analyse et choix
+export interface Resolution { value: string; label: string }
+export interface Profile { key: string; label: string; resolutions: Resolution[] }
+export interface SubtitleLanguage { code: string; name?: string }
+export interface SubtitleChoice { manual: string[]; automatic: string[] }
+export interface Analysis {
+  video: { title: string; thumbnail: string };
+  profiles: Profile[];
+  default_profile: string;
+  audio_languages: string[];
+  default_audio_language: string | null;
+  subtitles: { manual: SubtitleLanguage[]; automatic: SubtitleLanguage[]; default_manual: string[] };
+  filename: { suggested: string };
+}
+/** Analyse conservée côté serveur, à citer pour lancer ou modifier un téléchargement. */
+export type IdentifiedAnalysis = Analysis & { analysis_id: string };
+
+export interface DownloadChoice {
+  profile: string;
+  resolution: string;
+  audio_language: string | null;
+  subtitles: SubtitleChoice;
+  filename: string | null;
+}
+export type DownloadRequest = DownloadChoice & { analysis_id: string };
+
+// Téléchargements
+export type JobStatus = "pending" | "running" | "done" | "failed" | "cancelled";
+export interface JobOptions {
+  profile: string | null;
+  resolution: string | null;
+  audio_language: string | null;
+  manual_subtitles: string[];
+  auto_subtitles: string[];
+}
+export interface JobFile { index: number; name: string; size: number; kind: "video" | "subtitle"; url: string }
+export interface Job {
+  id: string;
+  status: JobStatus;
+  phase: string;
+  active: boolean;
+  progress: number;
+  speed: number | null;
+  eta: number | null;
+  video: { title: string };
+  options: JobOptions;
+  filename: { stem: string | null };
+  error: ApiError | null;
+  warnings: string[];
+  files: JobFile[];
+}
+export interface JobList { jobs: Job[] }
+export interface JobEditData { analysis: IdentifiedAnalysis; values: DownloadChoice }
+
+// Liste d'attente
+export interface WaitingItem {
+  id: string;
+  video: { title: string };
+  scheduled: boolean;
+  start_error: ApiError | null;
+  job: Job | null;
+}
+export interface Waitlist { items: WaitingItem[]; scheduled_count: number }
+export interface WaitingItemEditData { item: WaitingItem; analysis: Analysis; values: DownloadChoice }
+
+// Réglages
+export interface ServerStatus {
+  ffmpeg: boolean;
+  js_runtime: string | null;
+  download_dir: string;
+  download_dir_writable: boolean;
+  max_concurrent_downloads: number;
+}
+export interface BrowserOption { key: string; label: string }
+export interface BrowserList { supported: BrowserOption[] }
+export interface CookieToken { id: string; label: string; expires_at: string }
+export interface CookieOverview {
+  mode: string;
+  browser: string;
+  active: { label: string };
+  problem: ApiError | null;
+  imported: object | null;
+  tokens: CookieToken[];
+}
+export interface CookieConfig { mode: string; browser: string }
+export interface CookieCheck { check: { message?: string } }
+export interface CreatedToken { token: string }

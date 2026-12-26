@@ -1,2 +1,7 @@
-export const Alert = ({ text, kind = "alert-error" }: { text?: string; kind?: string }) =>
+interface AlertProps {
+  text?: string | null;
+  kind?: "alert-error" | "alert-success" | "alert-warning" | "alert-info";
+}
+
+export const Alert = ({ text, kind = "alert-error" }: AlertProps) =>
   text ? <div role="alert" className={`alert ${kind} text-sm appear`}>{text}</div> : null;

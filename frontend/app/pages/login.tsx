@@ -5,14 +5,20 @@ import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { useAction } from "../hooks/useAction";
 import * as authService from "../services/auth";
+import type { Session } from "../types/api";
+import { errorMessage } from "../utils/errors";
+import type { Route } from "./+types/login";
 
-export async function clientLoader() {
-  const s = await authService.session().catch((e: Error) => ({ error: e.message, user: null, signup_open: false }));
+type LoginData = Pick<Session, "user" | "signup_open"> & { error?: string };
+
+export async function clientLoader(): Promise<LoginData> {
+  const s: LoginData = await authService.session()
+    .catch((e: unknown) => ({ error: errorMessage(e), user: null, signup_open: false }));
   if (s.user) throw redirect("/");
   return s;
 }
 
-export default function Login({ loaderData }: { loaderData: { error?: string; signup_open: boolean } }) {
+export default function Login({ loaderData }: Route.ComponentProps) {
   const navigate = useNavigate();
   const open = loaderData.signup_open;
   const [signup, setSignup] = useState(false);

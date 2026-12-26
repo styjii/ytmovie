@@ -1,9 +1,14 @@
+import type { DownloadChoice, WaitingItemEditData } from "../types/api";
 import { api } from "./http";
 
-const send = (path: string, method = "POST", body?: object) => api(`waitlist/${path}`, method, body);
-export const add = (body: object) => send("", "POST", body);
-export const get = (id: string) => send(`${id}/`, "GET");
-export const update = (id: string, body: object) => send(`${id}/`, "PATCH", body);
+type Method = "GET" | "POST" | "PATCH" | "DELETE";
+/** Ajout depuis une adresse seule, ou depuis une analyse avec les choix de l'utilisateur. */
+type AddRequest = { url: string } | (DownloadChoice & { analysis_id: string });
+
+const send = <T = unknown>(path: string, method: Method = "POST", body?: object) => api<T>(`waitlist/${path}`, method, body);
+export const add = (body: AddRequest) => send("", "POST", body);
+export const get = (id: string) => send<WaitingItemEditData>(`${id}/`, "GET");
+export const update = (id: string, body: DownloadChoice) => send(`${id}/`, "PATCH", body);
 export const remove = (id: string) => send(`${id}/`, "DELETE");
 export const start = (id: string) => send(`${id}/start/`);
 export const startAll = () => send("start-all/");

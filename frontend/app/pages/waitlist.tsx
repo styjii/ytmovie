@@ -5,18 +5,19 @@ import { JobCard } from "../components/JobCard";
 import { OptionsForm } from "../components/OptionsForm";
 import { WaitlistSkeleton } from "../components/Skeletons";
 import { UrlForm } from "../components/UrlForm";
-import { useAction } from "../hooks/useAction";
+import { type Action, useAction } from "../hooks/useAction";
 import { usePoll } from "../hooks/usePoll";
 import * as waitlistService from "../services/waitlist";
+import type { Waitlist as WaitlistData, WaitingItemEditData } from "../types/api";
 
 export default function Waitlist() {
-  const list = usePoll<any>("waitlist/", (d) => d.scheduled_count > 0 || d.items.some((i: any) => i.job?.active));
+  const list = usePoll<WaitlistData>("waitlist/", (d) => d.scheduled_count > 0 || d.items.some((i) => i.job?.active === true));
   const [url, setUrl] = useState("");
-  const [edit, setEdit] = useState<any>();
+  const [edit, setEdit] = useState<WaitingItemEditData>();
   const [adding, setAdding] = useState(false);
   const { busy, error, run } = useAction();
-  const act = (action: () => Promise<unknown>) => run(async () => { await action(); await list.load(); });
-  const items: any[] = list.data?.items ?? [];
+  const act = (action: Action) => run(async () => { await action(); await list.load(); });
+  const items = list.data?.items ?? [];
   const move = (i: number, step: number) => {
     const order = items.map((x) => x.id);
     [order[i], order[i + step]] = [order[i + step], order[i]];
@@ -44,7 +45,7 @@ export default function Waitlist() {
             <><p className="font-medium break-words">{item.video.title}</p>
               {item.scheduled && <span className="badge badge-info">Planifié</span>}</>
           )}
-          <Alert text={item.start_error?.message ?? (item.start_error && String(item.start_error))} />
+          <Alert text={item.start_error?.message} />
           <div className="flex flex-wrap gap-1">
             <button className="btn btn-sm" aria-label="Monter" disabled={busy || i === 0} onClick={() => move(i, -1)}><ArrowUp size={16} aria-hidden /></button>
             <button className="btn btn-sm" aria-label="Descendre" disabled={busy || i === items.length - 1} onClick={() => move(i, 1)}><ArrowDown size={16} aria-hidden /></button>

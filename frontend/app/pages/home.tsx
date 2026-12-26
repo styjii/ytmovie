@@ -9,14 +9,15 @@ import { useAction } from "../hooks/useAction";
 import { usePoll } from "../hooks/usePoll";
 import * as downloadsService from "../services/downloads";
 import * as waitlistService from "../services/waitlist";
+import type { IdentifiedAnalysis, JobList } from "../types/api";
 
 export default function Home() {
   const [url, setUrl] = useState("");
-  const [analysis, setAnalysis] = useState<any>();
+  const [analysis, setAnalysis] = useState<IdentifiedAnalysis>();
   const [notice, setNotice] = useState("");
   const [adding, setAdding] = useState(false);
   const { busy, error, run } = useAction();
-  const jobs = usePoll<{ jobs: any[] }>("downloads/", (d) => d.jobs.some((j) => j.active));
+  const jobs = usePoll<JobList>("downloads/", (d) => d.jobs.some((j) => j.active));
 
   return (
     <>

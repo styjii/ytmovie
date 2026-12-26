@@ -3,6 +3,7 @@ import { useState } from "react";
 import { NavLink, Outlet, redirect, useLoaderData, useNavigate, useRouteError } from "react-router";
 import { Alert } from "../components/Alert";
 import * as authService from "../services/auth";
+import { errorMessage } from "../utils/errors";
 
 export async function clientLoader() {
   const { user } = await authService.session();
@@ -11,15 +12,15 @@ export async function clientLoader() {
 }
 
 export const ErrorBoundary = () => {
-  const error = useRouteError() as Error;
-  return <div className="p-4"><Alert text={error.message} /></div>;
+  const error = useRouteError();
+  return <div className="p-4"><Alert text={errorMessage(error)} /></div>;
 };
 
 export default function AppLayout() {
   const navigate = useNavigate();
   const user = useLoaderData<typeof clientLoader>();
   const [error, setError] = useState("");
-  const fail = (e: Error) => setError(e.message);
+  const fail = (e: unknown) => setError(errorMessage(e));
   return (
     <>
       <a href="#contenu" className="sr-only focus:not-sr-only focus:btn">Aller au contenu</a>
