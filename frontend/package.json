@@ -10,7 +10,6 @@
   },
   "dependencies": {
     "@react-router/node": "^7",
-    "@react-router/serve": "^7",
     "isbot": "^5.1.36",
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",

@@ -1,7 +1,7 @@
 """Plateformes prises en charge (YouTube, Facebook) : la seule liste du projet.
 
 Ce module ne dépend ni de Django ni de yt-dlp : la CLI (`ytmovie.py`), la validation
-des URL, l'analyse, les messages d'erreur, la gestion des cookies, le CSP des miniatures
+des URL, l'analyse, les messages d'erreur, la gestion des cookies, le filtrage des miniatures
 et l'interface web s'appuient tous dessus. Pour ajouter un site que yt-dlp sait lire,
 on ajoute une entrée à `PLATFORMS` (et son analyseur d'URL dans `downloader/validators.py`).
 """
@@ -164,9 +164,6 @@ def cookie_domains() -> tuple[str, ...]:
 def login_cookie_names() -> frozenset[str]:
     return frozenset(n for p in PLATFORMS.values() for n in p.login_cookies)
 
-
-def thumbnail_domains() -> tuple[str, ...]:
-    return tuple(dict.fromkeys(d for p in PLATFORMS.values() for d in p.thumbnail_domains))
 
 
 def covers_domains(platform: Platform, domains: list[str] | tuple[str, ...]) -> bool:

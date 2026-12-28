@@ -14,7 +14,7 @@ import environ
 from django.core.exceptions import ImproperlyConfigured
 from django.utils.csp import CSP
 
-from core import hardware, platforms
+from core import hardware
 from core.filenames import DestinationDirectory
 
 from .admin_url import clean_admin_url
@@ -202,15 +202,13 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
-    # Sert les fichiers statiques même avec DJANGO_DEBUG=False (sans serveur web dédié).
+    # Fichiers statiques de l'administration, même avec DJANGO_DEBUG=False (sans serveur web dédié).
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.middleware.csp.ContentSecurityPolicyMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
-    # Refus par défaut : toute page exige un compte connecté, sauf celles marquées `login_not_required`
-    # (connexion, inscription, réinitialisation, et l'API JSON qui répond elle-même 401).
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     # En dernier : remplace la page 404 technique quand DEBUG=True (voir config/errors.py).
@@ -296,7 +294,8 @@ USE_I18N = True
 USE_TZ = True
 
 
-# Static files (CSS, JavaScript, Images)
+# Fichiers statiques du backend : administration Django uniquement.
+# Le frontend React (frontend/) a son propre build et ne passe jamais par Django.
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
 STATIC_URL = "static/"
@@ -305,20 +304,20 @@ try:  # WhiteNoise signale un avertissement si le dossier n'existe pas encore
     STATIC_ROOT.mkdir(exist_ok=True)
 except OSError:
     pass
-# Sans « collectstatic », WhiteNoise sert directement les fichiers des applications.
+# En production : « python manage.py collectstatic » copie les fichiers dans STATIC_ROOT.
+# Sans cette étape, WhiteNoise sert directement ceux des applications.
 WHITENOISE_USE_FINDERS = True
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 
-# Content Security Policy : seules nos propres ressources et les miniatures des plateformes
-# prises en charge (liste dans core/platforms.py : YouTube, Facebook).
-_PLATFORM_IMAGES = [f"https://*.{domain}" for domain in platforms.thumbnail_domains()]
+# Content Security Policy des réponses de Django (administration et API). Elle ne couvre pas
+# les pages React, servies par leur propre serveur.
 SECURE_CSP = {
     "default-src": [CSP.SELF],
     "script-src": [CSP.SELF],
     "style-src": [CSP.SELF],
-    "img-src": [CSP.SELF, "data:", *_PLATFORM_IMAGES],
+    "img-src": [CSP.SELF, "data:"],
     "font-src": [CSP.SELF],
     "connect-src": [CSP.SELF],
     "base-uri": [CSP.SELF],

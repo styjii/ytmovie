@@ -7,7 +7,7 @@ import { defineConfig, loadEnv } from "vite";
 export default defineConfig(({ mode }) => {
   // loadEnv lit aussi le fichier .env ; l'environnement du système reste prioritaire.
   const target = loadEnv(mode, process.cwd(), "").DJANGO_URL || "http://127.0.0.1:8000";
-  const proxy = { "^/(api|static)/": { target, changeOrigin: false } };
+  const proxy = { "^/api/": { target, changeOrigin: false } };
   return {
     plugins: [tailwindcss(), reactRouter()],
     resolve: { tsconfigPaths: true },

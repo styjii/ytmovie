@@ -149,13 +149,6 @@ class RegistryTests(SimpleTestCase):
             self.assertIn(f"https://*.{domain}/*", manifest["host_permissions"])
             self.assertIn(f'"{domain}"', popup)
 
-    def test_csp_allows_the_thumbnail_hosts_of_every_platform(self):
-        images = settings.SECURE_CSP["img-src"]
-        for domain in platforms.thumbnail_domains():
-            self.assertIn(f"https://*.{domain}", images)
-        self.assertIn("https://*.fbcdn.net", images)
-        self.assertIn("https://*.ytimg.com", images)
-
 
 class FacebookAnalysisTests(SimpleTestCase):
     def build(self, url=FB_CANON, **kwargs):

@@ -136,7 +136,7 @@ python manage.py runserver 0.0.0.0:8000     # réseau local (ajouter l'adresse d
 
 `python manage.py check` vérifie la configuration et les prérequis (FFmpeg, moteur JavaScript, dossier de destination, cookies).
 
-Les fichiers statiques sont servis par WhiteNoise, y compris avec `DJANGO_DEBUG=False` et sans `collectstatic`.
+Les fichiers statiques de Django (administration seulement) sont servis par WhiteNoise, y compris avec `DJANGO_DEBUG=False`. En production, lancer `python manage.py collectstatic --noinput` à chaque mise à jour.
 
 **Un seul processus serveur.** Les téléchargements s'exécutent dans des threads du serveur ; la progression est enregistrée en base, donc rechargement de page et fermeture d'onglet sont sans effet. Si le serveur est arrêté pendant un téléchargement, celui-ci est marqué « interrompu » au redémarrage et peut être relancé (les fichiers partiels `.part` sont réutilisés). Pour un déploiement durable, utiliser un seul worker avec plusieurs threads (par exemple `gunicorn --workers 1 --threads 8 config.wsgi`).
 
@@ -424,7 +424,6 @@ Trois niveaux :
 | JavaScript | modules sans DOM et client API | `node --test downloader/tests/js/*.test.mjs` |
 | Bout en bout (facultatif) | connexion, analyse, confirmation, liste d'attente dans Chromium | `YTMOVIE_E2E=1 python manage.py test --tag=e2e` |
 
-Pour le bout en bout : `pip install playwright && playwright install chromium`. Ils sont ignorés par défaut ; sous proot, Chromium peut rester bloqué, ne les activez pas.
 
 Qualité du JavaScript (ESLint, types vérifiés par TypeScript, tests Node) : `npm install` puis `npm run check`.
 
@@ -538,7 +537,29 @@ Les routes `/api/…` sont des vues DRF. Après une mise à jour : `pip install 
     cd backend && python manage.py migrate && python manage.py runserver
     cd frontend && npm install && npm run dev        # http://localhost:5173
 
-Production : `npm run build && npm run start`. Variable `DJANGO_URL` : adresse de Django
+Aperçu local du build : `npm run build && npm run start` (`vite preview` n'est pas un serveur de production).
+
+En production, `npm run build` produit des fichiers statiques dans `frontend/build/client/` : un serveur web
+les sert (avec repli sur `index.html`) et relaie `/api/`, `/static/` et l'adresse d'administration vers Django.
+Exemple Caddy, à adapter (domaine, chemin, `DJANGO_ADMIN_URL`) :
+
+    ytmovie.example.org {
+        @django path /api/* /static/* /coulisses-7f3k9q/*
+        handle @django {
+            reverse_proxy 127.0.0.1:8000
+        }
+        handle {
+            root * /chemin/vers/frontend/build/client
+            try_files {path} /index.html
+            file_server
+        }
+    }
+
+Attention : derrière un relais sur la même machine, Django voit toutes les requêtes venir de `127.0.0.1`.
+Il les considère donc comme locales, y compris pour autoriser l’import de cookies : n’exposez pas le
+relais en HTTP non chiffré.
+
+Variable `DJANGO_URL` : adresse de Django
 (défaut http://127.0.0.1:8000). Accès par le réseau local : ajouter `--host` à la commande
 et l'adresse IP à `DJANGO_ALLOWED_HOSTS` dans `backend/.env`.
 
