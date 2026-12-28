@@ -4,30 +4,29 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('downloader', '0003_cookie_settings_and_agent_tokens'),
+        ("downloader", "0003_cookie_settings_and_agent_tokens"),
     ]
 
     operations = [
         migrations.AddField(
-            model_name='downloadjob',
-            name='platform',
-            field=models.CharField(db_index=True, default='youtube', max_length=20),
+            model_name="downloadjob",
+            name="platform",
+            field=models.CharField(db_index=True, default="youtube", max_length=20),
         ),
         migrations.AddField(
-            model_name='videoanalysis',
-            name='platform',
-            field=models.CharField(db_index=True, default='youtube', max_length=20),
+            model_name="videoanalysis",
+            name="platform",
+            field=models.CharField(db_index=True, default="youtube", max_length=20),
         ),
         migrations.AlterField(
-            model_name='downloadjob',
-            name='video_id',
+            model_name="downloadjob",
+            name="video_id",
             field=models.CharField(db_index=True, max_length=64),
         ),
         migrations.AlterField(
-            model_name='videoanalysis',
-            name='video_id',
+            model_name="videoanalysis",
+            name="video_id",
             field=models.CharField(db_index=True, max_length=64),
         ),
     ]

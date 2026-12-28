@@ -1,8 +1,8 @@
-"""Environnement d'exécution (local ou distant) et détection des navigateurs et profils.
+"""Runtime environment (local or remote) and detection of browsers and profiles.
 
-Les dossiers de profils viennent de yt-dlp (`yt_dlp.cookies`), qui connaît déjà Windows, macOS,
-Linux, Flatpak et Snap : aucun chemin n'est écrit en dur ici. On ne lit JAMAIS le contenu d'une
-base de cookies pendant la détection : on vérifie seulement qu'elle existe et qu'elle est lisible.
+Profile folders come from yt-dlp (`yt_dlp.cookies`), which knows Windows, macOS, Linux, Flatpak and
+Snap: no path is hardcoded here. Detection NEVER reads a cookie database: it only checks that it
+exists and is readable.
 """
 
 from __future__ import annotations
@@ -23,18 +23,25 @@ from django.conf import settings
 CACHE_SECONDS = 30
 MAX_JSON_BYTES = 5 * 1024 * 1024
 LABELS = {
-    "firefox": "Firefox", "chrome": "Google Chrome", "chromium": "Chromium", "edge": "Microsoft Edge",
-    "brave": "Brave", "vivaldi": "Vivaldi", "opera": "Opera", "whale": "Naver Whale", "safari": "Safari",
+    "firefox": "Firefox",
+    "chrome": "Google Chrome",
+    "chromium": "Chromium",
+    "edge": "Microsoft Edge",
+    "brave": "Brave",
+    "vivaldi": "Vivaldi",
+    "opera": "Opera",
+    "whale": "Naver Whale",
+    "safari": "Safari",
 }
-# Ordre d'essai en détection automatique : Firefox d'abord (pas de clé de chiffrement à
-# récupérer), puis les navigateurs Chromium (clé du trousseau ou de Windows).
+# Auto-detection order: Firefox first (no encryption key to retrieve),
+# then Chromium browsers (keyring or Windows key).
 PREFERENCE = ("firefox", "chrome", "chromium", "edge", "brave", "vivaldi", "opera", "whale", "safari")
 _cache: dict[str, Any] = {"at": 0.0, "value": None}
 _lock = threading.Lock()
 
 
 def supported_browsers() -> tuple[str, ...]:
-    """Navigateurs pris en charge par la version de yt-dlp installée."""
+    """Browsers supported by the installed yt-dlp version."""
     from yt_dlp.cookies import SUPPORTED_BROWSERS
 
     return tuple(b for b in PREFERENCE if b in SUPPORTED_BROWSERS) + tuple(
@@ -42,14 +49,13 @@ def supported_browsers() -> tuple[str, ...]:
     )
 
 
-# ----------------------------------------------------------------------------- environnement
+# ----------------------------------------------------------------------------- environment
 def environment() -> dict[str, Any]:
-    """Exécution locale (le serveur tourne sur la machine de l'utilisateur) ou distante."""
+    """Tell whether the server runs on the user's machine (local) or remotely."""
     platform = {"win32": "windows", "cygwin": "windows", "darwin": "macos"}.get(sys.platform, "linux")
     forced = getattr(settings, "YTMOVIE_MODE", "auto")
     if forced in ("local", "remote"):
-        return {"mode": forced, "forced": True, "platform": platform,
-                "reasons": [f"Imposé par YTMOVIE_MODE={forced}."]}
+        return {"mode": forced, "forced": True, "platform": platform, "reasons": [f"Imposé par YTMOVIE_MODE={forced}."]}
     reasons: list[str] = []
     if any(k in os.environ for k in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY")):
         reasons.append("le serveur tourne dans une session SSH")
@@ -60,9 +66,10 @@ def environment() -> dict[str, Any]:
     if platform == "linux" and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         reasons.append("aucune session graphique (serveur sans écran)")
     return {
-        "mode": "remote" if reasons else "local", "forced": False, "platform": platform,
-        "reasons": [r.capitalize() + "." for r in reasons]
-        or ["Session graphique locale, sans SSH ni conteneur."],
+        "mode": "remote" if reasons else "local",
+        "forced": False,
+        "platform": platform,
+        "reasons": [r.capitalize() + "." for r in reasons] or ["Session graphique locale, sans SSH ni conteneur."],
     }
 
 
@@ -71,26 +78,31 @@ def is_local() -> bool:
 
 
 def request_is_local(request) -> bool:
-    """La requête vient-elle de la machine du serveur ? (X-Forwarded-For est volontairement ignoré.)"""
+    """Tell whether the request comes from the server machine. (X-Forwarded-For is deliberately ignored.)"""
     try:
         return ipaddress.ip_address(request.META.get("REMOTE_ADDR", "")).is_loopback
     except ValueError:
         return False
 
 
-# ----------------------------------------------------------------------------- détection
+# ----------------------------------------------------------------------------- detection
 @dataclass
 class Profile:
-    id: str  # nom du dossier du profil (stable, sans chemin)
-    name: str  # nom affiché par le navigateur
+    id: str  # profile folder name (stable, without path)
+    name: str  # name displayed by the browser
     default: bool
     path: Path = field(repr=False)
     readable: bool
     notes: list[str] = field(default_factory=list)
 
     def public(self) -> dict:
-        return {"id": self.id, "name": self.name, "default": self.default,
-                "readable": self.readable, "notes": self.notes}
+        return {
+            "id": self.id,
+            "name": self.name,
+            "default": self.default,
+            "readable": self.readable,
+            "notes": self.notes,
+        }
 
 
 @dataclass
@@ -106,9 +118,15 @@ class Browser:
         return any(p.readable for p in self.profiles)
 
     def public(self) -> dict:
-        return {"key": self.key, "label": LABELS.get(self.key, self.key.title()), "installed": self.installed,
-                "usable": self.usable, "error": self.error, "notes": self.notes,
-                "profiles": [p.public() for p in self.profiles]}
+        return {
+            "key": self.key,
+            "label": LABELS.get(self.key, self.key.title()),
+            "installed": self.installed,
+            "usable": self.usable,
+            "error": self.error,
+            "notes": self.notes,
+            "profiles": [p.public() for p in self.profiles],
+        }
 
 
 def _cookie_db(profile_dir: Path, firefox: bool) -> Path | None:
@@ -139,7 +157,7 @@ def _profile(path: Path, name: str, default: bool, firefox: bool) -> Profile:
 
 
 def _chromium(key: str) -> Browser:
-    from yt_dlp.cookies import _get_chromium_based_browser_settings  # pyright: ignore[reportAttributeAccessIssue]  (aide interne de yt-dlp, absente des stubs)
+    from yt_dlp.cookies import _get_chromium_based_browser_settings  # pyright: ignore[reportAttributeAccessIssue]  (yt-dlp internal helper, missing from stubs)
 
     browser = Browser(key)
     base = Path(_get_chromium_based_browser_settings(key)["browser_dir"])
@@ -148,7 +166,7 @@ def _chromium(key: str) -> Browser:
     browser.installed = True
     supports = _get_chromium_based_browser_settings(key)["supports_profiles"]
     try:
-        if not supports:  # Opera : le dossier du navigateur est le profil
+        if not supports:  # Opera: the browser folder is the profile
             browser.profiles = [_profile(base, LABELS[key], True, False)]
             return browser
         names = _read_json(base / "Local State").get("profile", {}).get("info_cache", {})
@@ -171,7 +189,7 @@ def _chromium(key: str) -> Browser:
 
 
 def _firefox_names(root: Path) -> dict[str, tuple[str, bool]]:
-    """Noms et profil par défaut d'après profiles.ini (dans le dossier ou son parent)."""
+    """Return profile names and default profile from profiles.ini (in the folder or its parent)."""
     out: dict[str, tuple[str, bool]] = {}
     for ini in (root / "profiles.ini", root.parent / "profiles.ini"):
         if not ini.is_file():
@@ -194,7 +212,7 @@ def _firefox_names(root: Path) -> dict[str, tuple[str, bool]]:
 
 
 def _firefox() -> Browser:
-    from yt_dlp.cookies import _firefox_browser_dirs  # pyright: ignore[reportAttributeAccessIssue]  (aide interne de yt-dlp, absente des stubs)
+    from yt_dlp.cookies import _firefox_browser_dirs  # pyright: ignore[reportAttributeAccessIssue]  (yt-dlp internal helper, missing from stubs)
 
     browser = Browser("firefox")
     seen: set[str] = set()
@@ -225,14 +243,16 @@ def _safari() -> Browser:
         db = home / rel / "Cookies.binarycookies"
         if db.is_file():
             browser.installed = True
-            note = [] if os.access(db, os.R_OK) else ["Lecture refusée : autorisez l'accès complet au disque au terminal."]
+            note = (
+                [] if os.access(db, os.R_OK) else ["Lecture refusée : autorisez l'accès complet au disque au terminal."]
+            )
             browser.profiles = [Profile("default", "Safari", True, db.parent, os.access(db, os.R_OK), note)]
             break
     return browser
 
 
 def detect(refresh: bool = False) -> list[Browser]:
-    """Navigateurs installés et profils (mis en cache 30 s). Ne lit aucun cookie."""
+    """Return installed browsers and profiles (cached for 30 s). Reads no cookie."""
     with _lock:
         if not refresh and _cache["value"] is not None and time.monotonic() - _cache["at"] < CACHE_SECONDS:
             return _cache["value"]
@@ -245,7 +265,7 @@ def detect(refresh: bool = False) -> list[Browser]:
                 browser = _safari()
             else:
                 browser = _chromium(key)
-        except Exception as exc:  # API interne de yt-dlp modifiée, chemin exotique…
+        except Exception as exc:  # changed yt-dlp internal API, unusual path, etc.
             browser = Browser(key, error=f"Détection impossible : {type(exc).__name__}.")
         found.append(browser)
     with _lock:
@@ -262,14 +282,14 @@ def find(key: str, profile_id: str | None) -> tuple[Browser | None, Profile | No
 
 
 def spec(key: str, profile: Profile | None, profile_name: str = "") -> str:
-    """Argument `--cookies-from-browser` : le profil détecté est désigné par son chemin complet."""
+    """`--cookies-from-browser` argument: the detected profile is designated by its full path."""
     if profile is not None and key != "safari":
         return f"{key}:{profile.path}"
     return f"{key}:{profile_name}" if profile_name else key
 
 
 def auto_candidates(limit: int = 2) -> list[tuple[str, Profile]]:
-    """Meilleurs profils lisibles, dans l'ordre de préférence (profil par défaut en premier)."""
+    """Return the best readable profiles in order of preference (default profile first)."""
     out: list[tuple[str, Profile]] = []
     for key in PREFERENCE:
         browser = next((b for b in detect() if b.key == key), None)

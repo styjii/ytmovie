@@ -1,10 +1,10 @@
-"""Page et API JSON de la liste d'attente.
+"""Waiting list JSON API.
 
-Chaque liste appartient à un compte : tout passe par `request.user`, et un élément d'un autre compte
-est « introuvable » (404). Comme les autres vues, celles-ci ne contiennent pas de logique : elles valident, appellent
-`services/waitlist.py` et sérialisent. Lancer, annuler ou relancer le téléchargement d'un élément
-passe par l'API des téléchargements existante (`/api/downloads/…`) : un élément lancé y est une
-tâche comme une autre, et la liste d'attente n'a donc aucun second chemin de téléchargement.
+Each list belongs to an account: everything goes through `request.user`, and another account's item
+is "not found" (404). Like the other views, these hold no logic: they validate, call
+`services/waitlist.py` and serialize. Starting, cancelling or retrying an item's download goes
+through the existing download API (`/api/downloads/...`): a started item is an ordinary job there,
+so the waiting list has no second download path.
 """
 
 from __future__ import annotations
@@ -30,10 +30,11 @@ def item_payload(item: WaitingItem, scheduled: set[str]) -> dict:
 
 
 def waitlist_payload(user) -> dict:
-    """La liste du compte connecté, dans l'ordre, avec l'état de chaque tâche lancée et la place
-    disponible (celle du serveur, partagée entre les comptes : un nombre, aucune information sur eux)."""
+    """Return the account's list, in order, with the state of each started job and the free slots
+    (server-wide, shared between accounts: a number, no information about them).
+    """
     items = list(WaitingItem.objects.select_related("job").filter(owner=user))
-    # Une tâche « en cours » dont le fil n'existe plus (arrêt du serveur) est marquée interrompue.
+    # A "running" job whose thread no longer exists (server stopped) is marked interrupted.
     runner.reconcile_stale([i.job for i in items if i.job is not None and i.job.is_active])
     scheduled = waitlist.scheduled_ids(user.pk)
     return {
@@ -51,25 +52,25 @@ class WaitlistView(BaseAPIView):
         return Response(waitlist_payload(request.user))
 
     def post(self, request):
-        """Ajoute une vidéo à la fin de la liste, sans rien télécharger.
+        """Add a video to the end of the list without downloading anything.
 
-        Deux façons de la désigner : `analysis_id` (analyse faite sur la page « Télécharger », avec les
-        choix de l'utilisateur) ou `url` (la vidéo est analysée ici et reçoit les choix par défaut)."""
+        Two ways to designate it: `analysis_id` (analysis made on the download page, with the user's
+        choices) or `url` (the video is analysed here and gets the default choices).
+        """
         data = self.validated(WaitlistAddSerializer)
         owner = request.user.pk
         if data.get("analysis_id"):
             reference = AnalysisReferenceSerializer(data=self.body(), context={"request": request})
             reference.is_valid(raise_exception=True)
             record = reference.validated_data["analysis"]
-            item, options = waitlist.add_item(
-                owner, record.platform, record.video_id, record.url, record.data, data)
+            item, options = waitlist.add_item(owner, record.platform, record.video_id, record.url, record.data, data)
         else:
             self.throttle_analysis()
             parsed, analysis = run_analysis(data["url"], owner)
             item, options = waitlist.add_item(
                 owner,
                 parsed.platform,
-                analysis["video"]["id"],  # identifiant réel (celui de yt-dlp pour un lien court Facebook)
+                analysis["video"]["id"],  # real identifier (from yt-dlp for a Facebook short link)
                 parsed.canonical_url,
                 analysis,
                 waitlist.default_choice(analysis),
@@ -86,32 +87,35 @@ class WaitlistView(BaseAPIView):
 
 
 class WaitlistItemView(BaseAPIView):
-    """GET : les choix actuels et l'analyse (pour modifier) ; PATCH : enregistre de nouveaux choix, au
-    format de `POST /api/downloads/` ; DELETE : retire l'élément."""
+    """GET: current choices and analysis (for editing); PATCH: save new choices, in the format of
+    `POST /api/downloads/`; DELETE: remove the item.
+    """
 
     def _editable_item(self, item_id) -> WaitingItem:
         owner = self.request.user.pk
         item = waitlist.get_item(item_id, owner)
         waitlist.ensure_editable(item)
         if not item.analysis:
-            # Élément ajouté avant que les analyses soient conservées : on relit la vidéo une seule fois.
+            # Item added before analyses were stored: read the video once again.
             _parsed, data = run_analysis(item.url, owner)
             item = waitlist.remember_analysis(item_id, owner, data)
         return item
 
     def get(self, request, item_id):
-        """Tout ce qu'il faut pour préremplir le formulaire d'options d'un élément."""
+        """Return everything needed to prefill the options form of an item."""
         item = self._editable_item(item_id)
         analysis = item.analysis or {}
-        return Response({
-            "item": item_payload(item, waitlist.scheduled_ids(request.user.pk)),
-            "analysis": {**analysis, "filename": naming.name_info(analysis["video"], request.user.pk)},
-            "values": waitlist.current_choice(item),
-        })
+        return Response(
+            {
+                "item": item_payload(item, waitlist.scheduled_ids(request.user.pk)),
+                "analysis": {**analysis, "filename": naming.name_info(analysis["video"], request.user.pk)},
+                "values": waitlist.current_choice(item),
+            }
+        )
 
     def patch(self, request, item_id):
         self._editable_item(item_id)
-        choice = self.validated(ChoiceSerializer)  # seuls les champs envoyés : sans « filename », le nom est gardé
+        choice = self.validated(ChoiceSerializer)  # sent fields only: without "filename", the name is kept
         item, options = waitlist.update_item(item_id, request.user.pk, choice)
         return Response(
             {"item_id": str(item.id), "filename_notes": list(options.filename_notes), **waitlist_payload(request.user)}
@@ -123,7 +127,7 @@ class WaitlistItemView(BaseAPIView):
 
 
 class WaitlistItemStartView(BaseAPIView):
-    """Lance un élément tout de suite, ou le planifie s'il n'y a plus de place."""
+    """Start an item now, or schedule it when no slot is free."""
 
     def post(self, request, item_id):
         item, scheduled = waitlist.start_or_schedule(item_id, request.user.pk)
@@ -131,7 +135,7 @@ class WaitlistItemStartView(BaseAPIView):
 
 
 class WaitlistStartAllView(BaseAPIView):
-    """Planifie toute la liste : les éléments partent dans l'ordre, selon les places libres."""
+    """Schedule the whole list: items start in order as slots become free."""
 
     def post(self, request):
         count = waitlist.start_all(request.user.pk)
@@ -139,7 +143,7 @@ class WaitlistStartAllView(BaseAPIView):
 
 
 class WaitlistStopView(BaseAPIView):
-    """Annule la planification ; les téléchargements déjà démarrés continuent."""
+    """Cancel the schedule; downloads already started continue."""
 
     def post(self, request):
         count = waitlist.stop_scheduling(request.user.pk)
@@ -154,7 +158,7 @@ class WaitlistReorderView(BaseAPIView):
 
 
 class WaitlistClearFinishedView(BaseAPIView):
-    """Retire de la liste les vidéos dont le téléchargement est terminé."""
+    """Remove the videos whose download is finished."""
 
     def post(self, request):
         removed = waitlist.clear_finished(request.user.pk)

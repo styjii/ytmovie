@@ -1,10 +1,8 @@
-"""Analyse d'une vidéo : extraction des métadonnées puis description des options.
+"""Video analysis: metadata extraction, then description of the options.
 
-`extract_video_info` interroge la plateforme (YouTube, Facebook) sans rien télécharger
-(`extract_info`).
-`build_analysis` transforme la réponse de yt-dlp en une description des seules
-options réellement disponibles ; c'est aussi la référence qui sert à valider le
-choix de l'utilisateur au moment de confirmer le téléchargement.
+`extract_video_info` queries the platform (YouTube, Facebook) without downloading (`extract_info`).
+`build_analysis` turns the yt-dlp response into a description of the options actually available; it
+is also the reference used to validate the user's choice when confirming the download.
 """
 
 from __future__ import annotations
@@ -36,7 +34,7 @@ VIDEO_FAMILIES = {
 }
 AUDIO_FAMILIES = {"mp4a": "aac", "opus": "opus"}
 FAMILY_LABELS = {"h264": "H.264", "vp9": "VP9", "av1": "AV1", "aac": "AAC", "opus": "Opus"}
-# Profil de la CLI -> (famille vidéo, famille audio) ; « auto » accepte tout.
+# CLI profile -> (video family, audio family); "auto" accepts everything.
 CONTAINER_NAMES = {"mp4": "MP4", "webm": "WebM", "mkv": "MKV"}
 PROFILE_FAMILIES = {
     "mp4": ("h264", "aac"),
@@ -44,7 +42,7 @@ PROFILE_FAMILIES = {
     "mkv": ("av1", "opus"),
 }
 VIDEO_ID_SAFE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
-# Remarques propres à une plateforme, affichées avec l'analyse.
+# Platform-specific notes, shown with the analysis.
 PLATFORM_NOTES = {
     "facebook": [
         "Facebook ne précise pas toujours la langue des sous-titres ni des pistes audio : "
@@ -58,13 +56,14 @@ CONVERSION_NOTE = (
     "téléchargement, ce qui allonge l'opération."
 )
 UNSUPPORTED_LIVE_STATUSES = {"is_live", "is_upcoming", "post_live"}
-DEFAULT_MAX_HEIGHT = int(QUALITIES[1])  # défaut de la CLI : 480
+DEFAULT_MAX_HEIGHT = int(QUALITIES[1])  # CLI default: 480
 
 
 def extract_video_info(url: str) -> dict[str, Any]:
-    """Interroge la plateforme de l'URL avec yt-dlp (`extract_info`, sans téléchargement).
+    """Query the platform of the URL with yt-dlp (`extract_info`, without download).
 
-    L'URL est l'URL canonique reconstruite par `validators` : la plateforme s'en déduit."""
+    The URL is the canonical one rebuilt by `validators`: the platform is deduced from it.
+    """
     import yt_dlp
 
     from . import cookies
@@ -83,10 +82,10 @@ def extract_video_info(url: str) -> dict[str, Any]:
         info = cookies.run_with_cookies(run, platform=site.key)
     except AppError:
         raise
-    except Exception as exc:  # yt-dlp, réseau, plantage d'un extracteur…
+    except Exception as exc:  # yt-dlp, network, extractor crash, etc.
         raise classify_exception(exc, site.key) from None
     if settings.YTMOVIE_REUSE_ANALYSIS:
-        # Le téléchargement qui suivra n'aura pas à refaire cette extraction (voir info_cache).
+        # The download that follows will not repeat this extraction (see info_cache).
         info_cache.remember(site.key, info.get("id"), copy.deepcopy(info))
     return info
 
@@ -106,33 +105,32 @@ def _size(fmt: dict[str, Any]) -> int | None:
 
 
 def _resolution(fmt: dict[str, Any]) -> int:
-    """Petit côté de l'image : 1080 pour 1920×1080 comme pour une vidéo verticale 1080×1920."""
+    """Return the short side of the picture: 1080 for 1920x1080 and for a vertical 1080x1920 video."""
     height, width = fmt["height"], _int(fmt.get("width"))
     return min(width, height) if width else height
 
 
 def _safe_thumbnail(info: dict[str, Any], video_id: str, site: platforms.Platform) -> str:
-    """Miniature de la plateforme (https, domaine connu) ; sinon celle que YouTube permet de déduire."""
+    """Return the platform thumbnail (https, known domain), else the one YouTube allows to derive."""
     candidates = [info.get("thumbnail")]
     thumbs = [t for t in info.get("thumbnails") or [] if isinstance(t, dict)]
-    thumbs.sort(key=lambda t: (_int(t.get("width")) or 0), reverse=True)
+    thumbs.sort(key=lambda t: _int(t.get("width")) or 0, reverse=True)
     candidates += [t.get("url") for t in thumbs]
     for candidate in candidates:
         if not isinstance(candidate, str):
             continue
         parts = urlsplit(candidate)
         host = (parts.hostname or "").lower()
-        if parts.scheme == "https" and any(
-            host == s or host.endswith("." + s) for s in site.thumbnail_domains
-        ):
+        if parts.scheme == "https" and any(host == s or host.endswith("." + s) for s in site.thumbnail_domains):
             return candidate
-    # Seul YouTube a une miniature prévisible ; ailleurs, l'interface n'affiche aucune image.
+    # Only YouTube has predictable thumbnails; elsewhere the web UI shows no image.
     return f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg" if site.key == "youtube" else ""
 
 
 def _video_id(info: dict[str, Any], parsed: ParsedVideoUrl, site: platforms.Platform) -> str:
-    """Identifiant retenu. Un lien court ou de partage Facebook ne contient pas l'identifiant réel :
-    on prend celui que yt-dlp a lu, car c'est lui qui nomme les fichiers (« Titre [ID].ext »)."""
+    """Return the identifier to keep. A Facebook short or share link lacks the real one: use the one
+    yt-dlp read, since it names the files ("Title [ID].ext").
+    """
     if site.key == "youtube":
         return parsed.video_id
     found = str(info.get("id") or "")
@@ -140,8 +138,9 @@ def _video_id(info: dict[str, Any], parsed: ParsedVideoUrl, site: platforms.Plat
 
 
 def _is_video_format(fmt: dict[str, Any], site: platforms.Platform) -> bool:
-    """Format qui porte une image. Facebook annonce parfois un fichier « tout-en-un » sans codec
-    (vcodec absent) : yt-dlp le sélectionne comme vidéo, on le propose donc aussi."""
+    """Tell whether a format carries a picture. Facebook sometimes announces an "all-in-one" file without
+    codec (vcodec missing): yt-dlp selects it as video, so offer it too.
+    """
     vcodec = fmt.get("vcodec")
     if vcodec == "none" or not _int(fmt.get("height")):
         return False
@@ -169,10 +168,8 @@ def _default_resolution(values: list[int]) -> int:
     return max(below) if below else min(values)
 
 
-def _resolutions(
-    videos: list[dict[str, Any]], audio_size: int | None
-) -> list[dict[str, Any]]:
-    """Une entrée par résolution disponible : étiquette, plafond de hauteur, taille estimée."""
+def _resolutions(videos: list[dict[str, Any]], audio_size: int | None) -> list[dict[str, Any]]:
+    """Return one entry per available resolution: label, height cap, estimated size."""
     groups: dict[int, list[dict[str, Any]]] = {}
     for fmt in videos:
         groups.setdefault(_resolution(fmt), []).append(fmt)
@@ -183,7 +180,7 @@ def _resolutions(
         if video_only:
             sizes = [s for s in map(_size, video_only) if s]
             size = (max(sizes) + (audio_size or 0)) if sizes else None
-        else:  # formats « tout-en-un » : l'audio est déjà inclus
+        else:  # "all-in-one" formats: audio already included
             sizes = [s for s in map(_size, group) if s]
             size = max(sizes) if sizes else None
         fps_values = [f for f in (_int(g.get("fps")) for g in group) if f]
@@ -200,7 +197,7 @@ def _resolutions(
 
 
 def build_analysis(info: dict[str, Any], parsed: ParsedVideoUrl) -> dict[str, Any]:
-    """Décrit la vidéo et les options disponibles. Lève AppError si elle n'est pas téléchargeable."""
+    """Describe the video and the available options. Raise AppError if it cannot be downloaded."""
     site = platforms.get(parsed.platform)
     if info.get("_type") == "playlist":
         raise AppError(
@@ -219,11 +216,7 @@ def build_analysis(info: dict[str, Any], parsed: ParsedVideoUrl) -> dict[str, An
 
     formats = [f for f in info.get("formats") or [] if isinstance(f, dict) and not f.get("has_drm")]
     videos = [f for f in formats if _is_video_format(f, site)]
-    audios = [
-        f
-        for f in formats
-        if f.get("acodec") not in (None, "none") and f.get("vcodec") in (None, "none")
-    ]
+    audios = [f for f in formats if f.get("acodec") not in (None, "none") and f.get("vcodec") in (None, "none")]
     if not videos:
         raise AppError(
             "no_video_format",
@@ -236,10 +229,7 @@ def build_analysis(info: dict[str, Any], parsed: ParsedVideoUrl) -> dict[str, An
 
     def best_audio_size(family: str | None) -> int | None:
         sizes = [
-            s
-            for f in audios
-            if family is None or _family(f.get("acodec"), AUDIO_FAMILIES) == family
-            if (s := _size(f))
+            s for f in audios if family is None or _family(f.get("acodec"), AUDIO_FAMILIES) == family if (s := _size(f))
         ]
         return max(sizes) if sizes else None
 
@@ -253,11 +243,11 @@ def build_analysis(info: dict[str, Any], parsed: ParsedVideoUrl) -> dict[str, An
             video_family, audio_family = PROFILE_FAMILIES[key]
             subset = [f for f in videos if _family(f.get("vcodec"), VIDEO_FAMILIES) == video_family]
             if not subset and key == "mp4" and site.ensure_mp4:
-                # Pas de H.264 natif (VP9 seul, ou fichier sans codec annoncé) : le MP4 reste proposé,
-                # le fichier sera converti après le téléchargement.
+                # No native H.264 (VP9 only, or no announced codec): MP4 is still offered,
+                # the file will be converted after download.
                 subset, converted = videos, True
             elif not subset:
-                continue  # ce codec n'existe pas pour cette vidéo : on ne le propose pas
+                continue  # this codec does not exist for this video: do not offer it
             video_label = FAMILY_LABELS[video_family]
             audio_label = FAMILY_LABELS[audio_family] if audio_family in audio_families else None
             audio_text = f" + {audio_label}" if audio_label else ""

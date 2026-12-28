@@ -1,12 +1,11 @@
-"""Serializers de l'API.
+"""API serializers.
 
-Entrée : ils décrivent les champs acceptés (tout autre champ est ignoré) et délèguent les règles
-métier aux services, seuls juges (ils servent aussi à la liste d'attente). Les champs sont des
-`JSONField` quand une conversion implicite (`CharField` convertit les nombres et rogne les espaces)
-changerait le comportement : les services contrôlent strictement les types. Les services lèvent
-`AppError`, qui garde son code et son statut HTTP.
+Input: they describe the accepted fields (any other field is ignored) and delegate business rules
+to the services, the only judges (they also serve the waiting list). Fields are `JSONField` where an
+implicit conversion (`CharField` converts numbers and strips spaces) would change behaviour: the
+services check types strictly. Services raise `AppError`, which keeps its code and HTTP status.
 
-Sortie : la forme JSON attendue par l'interface.
+Output: the JSON shape expected by the web UI.
 """
 
 from __future__ import annotations
@@ -30,18 +29,18 @@ def _optional(**kwargs) -> serializers.JSONField:
 
 
 # --------------------------------------------------------------------------
-# Entrée
+# Input
 # --------------------------------------------------------------------------
 class UrlSerializer(serializers.Serializer):
     url = _optional(default=None)
 
     def validate(self, attrs):
-        parse_media_url(attrs["url"])  # refus avant toute requête réseau
+        parse_media_url(attrs["url"])  # rejected before any network request
         return attrs
 
 
 class AnalysisReferenceSerializer(serializers.Serializer):
-    """`analysis_id` : l'analyse doit exister, appartenir au compte et ne pas avoir expiré (410)."""
+    """`analysis_id`: the analysis must exist, belong to the account and not be expired (410)."""
 
     analysis_id = _optional(default=None)
 
@@ -51,7 +50,7 @@ class AnalysisReferenceSerializer(serializers.Serializer):
 
 
 class ChoiceSerializer(serializers.Serializer):
-    """Choix de téléchargement (format de `POST /api/downloads/`)."""
+    """Download choices (format of `POST /api/downloads/`)."""
 
     profile = _optional()
     resolution = _optional()
@@ -63,9 +62,7 @@ class ChoiceSerializer(serializers.Serializer):
 class DownloadRequestSerializer(AnalysisReferenceSerializer, ChoiceSerializer):
     def validate(self, attrs):
         attrs = super().validate(attrs)
-        attrs["options"] = parse_download_request(
-            attrs["analysis"].data, attrs, self.context["request"].user.pk
-        )
+        attrs["options"] = parse_download_request(attrs["analysis"].data, attrs, self.context["request"].user.pk)
         return attrs
 
 
@@ -101,7 +98,7 @@ class CookieCheckSerializer(serializers.Serializer):
     live = _optional(default=False)
 
     def validate_live(self, value) -> bool:
-        return value is True  # une vérification réseau exige un vrai booléen
+        return value is True  # a network check requires a real boolean
 
 
 class CookieContentSerializer(serializers.Serializer):
@@ -113,7 +110,7 @@ class CookieContentSerializer(serializers.Serializer):
         return value
 
     def validate(self, attrs):
-        self.validate_cookies(attrs["cookies"])  # aussi quand le champ est absent ou nul
+        self.validate_cookies(attrs["cookies"])  # also when the field is missing or null
         return attrs
 
 
@@ -122,7 +119,7 @@ class TokenCreateSerializer(serializers.Serializer):
 
 
 # --------------------------------------------------------------------------
-# Sortie
+# Output
 # --------------------------------------------------------------------------
 class PlatformField(serializers.ReadOnlyField):
     def to_representation(self, value):
@@ -131,14 +128,14 @@ class PlatformField(serializers.ReadOnlyField):
 
 
 class IsoDateTimeField(serializers.ReadOnlyField):
-    """`isoformat()` (« +00:00 »), format historique de l'API."""
+    """`isoformat()` ("+00:00"), the historical format of the API."""
 
     def to_representation(self, value):
         return value.isoformat()
 
 
 def job_filename(job: DownloadJob) -> dict:
-    """Nom du fichier de la tâche (sans extension) et limite de longueur, pour pouvoir le corriger."""
+    """File name of the job (without extension) and length limit, so that it can be corrected."""
     try:
         limit = naming.name_limit(job.owner_id)
     except AppError:
@@ -148,7 +145,7 @@ def job_filename(job: DownloadJob) -> dict:
 
 
 class DownloadJobSerializer(serializers.ModelSerializer):
-    """Liste explicite de champs : ni propriétaire, ni URL source, ni chemins du serveur."""
+    """Explicit field list: no owner, no source URL, no server paths."""
 
     id = serializers.UUIDField(read_only=True)
     platform = PlatformField()
@@ -174,14 +171,36 @@ class DownloadJobSerializer(serializers.ModelSerializer):
     class Meta:
         model = DownloadJob
         fields = [
-            "id", "platform", "status", "phase", "active", "progress", "downloaded_bytes", "total_bytes",
-            "total_estimated", "speed", "eta", "video", "options", "filename", "error", "warnings", "files",
-            "attempts", "created_at", "finished_at",
+            "id",
+            "platform",
+            "status",
+            "phase",
+            "active",
+            "progress",
+            "downloaded_bytes",
+            "total_bytes",
+            "total_estimated",
+            "speed",
+            "eta",
+            "video",
+            "options",
+            "filename",
+            "error",
+            "warnings",
+            "files",
+            "attempts",
+            "created_at",
+            "finished_at",
         ]
 
     def get_video(self, job):
-        return {"id": job.video_id, "title": job.title, "channel": job.channel,
-                "thumbnail": job.thumbnail, "duration": job.duration}
+        return {
+            "id": job.video_id,
+            "title": job.title,
+            "channel": job.channel,
+            "thumbnail": job.thumbnail,
+            "duration": job.duration,
+        }
 
     def get_options(self, job):
         options = job.options or {}
@@ -199,22 +218,31 @@ class DownloadJobSerializer(serializers.ModelSerializer):
     def get_error(self, job):
         if job.status not in (DownloadJob.Status.FAILED, DownloadJob.Status.CANCELLED) or not job.error_code:
             return None
-        return {"code": job.error_code, "message": job.error_message,
-                "detail": job.error_detail, "retryable": job.retryable}
+        return {
+            "code": job.error_code,
+            "message": job.error_message,
+            "detail": job.error_detail,
+            "retryable": job.retryable,
+        }
 
     def get_warnings(self, job):
         return job.warnings or []
 
     def get_files(self, job):
         return [
-            {"index": index, "name": entry["name"].rsplit("/", 1)[-1], "size": entry["size"],
-             "kind": entry["kind"], "url": reverse("downloader:download-file", args=[job.id, index])}
+            {
+                "index": index,
+                "name": entry["name"].rsplit("/", 1)[-1],
+                "size": entry["size"],
+                "kind": entry["kind"],
+                "url": reverse("downloader:download-file", args=[job.id, index]),
+            }
             for index, entry in enumerate(job.files or [])
         ]
 
 
 class WaitingItemSerializer(serializers.ModelSerializer):
-    """`context["scheduled"]` : identifiants des éléments planifiés."""
+    """`context["scheduled"]`: identifiers of the scheduled items."""
 
     id = serializers.UUIDField(read_only=True)
     platform = PlatformField()

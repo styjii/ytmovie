@@ -1,15 +1,14 @@
-"""Noms de fichiers et dossier de destination.
+"""File names and destination folder.
 
-- fonctions `clean_stem`, `fit_stem`, `normalize_stem`, `suggest_stem` : règles de nommage,
-  partagées par la CLI et l'application web ;
-- `DestinationDirectory` : un dossier de destination concret (écriture, limite de longueur du
-  système de fichiers, fichiers déjà présents, premier nom libre).
+- `clean_stem`, `fit_stem`, `normalize_stem`, `suggest_stem`: naming rules shared by the CLI and
+  the web application;
+- `DestinationDirectory`: a concrete destination folder (writing, file system length limit,
+  existing files, first free name).
 
-Un système de fichiers limite la longueur d'un *nom* (pas du chemin) : 255 octets UTF-8 sur
-ext4, btrfs, xfs, APFS ; 143 sur eCryptfs (dossier personnel chiffré) ; 255 unités UTF-16 sur
-NTFS. Dépasser la limite donne « [Errno 36] File name too long ».
+A file system limits the length of a *name* (not of the path): 255 UTF-8 bytes on ext4, btrfs, xfs,
+APFS; 143 on eCryptfs; 255 UTF-16 units on NTFS. Exceeding it gives "[Errno 36] File name too long".
 
-Sans dépendance à Django ni à yt-dlp.
+No dependency on Django or yt-dlp.
 """
 
 from __future__ import annotations
@@ -25,26 +24,46 @@ from pathlib import Path
 from .errors import FilenameError, YTMovieError
 
 DEFAULT_NAME_MAX = 255
-WINDOWS_PATH_MAX = 259  # MAX_PATH moins le caractère nul final
-# Place gardée derrière le nom choisi. yt-dlp y ajoute des suffixes temporaires, par ex.
-# « .f251-1.webm.part-Frag12345 » (jusqu'à 39 caractères) ou « .zh-Hans-orig.vtt.part » ;
-# 48 laisse de la marge, y compris pour un code de langue de 32 caractères.
+WINDOWS_PATH_MAX = 259  # MAX_PATH minus the final null character
+# Room kept after the chosen name for yt-dlp temporary suffixes, e.g.
+# ".f251-1.webm.part-Frag12345" (up to 39 characters) or ".zh-Hans-orig.vtt.part";
+# 48 leaves a margin, including for a 32-character language code.
 NAME_OVERHEAD = 48
-MIN_STEM = 12  # en dessous, aucun nom lisible ne tient : la destination est inutilisable
-# Extensions que yt-dlp ajoute lui-même : inutile (et trompeur) de les taper dans le nom.
+MIN_STEM = 12  # below this no readable name fits: the destination is unusable
+# Extensions yt-dlp adds itself: typing them in the name is useless and misleading.
 KNOWN_EXTENSIONS = frozenset(
-    {"mp4", "mkv", "webm", "m4a", "mp3", "opus", "ogg", "flv", "mov", "avi", "3gp",
-     "srt", "vtt", "ass", "lrc", "ttml", "json3", "part", "ytdl", "temp"}
+    {
+        "mp4",
+        "mkv",
+        "webm",
+        "m4a",
+        "mp3",
+        "opus",
+        "ogg",
+        "flv",
+        "mov",
+        "avi",
+        "3gp",
+        "srt",
+        "vtt",
+        "ass",
+        "lrc",
+        "ttml",
+        "json3",
+        "part",
+        "ytdl",
+        "temp",
+    }
 )
 WINDOWS_RESERVED = frozenset(
     {"CON", "PRN", "AUX", "NUL", *(f"COM{n}" for n in range(1, 10)), *(f"LPT{n}" for n in range(1, 10))}
 )
 _REPLACEMENTS = {"/": "-", "\\": "-", ":": " -", '"': "'", "<": "(", ">": ")", "|": "-", "?": "", "*": ""}
 _BIDI_CONTROLS = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
-_TRIM = " ."  # interdits en fin de nom sous Windows, et un point initial cache le fichier
-_CUT_TRIM = " .\u200d\ufe0f"  # après une coupe : aussi les reliquats d'une séquence d'emoji
+_TRIM = " ."  # forbidden at the end of a name on Windows; a leading dot hides the file
+_CUT_TRIM = " .\u200d\ufe0f"  # after a cut: also leftovers of an emoji sequence
 
-# Ce que yt-dlp écrit après le nom choisi : « .mp4 », « .fr.srt », « .f137.mp4.part », « .temp.mp4 »…
+# What yt-dlp writes after the chosen name: ".mp4", ".fr.srt", ".f137.mp4.part", ".temp.mp4", etc.
 _MEDIA_EXT = "|".join(sorted(KNOWN_EXTENSIONS - {"part", "ytdl", "temp"}))
 _OWN_FILE = re.compile(
     rf"^(?:(?:[a-z]{{2,3}}(?:-[a-z0-9]{{2,8}})*|f[\w-]+|temp)\.)?(?:{_MEDIA_EXT})(?:\.(?:part|ytdl)[\w.-]*)?$",
@@ -56,15 +75,14 @@ MAX_FREE_NAME_TRIES = 999
 
 @dataclass(frozen=True)
 class NameCheck:
-    """Résultat de `normalize_stem` : le nom retenu et ce qui a dû être modifié."""
+    """Result of `normalize_stem`: the retained name and what had to change."""
 
     stem: str
-    changes: tuple[str, ...] = ()  # « characters », « extension », « truncated »
+    changes: tuple[str, ...] = ()  # "characters", "extension", "truncated"
 
 
 def measure(text: str) -> int:
-    """Longueur d'un nom telle que le système de fichiers la compte (octets UTF-8, ou unités
-    UTF-16 sous Windows)."""
+    """Length of a name as the file system counts it (UTF-8 bytes, or UTF-16 units on Windows)."""
     if os.name == "nt":
         return len(text.encode("utf-16-le", errors="surrogatepass")) // 2
     return len(text.encode("utf-8", errors="surrogatepass"))
@@ -75,23 +93,19 @@ def name_unit() -> str:
 
 
 def clean_stem(text: object) -> str:
-    """Rend un texte utilisable comme nom de fichier sur tous les systèmes (sans le raccourcir)."""
+    """Make a text usable as a file name on every system (without shortening it)."""
     value = unicodedata.normalize("NFC", str(text))
     value = "".join(_REPLACEMENTS.get(ch, ch) for ch in value)
     value = re.sub(r"\s+", " ", value)
-    value = "".join(
-        ch
-        for ch in value
-        if unicodedata.category(ch) not in ("Cc", "Cs") and ch not in _BIDI_CONTROLS
-    )
+    value = "".join(ch for ch in value if unicodedata.category(ch) not in ("Cc", "Cs") and ch not in _BIDI_CONTROLS)
     value = value.strip(_TRIM)
-    if value.split(".")[0].upper() in WINDOWS_RESERVED:  # « CON », « NUL.txt »…
+    if value.split(".")[0].upper() in WINDOWS_RESERVED:  # "CON", "NUL.txt", etc.
         value = f"_{value}"
     return value
 
 
 def fit_stem(text: str, limit: int) -> str:
-    """Coupe le nom pour qu'il tienne dans `limit`, sans jamais couper un caractère en deux."""
+    """Cut the name to fit `limit`, never splitting a character."""
     if measure(text) <= limit:
         return text
     kept: list[str] = []
@@ -106,8 +120,9 @@ def fit_stem(text: str, limit: int) -> str:
 
 
 def normalize_stem(raw: object, limit: int) -> NameCheck:
-    """Valide le nom saisi par l'utilisateur. Lève FilenameError s'il est inutilisable ;
-    sinon renvoie le nom à utiliser et la liste de ce qui a été modifié (jamais en silence)."""
+    """Validate the name typed by the user. Raise FilenameError if unusable; otherwise return the name to
+    use and the list of changes (never silent).
+    """
     if not isinstance(raw, str):
         raise FilenameError("Le nom du fichier doit être un texte.")
     changes: list[str] = []
@@ -119,9 +134,7 @@ def normalize_stem(raw: object, limit: int) -> NameCheck:
         if "extension" not in changes:
             changes.append("extension")
     if not stem:
-        raise FilenameError(
-            "Le nom du fichier est vide ou ne contient que des caractères non autorisés."
-        )
+        raise FilenameError("Le nom du fichier est vide ou ne contient que des caractères non autorisés.")
     fitted = fit_stem(stem, limit)
     if fitted != stem:
         changes.append("truncated")
@@ -131,27 +144,28 @@ def normalize_stem(raw: object, limit: int) -> NameCheck:
 
 
 def suggest_stem(title: str, limit: int) -> str:
-    """Nom proposé : le titre original de la vidéo, sans identifiant, nettoyé des caractères
-    interdits et raccourci pour tenir dans la limite."""
+    """Suggested name: original video title, without identifier, cleaned of forbidden characters and
+    shortened to fit the limit.
+    """
     return fit_stem(clean_stem(title) or "video", max(1, limit)) or "video"
 
 
 def is_own_file(filename: str, stem: str) -> bool:
-    """Ce fichier est-il « stem.* » (vidéo, sous-titres, fichier partiel de yt-dlp) ?"""
+    """Tell whether this file is "stem.*" (video, subtitles, yt-dlp partial file)."""
     if CASE_INSENSITIVE_FS:
         filename, stem = filename.casefold(), stem.casefold()
     return filename.startswith(stem + ".") and bool(_OWN_FILE.match(filename[len(stem) + 1 :]))
 
 
 class DestinationDirectory:
-    """Dossier où les fichiers sont enregistrés."""
+    """Folder where files are saved."""
 
     def __init__(self, path: Path | str) -> None:
         self.path = Path(path)
 
     @classmethod
     def default(cls) -> DestinationDirectory:
-        """Dossier de sortie : variable YTMOVIE_DIR, sinon selon le système."""
+        """Output folder: YTMOVIE_DIR, otherwise depending on the system."""
         env = os.environ.get("YTMOVIE_DIR")
         if env:
             return cls(Path(env).expanduser())
@@ -163,7 +177,7 @@ class DestinationDirectory:
         return cls(Path.home() / "Videos" / "YouTube")
 
     def check_writable(self) -> None:
-        """Crée le dossier si besoin et vérifie qu'on peut y écrire. Lève YTMovieError sinon."""
+        """Create the folder if needed and check it is writable. Raise YTMovieError otherwise."""
         try:
             self.path.mkdir(parents=True, exist_ok=True)
             probe = self.path / ".ytmovie-write-test"
@@ -173,18 +187,18 @@ class DestinationDirectory:
             raise YTMovieError(f"Destination inaccessible ({self.path}) : {exc}")
 
     def name_max(self) -> int:
-        """Longueur maximale d'un nom de fichier dans ce dossier (ou son plus proche parent existant)."""
+        """Maximum file name length in this folder (or its closest existing parent)."""
         probe = next((p for p in (self.path, *self.path.parents) if p.exists()), self.path)
         try:
-            value = os.pathconf(probe, "PC_NAME_MAX")  # absent sous Windows
+            value = os.pathconf(probe, "PC_NAME_MAX")  # absent on Windows
         except (AttributeError, ValueError, OSError):
             return DEFAULT_NAME_MAX
         return value if isinstance(value, int) and value > 0 else DEFAULT_NAME_MAX
 
     def stem_limit(self) -> int:
-        """Longueur maximale du nom choisi (sans extension) pour ce dossier de destination."""
+        """Maximum length of the chosen name (without extension) for this folder."""
         limit = self.name_max()
-        if os.name == "nt":  # Windows limite aussi le chemin complet
+        if os.name == "nt":  # Windows also limits the full path
             limit = min(limit, WINDOWS_PATH_MAX - len(str(self.path)) - 1)
         limit -= NAME_OVERHEAD
         if limit < MIN_STEM:
@@ -196,8 +210,9 @@ class DestinationDirectory:
         return limit
 
     def files_with_stem(self, stem: str) -> list[str]:
-        """Fichiers déjà nommés « stem.* » (vidéo, sous-titres, fichiers partiels).
-        Dossier absent : liste vide. Les autres erreurs d'accès (OSError) remontent."""
+        """Files already named "stem.*" (video, subtitles, partial files). Missing folder: empty list. Other
+        access errors (OSError) propagate.
+        """
         try:
             with os.scandir(self.path) as entries:
                 return sorted(e.name for e in entries if is_own_file(e.name, stem))
@@ -205,8 +220,9 @@ class DestinationDirectory:
             return []
 
     def free_stem(self, stem: str, limit: int) -> str:
-        """Premier nom libre : `stem`, sinon « stem (2) », « stem (3) »… (jamais d'identifiant).
-        Évite qu'une autre vidéo de même titre soit confondue avec un fichier déjà présent."""
+        """First free name: `stem`, else "stem (2)", "stem (3)", etc. (never an identifier), so another video
+        with the same title is not mistaken for an existing file.
+        """
         candidate = stem
         for number in range(2, MAX_FREE_NAME_TRIES + 2):
             if not self.files_with_stem(candidate):

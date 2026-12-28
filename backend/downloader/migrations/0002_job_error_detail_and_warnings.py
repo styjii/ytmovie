@@ -4,20 +4,19 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('downloader', '0001_initial'),
+        ("downloader", "0001_initial"),
     ]
 
     operations = [
         migrations.AddField(
-            model_name='downloadjob',
-            name='error_detail',
+            model_name="downloadjob",
+            name="error_detail",
             field=models.TextField(blank=True, help_text="Texte technique d'origine de l'erreur."),
         ),
         migrations.AddField(
-            model_name='downloadjob',
-            name='warnings',
+            model_name="downloadjob",
+            name="warnings",
             field=models.JSONField(blank=True, default=list, help_text="Avertissements d'un téléchargement terminé."),
         ),
     ]

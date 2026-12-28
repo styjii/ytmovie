@@ -1,4 +1,4 @@
-"""Fichiers produits par un téléchargement : collecte et accès sécurisé."""
+"""Files produced by a download: collection and safe access."""
 
 from __future__ import annotations
 
@@ -24,11 +24,11 @@ def download_root() -> Path:
     return Path(settings.YTMOVIE_DIR).resolve()
 
 
-# Tous les chemins de téléchargement sont résolus ici. Chaque compte a son sous-dossier, nommé d'après
-# son identifiant de connexion ; la CLI écrit à la racine. Le nom est attribué une seule fois puis
-# conservé en base (`UserFolder`) : renommer un compte ne déplace rien, et le dossier d'un compte
-# supprimé n'est jamais redonné à un autre.
-_LEGACY_DIR = re.compile(r"^u\d+$", re.IGNORECASE)  # anciens dossiers « u<id> » : noms réservés
+# All download paths are resolved here. Each account has its subfolder, named after its
+# username; the CLI writes at the root. The name is assigned once, then kept in the database
+# (`UserFolder`): renaming an account moves nothing, and the folder of a deleted account
+# is never given to another one.
+_LEGACY_DIR = re.compile(r"^u\d+$", re.IGNORECASE)  # former "u<id>" folders: reserved names
 _FORBIDDEN = re.compile(r"[^\w.@+-]")
 _WINDOWS_RESERVED = {"con", "prn", "aux", "nul", *(f"{p}{n}" for p in ("com", "lpt") for n in range(1, 10))}
 _MAX_DIR_BYTES = 100
@@ -36,12 +36,12 @@ _MAX_DIR_TRIES = 1000
 
 
 def legacy_dir_name(owner_id: int) -> str:
-    """Ancien dossier « u<id> », encore lu pour les téléchargements déjà enregistrés."""
+    """Former "u<id>" folder, still read for downloads already recorded."""
     return f"u{int(owner_id)}"
 
 
 def safe_dir_name(username: str) -> str:
-    """Identifiant transformé en nom de dossier valide sous Linux et Windows."""
+    """Turn a username into a folder name valid on Linux and Windows."""
     name = _FORBIDDEN.sub("_", unicodedata.normalize("NFC", username))
     name = name.encode("utf-8")[:_MAX_DIR_BYTES].decode("utf-8", "ignore").strip(". ")
     if not name:
@@ -51,7 +51,7 @@ def safe_dir_name(username: str) -> str:
 
 
 def _used_on_disk(name: str) -> bool:
-    """Un dossier non vide (ou un fichier) porte déjà ce nom, à la casse près."""
+    """Tell whether a non-empty folder (or a file) already has this name, ignoring case."""
     root = download_root()
     try:
         return any(
@@ -60,13 +60,13 @@ def _used_on_disk(name: str) -> bool:
         )
     except FileNotFoundError:
         return False
-    except OSError as exc:  # la vérification d'écriture du téléchargement donnera l'erreur précise
+    except OSError as exc:  # the download's write check will report the precise error
         log.warning("Dossier de destination illisible (%s) : %s", root, exc)
         return False
 
 
 def user_dir_name(owner_id: int) -> str:
-    """Nom du sous-dossier d'un compte, attribué à la première demande."""
+    """Subfolder name of an account, assigned on first request."""
     from ..models import UserFolder
 
     known = UserFolder.objects.filter(user_id=owner_id).values_list("name", flat=True)
@@ -81,14 +81,14 @@ def user_dir_name(owner_id: int) -> str:
             with transaction.atomic():
                 UserFolder.objects.create(user_id=owner_id, name=name, key=name.casefold())
             return name
-        except IntegrityError:  # nom pris par un autre compte, ou attribution simultanée
+        except IntegrityError:  # name taken by another account, or concurrent assignment
             if current := known.first():
                 return current
     raise RuntimeError(f"Aucun nom de dossier libre pour le compte {owner_id}.")
 
 
 def destination_for(owner_id: int | None = None) -> Path:
-    """Dossier de destination d'un compte (la racine sans compte : CLI, anciens téléchargements)."""
+    """Destination folder of an account (the root without an account: CLI, old downloads)."""
     root = download_root()
     return root if owner_id is None else root / user_dir_name(owner_id)
 
@@ -98,7 +98,7 @@ def is_partial(name: str) -> bool:
 
 
 def adopt_partials(owner_id: int, stem: str) -> None:
-    """Reprise après échec : les fichiers partiels restés dans « u<id> » suivent dans le dossier actuel."""
+    """Resume after failure: partial files left in "u<id>" move to the current folder."""
     old = download_root() / legacy_dir_name(owner_id)
     if not stem or old.is_symlink() or not old.is_dir():
         return
@@ -111,7 +111,7 @@ def adopt_partials(owner_id: int, stem: str) -> None:
         for path in partials:
             if not (new / path.name).exists():
                 path.rename(new / path.name)
-    except OSError as exc:  # au pire, le téléchargement repart de zéro
+    except OSError as exc:  # at worst the download starts from scratch
         log.warning("Fichiers partiels non repris (%s) : %s", old, exc)
 
 
@@ -137,17 +137,18 @@ def _entry(path: Path, root: Path) -> dict[str, Any] | None:
 
 
 def file_entry(path: Path) -> dict[str, Any] | None:
-    """Description (nom relatif, taille, type) d'un fichier du dossier de destination."""
+    """Description (relative name, size, type) of a file in the destination folder."""
     return _entry(path, download_root())
 
 
 def collect_files(
     info: dict[str, Any], video_id: str, since: float, stem: str | None = None, directory: Path | None = None
 ) -> list[dict[str, Any]]:
-    """Vidéo et sous-titres produits : d'après la réponse de yt-dlp, sinon par recherche
-    (fichiers « Nom.* » si l'utilisateur a choisi un nom, sinon « Titre [ID].* »)."""
+    """Video and subtitles produced: from the yt-dlp response, otherwise by searching
+    ("Name.*" files if the user chose a name, else "Title [ID].*").
+    """
     root = download_root()
-    search_dir = Path(directory) if directory is not None else root  # dossier du compte, pour le repli
+    search_dir = Path(directory) if directory is not None else root  # account folder, for the fallback
     paths: list[Path] = []
 
     def add(value: object) -> None:
@@ -167,12 +168,10 @@ def collect_files(
         if entry:
             entries[entry["name"]] = entry
 
-    if not entries:  # repli : fichiers récents du dossier qui portent le nom du téléchargement
+    if not entries:  # fallback: recent files of the folder that carry the download name
         marker = f"{stem}." if stem else f"[{video_id}]"
         try:
-            candidates = [
-                p for p in search_dir.iterdir() if (p.name.startswith(marker) if stem else marker in p.name)
-            ]
+            candidates = [p for p in search_dir.iterdir() if (p.name.startswith(marker) if stem else marker in p.name)]
         except OSError as exc:
             log.warning("Dossier de destination illisible (%s) : %s", root, exc)
             candidates = []
@@ -187,15 +186,16 @@ def collect_files(
             if entry:
                 entries[entry["name"]] = entry
 
-    # vidéo d'abord, puis sous-titres par ordre alphabétique
+    # video first, then subtitles in alphabetical order
     return sorted(entries.values(), key=lambda e: (e["kind"] != "video", e["name"]))
 
 
 def resolve_download_file(name: str, owner_id: int | None = None) -> Path | None:
-    """Chemin réel d'un fichier enregistré, ou None s'il sort du dossier de destination.
+    """Real path of a recorded file, or None if it leaves the destination folder.
 
-    Avec `owner_id`, seuls sont admis son dossier, son ancien dossier « u<id> » et les fichiers
-    posés à la racine (anciens téléchargements) ; la tâche appartient déjà à ce compte."""
+    With `owner_id`, only its folder, its former "u<id>" folder and files at the root (old downloads)
+    are allowed; the job already belongs to this account.
+    """
     root = download_root()
     try:
         target = (root / name).resolve()

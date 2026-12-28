@@ -5,44 +5,55 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('downloader', '0002_job_error_detail_and_warnings'),
+        ("downloader", "0002_job_error_detail_and_warnings"),
     ]
 
     operations = [
         migrations.CreateModel(
-            name='CookieAgentToken',
+            name="CookieAgentToken",
             fields=[
-                ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
-                ('label', models.CharField(max_length=60)),
-                ('token_hash', models.CharField(max_length=64, unique=True)),
-                ('created_at', models.DateTimeField(auto_now_add=True)),
-                ('expires_at', models.DateTimeField()),
-                ('last_used_at', models.DateTimeField(blank=True, null=True)),
+                ("id", models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                ("label", models.CharField(max_length=60)),
+                ("token_hash", models.CharField(max_length=64, unique=True)),
+                ("created_at", models.DateTimeField(auto_now_add=True)),
+                ("expires_at", models.DateTimeField()),
+                ("last_used_at", models.DateTimeField(blank=True, null=True)),
             ],
             options={
-                'ordering': ['-created_at'],
+                "ordering": ["-created_at"],
             },
         ),
         migrations.CreateModel(
-            name='CookieSettings',
+            name="CookieSettings",
             fields=[
-                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
-                ('mode', models.CharField(choices=[('auto', 'Automatique'), ('browser', 'Navigateur choisi'), ('file', 'Fichier importé'), ('none', 'Aucun cookie')], default='auto', max_length=10)),
-                ('browser', models.CharField(blank=True, max_length=20)),
-                ('profile', models.CharField(blank=True, help_text='Nom du dossier du profil.', max_length=120)),
-                ('imported_at', models.DateTimeField(blank=True, null=True)),
-                ('imported_via', models.CharField(blank=True, max_length=80)),
-                ('imported_summary', models.JSONField(blank=True, default=dict)),
-                ('last_check', models.JSONField(blank=True, default=dict)),
-                ('last_error', models.JSONField(blank=True, default=dict)),
-                ('updated_at', models.DateTimeField(auto_now=True)),
+                ("id", models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                (
+                    "mode",
+                    models.CharField(
+                        choices=[
+                            ("auto", "Automatique"),
+                            ("browser", "Navigateur choisi"),
+                            ("file", "Fichier importé"),
+                            ("none", "Aucun cookie"),
+                        ],
+                        default="auto",
+                        max_length=10,
+                    ),
+                ),
+                ("browser", models.CharField(blank=True, max_length=20)),
+                ("profile", models.CharField(blank=True, help_text="Nom du dossier du profil.", max_length=120)),
+                ("imported_at", models.DateTimeField(blank=True, null=True)),
+                ("imported_via", models.CharField(blank=True, max_length=80)),
+                ("imported_summary", models.JSONField(blank=True, default=dict)),
+                ("last_check", models.JSONField(blank=True, default=dict)),
+                ("last_error", models.JSONField(blank=True, default=dict)),
+                ("updated_at", models.DateTimeField(auto_now=True)),
             ],
             options={
-                'verbose_name': 'réglages des cookies',
-                'verbose_name_plural': 'réglages des cookies',
-                'permissions': [('manage_cookies', 'Peut gérer les cookies YouTube')],
+                "verbose_name": "réglages des cookies",
+                "verbose_name_plural": "réglages des cookies",
+                "permissions": [("manage_cookies", "Peut gérer les cookies YouTube")],
             },
         ),
     ]

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Agent local : lit les cookies YouTube et Facebook d'un navigateur de CETTE machine et les envoie à un serveur YTMovie.
+"""Local agent: reads the YouTube and Facebook cookies of a browser on THIS machine and sends them to a
+YTMovie server.
 
-Usage :
-    python ytmovie_cookie_agent.py --server https://mon-serveur:8100 --browser firefox [--profile NOM]
-Le jeton d'import (créé dans YTMovie > Cookies) est demandé au clavier, ou lu dans la variable
-d'environnement YTMOVIE_TOKEN (évitez --token : il apparaîtrait dans la liste des processus).
-Nécessite yt-dlp (pip install yt-dlp). HTTPS est exigé, sauf vers localhost ou avec --insecure.
+Usage:
+python ytmovie_cookie_agent.py --server https://my-server:8100 --browser firefox [--profile NAME]
+The import token (created in YTMovie > Cookies) is asked at the keyboard, or read from the
+YTMOVIE_TOKEN environment variable (avoid --token: it would appear in the process list).
+Requires yt-dlp (pip install yt-dlp). HTTPS is required, except to localhost or with --insecure.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-# À garder identique à core.platforms.cookie_domains() (un test le vérifie) : ce script est autonome.
+# Keep identical to core.platforms.cookie_domains() (a test checks it): this script is standalone.
 KEPT = ("youtube.com", "youtube-nocookie.com", "google.com", "googlevideo.com", "facebook.com")
 
 
@@ -28,14 +29,21 @@ def netscape(jar) -> str:
     for c in jar:
         host = c.domain.lstrip(".").lower()
         if not any(host == d or host.endswith("." + d) for d in KEPT):
-            continue  # on n'envoie que ce qui sert à YouTube ou Facebook
+            continue  # send only what serves YouTube or Facebook
         http_only = c.has_nonstandard_attr("HttpOnly") if hasattr(c, "has_nonstandard_attr") else False
-        lines.append("\t".join([
-            ("#HttpOnly_" if http_only else "") + c.domain,
-            "TRUE" if c.domain.startswith(".") else "FALSE",
-            c.path or "/", "TRUE" if c.secure else "FALSE",
-            str(int(c.expires or 0)), c.name, c.value or "",
-        ]))
+        lines.append(
+            "\t".join(
+                [
+                    ("#HttpOnly_" if http_only else "") + c.domain,
+                    "TRUE" if c.domain.startswith(".") else "FALSE",
+                    c.path or "/",
+                    "TRUE" if c.secure else "FALSE",
+                    str(int(c.expires or 0)),
+                    c.name,
+                    c.value or "",
+                ]
+            )
+        )
     return "\n".join(lines) + "\n"
 
 
@@ -54,7 +62,10 @@ def main() -> int:
         print("Adresse de serveur invalide.", file=sys.stderr)
         return 2
     if url.scheme == "http" and not local and not args.insecure:
-        print("Refusé : HTTP en clair enverrait vos cookies de session sans chiffrement. Utilisez HTTPS ou --insecure.", file=sys.stderr)
+        print(
+            "Refusé : HTTP en clair enverrait vos cookies de session sans chiffrement. Utilisez HTTPS ou --insecure.",
+            file=sys.stderr,
+        )
         return 2
     token = args.token or os.environ.get("YTMOVIE_TOKEN") or getpass.getpass("Jeton d'import : ")
 
@@ -65,13 +76,15 @@ def main() -> int:
         return 2
     try:
         jar = extract_cookies_from_browser(args.browser, args.profile)
-    except Exception as exc:  # navigateur absent, base verrouillée, déchiffrement impossible…
+    except Exception as exc:  # missing browser, locked database, decryption impossible, etc.
         print(f"Lecture des cookies impossible : {exc}", file=sys.stderr)
         print("Fermez le navigateur, ou essayez Firefox ou l'extension.", file=sys.stderr)
         return 1
     body = json.dumps({"cookies": netscape(jar)}).encode("utf-8")
     request = urllib.request.Request(
-        f"{url.scheme}://{url.netloc}/api/cookies/agent-import/", data=body, method="POST",
+        f"{url.scheme}://{url.netloc}/api/cookies/agent-import/",
+        data=body,
+        method="POST",
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
     )
     try:

@@ -1,6 +1,6 @@
-"""Gestion centralisée des erreurs de l'API.
+"""Central handling of API errors.
 
-Toute erreur sort au format attendu par l'interface, l'extension et l'agent :
+Every error uses the format expected by the web UI, the extension and the agent:
 `{"error": {"code", "message", "retryable", "detail"?}}`.
 """
 
@@ -19,7 +19,7 @@ log = logging.getLogger("ytmovie")
 
 
 class ApiException(exceptions.APIException):
-    """Une `AppError` vue par DRF : à lever depuis l'authentification et les permissions."""
+    """An `AppError` as seen by DRF, to be raised from authentication and permissions."""
 
     def __init__(self, error: AppError) -> None:
         self.error = error
@@ -35,9 +35,7 @@ def _to_app_error(exc: Exception, view) -> AppError:
     if isinstance(exc, (Http404, exceptions.NotFound)):
         return AppError("not_found", "Élément introuvable.", 404)
     if isinstance(exc, exceptions.NotAuthenticated):
-        return AppError(
-            "auth_required", "Connexion requise : votre session a expiré ou vous n'êtes pas connecté.", 401
-        )
+        return AppError("auth_required", "Connexion requise : votre session a expiré ou vous n'êtes pas connecté.", 401)
     if isinstance(exc, (PermissionDenied, exceptions.PermissionDenied)):
         return AppError("forbidden", "Action non autorisée.", 403)
     if isinstance(exc, exceptions.MethodNotAllowed):
@@ -49,11 +47,10 @@ def _to_app_error(exc: Exception, view) -> AppError:
     if isinstance(exc, exceptions.APIException):
         return AppError("invalid_request", "Requête invalide.", exc.status_code)
     log.error("Erreur inattendue dans %s", type(view).__name__, exc_info=exc)
-    # Jamais d'erreur muette : le type et le message (nettoyé des secrets) sont transmis à l'interface.
+    # No silent error: the type and message (stripped of secrets) are sent to the web UI.
     return AppError(
         "internal_error",
-        "Erreur interne du serveur. La cause technique est indiquée dans les "
-        "détails et dans les journaux du serveur.",
+        "Erreur interne du serveur. La cause technique est indiquée dans les détails et dans les journaux du serveur.",
         500,
         False,
         describe_exception(exc),

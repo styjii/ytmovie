@@ -31,9 +31,15 @@ class JobEditTests(WaitlistTestCase):
         partial = folder / f"{data['values']['filename']}.mp4.part"
         partial.touch()
         profile = next(p for p in data["analysis"]["profiles"] if p["key"] != data["values"]["profile"])
-        response = self.patch(self.client, {
-            "analysis_id": data["analysis"]["analysis_id"], "profile": profile["key"],
-            "resolution": profile["resolutions"][0]["value"], "filename": "Nouveau nom"})
+        response = self.patch(
+            self.client,
+            {
+                "analysis_id": data["analysis"]["analysis_id"],
+                "profile": profile["key"],
+                "resolution": profile["resolutions"][0]["value"],
+                "filename": "Nouveau nom",
+            },
+        )
         self.assertEqual(response.status_code, 200, response.content)
         self.job.refresh_from_db()
         self.assertEqual((self.job.status, self.job.options["filename"]), ("failed", "Nouveau nom"))

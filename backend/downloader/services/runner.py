@@ -1,13 +1,11 @@
-"""Exécution des téléchargements en arrière-plan.
+"""Background download execution.
 
-Chaque téléchargement tourne dans un thread, hors du cycle requête/réponse. L'état
-(progression, erreur, fichiers) est écrit en base : la page peut être rechargée ou
-rouverte sans rien perdre. Le registre `_active` ne contient que les tâches vivantes
-de ce processus ; une tâche « en cours » en base qui n'y figure pas a été interrompue
-(redémarrage du serveur) et est marquée en échec, avec possibilité de la reprendre.
+Each download runs in a thread, outside the request/response cycle. Its state (progress, error,
+files) is written to the database, so the page can be reloaded without losing anything. The `_active`
+registry holds only the live jobs of this process: a "running" job missing from it was interrupted
+(server restart) and is marked failed, with the option to resume.
 
-Prévu pour un seul processus serveur (runserver, ou gunicorn avec un worker et des
-threads) : c'est le cas d'usage d'un outil personnel.
+Designed for a single server process (runserver, or gunicorn with one worker and threads).
 """
 
 from __future__ import annotations
@@ -41,7 +39,7 @@ from .ytdlp import build_ydl_opts
 log = logging.getLogger("ytmovie")
 
 _lock = threading.RLock()
-_active: dict[str, threading.Event] = {}  # id de la tâche -> demande d'annulation
+_active: dict[str, threading.Event] = {}  # job id -> cancellation request
 
 MAX_WARNINGS = 20
 PROGRESS_THROTTLE_SECONDS = 0.5
@@ -50,15 +48,15 @@ Status = DownloadJob.Status
 
 
 # --------------------------------------------------------------------------
-# Suivi de progression
+# Progress tracking
 # --------------------------------------------------------------------------
-# Un « sink » reçoit les champs de progression (phase, progress, downloaded_bytes, total_bytes,
-# speed, eta) à chaque mise à jour.
+# A "sink" receives the progress fields (phase, progress, downloaded_bytes, total_bytes,
+# speed, eta) at each update.
 Sink = Callable[[dict[str, Any]], None]
 
 
 def database_sink(job_id: Any) -> Sink:
-    """Enregistre la progression dans la tâche (tant qu'elle est « en cours »)."""
+    """Store progress in the job (while it is "running")."""
 
     def write(fields: dict[str, Any]) -> None:
         DownloadJob.objects.filter(pk=job_id, status=Status.RUNNING).update(**fields)
@@ -66,9 +64,9 @@ def database_sink(job_id: Any) -> Sink:
     return write
 
 
-# Phases où des octets sont téléchargés (le reste est du post-traitement ou de l'attente).
+# Phases where bytes are downloaded (the rest is post-processing or waiting).
 DOWNLOAD_PHASES = frozenset({"video", "audio", "media", "subtitles"})
-# Post-traitements de yt-dlp, par nom : ils n'ont pas de progression mesurable (fusion, extraction…).
+# yt-dlp post-processors by name: no measurable progress (merge, extraction, etc.).
 POST_PHASES = {
     "Merger": "merging",
     "FFmpegMerger": "merging",
@@ -86,32 +84,42 @@ MERGE_POLL_SECONDS = 0.5
 
 
 class _Stream:
-    """Un fichier téléchargé par yt-dlp (vidéo, audio, flux unique) et ce qu'on en sait."""
+    """A file downloaded by yt-dlp (video, audio, single stream) and what is known about it."""
 
     __slots__ = (
-        "key", "kind", "downloaded", "hook_total", "hook_estimate", "frag_index", "frag_count",
-        "planned", "planned_exact", "finished", "contradicted", "_seen",
+        "key",
+        "kind",
+        "downloaded",
+        "hook_total",
+        "hook_estimate",
+        "frag_index",
+        "frag_count",
+        "planned",
+        "planned_exact",
+        "finished",
+        "contradicted",
+        "_seen",
     )
 
     def __init__(self, key: str, kind: str) -> None:
         self.key, self.kind = key, kind
         self.downloaded = 0
-        self.hook_total: int | None = None  # taille exacte annoncée par le serveur
-        self.hook_estimate: int | None = None  # estimation de yt-dlp (flux sans taille exacte)
-        self.frag_index: int | None = None  # fragments terminés
+        self.hook_total: int | None = None  # exact size announced by the server
+        self.hook_estimate: int | None = None  # yt-dlp estimate (stream without exact size)
+        self.frag_index: int | None = None  # completed fragments
         self.frag_count: int | None = None
-        self.planned: int | None = None  # taille annoncée par l'extracteur, avant le transfert
+        self.planned: int | None = None  # size announced by the extractor, before transfer
         self.planned_exact = False
         self.finished = False
-        self.contradicted = False  # une source de taille s'est révélée inférieure aux octets reçus
+        self.contradicted = False  # a size source proved smaller than the bytes received
         self._seen = False
 
     def measure(self) -> tuple[float, int, bool] | None:
-        """(fraction faite 0-1, taille totale, taille exacte ?) ou None si rien de fiable.
+        """Return (done fraction 0-1, total size, exact size?) or None if nothing is reliable.
 
-        Chaque source de taille n'est retenue que si elle est compatible avec les octets déjà
-        reçus : une taille inférieure est une estimation périmée, pas une vérité à plafonner.
-        On passe alors à la source suivante, ou on déclare la taille inconnue."""
+        A size source is used only if compatible with the bytes already received: a smaller size is a stale
+        estimate. Then try the next source, or declare the size unknown.
+        """
         done = self.downloaded
         if self.finished:
             return 1.0, done, True
@@ -121,9 +129,9 @@ class _Stream:
             self.contradicted = True
         if self.frag_count and self.frag_index is not None and 0 <= self.frag_index <= self.frag_count:
             fraction = self.frag_index / self.frag_count
-            if fraction >= 0.05:  # extrapolation fiable : les fragments ont une durée comparable
+            if fraction >= 0.05:  # reliable extrapolation: fragments have comparable durations
                 return fraction, max(done, round(done / fraction)), False
-            if self.planned and self.planned >= done:  # début : l'annonce vaut mieux qu'une extrapolation
+            if self.planned and self.planned >= done:  # at the start the announced size beats an extrapolation
                 return fraction, self.planned, self.planned_exact
             if fraction > 0:
                 return fraction, max(done, round(done / fraction)), False
@@ -139,39 +147,42 @@ class _Stream:
 
 
 class ProgressTracker:
-    """Transforme les événements de yt-dlp en progression persistée.
+    """Turn yt-dlp events into persisted progress.
 
-    Un téléchargement MP4 se fait en plusieurs fichiers (vidéo, audio…) et chaque fichier a sa
-    propre taille, exacte (Content-Length), fragmentée (HLS/DASH : estimation) ou inconnue. La
-    progression globale est la somme pondérée par les tailles de chaque fichier : si l'une des
-    tailles est inconnue, le pourcentage et le total le sont aussi (barre indéterminée), au lieu
-    d'afficher un chiffre faux. La vitesse et le temps restant sont calculés ici, sur le trafic
-    réellement reçu, et non repris de yt-dlp (qui les donne par fichier, pas pour l'ensemble).
+    An MP4 download is made of several files (video, audio), each with its own size: exact
+    (Content-Length), fragmented (HLS/DASH estimate) or unknown. Overall progress is weighted by file
+    sizes: if one is unknown, the percentage and total are unknown too (indeterminate bar) rather than
+    wrong. Speed and remaining time are computed here from the traffic actually received, since yt-dlp
+    gives them per file.
 
-    Le post-traitement (fusion, extraction audio…) est une phase à part, sans pourcentage."""
+    Post-processing (merge, audio extraction, etc.) is a separate phase without percentage.
+    """
 
     def __init__(
-        self, job_id: Any, cancel: threading.Event | None = None, sink: "Sink | None" = None,
+        self,
+        job_id: Any,
+        cancel: threading.Event | None = None,
+        sink: "Sink | None" = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.job_id = job_id
         self.cancel = cancel
-        # Où va la progression : la base (interface web) ou le terminal (CLI), au choix de l'appelant.
+        # Where progress goes: database (web UI) or terminal (CLI), chosen by the caller.
         self.sink = sink or database_sink(job_id)
         self._clock = clock
         self._streams: dict[str, _Stream] = {}
-        self._transferred = 0  # octets réellement reçus (hors reprise d'un fichier partiel)
+        self._transferred = 0  # bytes actually received (excluding a resumed partial file)
         self._samples: list[tuple[float, int]] = []
         self._progress = 0.0
         self._last_flush = 0.0
         self.phase = "starting"
         self.speed: float | None = None
         self.eta: int | None = None
-        self._estimated_step = False  # fusion : pourcentage estimé d'après la taille écrite
+        self._estimated_step = False  # merge: percentage estimated from the size written
         self._merge_stop = threading.Event()
         self._merge_thread: threading.Thread | None = None
 
-    # -- plan : formats choisis par yt-dlp, connus avant le premier octet ---------
+    # -- plan: formats chosen by yt-dlp, known before the first byte ------------
     def plan(self, info: dict[str, Any]) -> None:
         for fmt in info.get("requested_formats") or [info]:
             kind = self._kind(fmt)
@@ -181,7 +192,7 @@ class ProgressTracker:
             stream.planned = int(exact or approx or 0) or None
             stream.planned_exact = bool(exact)
 
-    # -- hooks yt-dlp -------------------------------------------------------
+    # -- yt-dlp hooks ---------------------------------------------------
     def hook(self, d: dict[str, Any]) -> None:
         if self.cancel is not None and self.cancel.is_set():
             import yt_dlp.utils
@@ -192,8 +203,8 @@ class ProgressTracker:
         stream = self._streams.get(key)
         if stream is None:
             stream = self._streams[key] = _Stream(key, self._kind(info))
-            # Sans plan, `info` décrit ce seul fichier. (Avec plan, `filesize_approx` d'un événement
-            # peut être la somme de tous les formats : on ne s'en sert pas.)
+            # Without a plan, `info` describes this single file. (With a plan, an event's `filesize_approx`
+            # may be the sum of all formats: it is not used.)
             if not any(s.planned for s in self._streams.values()):
                 size = info.get("filesize") or info.get("filesize_approx")
                 stream.planned, stream.planned_exact = (int(size) if size else None), bool(info.get("filesize"))
@@ -224,8 +235,8 @@ class ProgressTracker:
             self.close()
         if d.get("status") != "started" or name == PLANNER_NAME:
             return
-        # Certains post-traitements tournent AVANT le téléchargement (ex. conversion des
-        # sous-titres) : ils ne signifient pas que le téléchargement est fini.
+        # Some post-processors run BEFORE the download (e.g. subtitle conversion):
+        # they do not mean the download is finished.
         if not self.downloads_complete():
             return
         self.phase = POST_PHASES.get(name, "processing")
@@ -234,10 +245,11 @@ class ProgressTracker:
         if self.phase == "merging":
             self._watch_merge(d.get("info_dict") or {})
 
-    # -- fusion ---------------------------------------------------------------
+    # -- merge ------------------------------------------------------------
     def _watch_merge(self, info: dict[str, Any]) -> None:
-        """yt-dlp n'annonce aucune progression pendant la fusion. Elle copie les flux sans les
-        réencoder : le fichier temporaire approche donc la somme des fichiers d'entrée."""
+        """yt-dlp reports no progress during the merge. Streams are copied without re-encoding, so the
+        temporary file approaches the sum of the input files.
+        """
         output = info.get("filepath")
         try:
             expected = sum(Path(p).stat().st_size for p in info.get("__files_to_merge") or [])
@@ -259,9 +271,9 @@ class ProgressTracker:
                 while not self._merge_stop.wait(MERGE_POLL_SECONDS):
                     try:
                         written = temporary.stat().st_size
-                    except OSError:  # pas encore créé, ou déjà renommé
+                    except OSError:  # not created yet, or already renamed
                         continue
-                    # 99 % au plus : FFmpeg finalise encore le fichier après la copie.
+                    # 99% at most: FFmpeg still finalises the file after copying.
                     value = min(99.0, written / expected * 100)
                     if value > self._progress:
                         self._progress = value
@@ -273,14 +285,14 @@ class ProgressTracker:
         self._merge_thread.start()
 
     def close(self) -> None:
-        """Arrête le suivi de la fusion (terminée, en échec ou interrompue)."""
+        """Stop watching the merge (finished, failed or interrupted)."""
         self._merge_stop.set()
         if self._merge_thread is not None:
             self._merge_thread.join()
             self._merge_thread = None
         self._estimated_step = False
 
-    # -- calculs --------------------------------------------------------------
+    # -- computations -----------------------------------------------------
     @staticmethod
     def _kind(info: dict[str, Any]) -> str:
         vcodec, acodec = info.get("vcodec"), info.get("acodec")
@@ -302,11 +314,12 @@ class ProgressTracker:
     def _count_traffic(self, stream: _Stream, downloaded: int) -> None:
         if stream._seen and downloaded > stream.downloaded:
             self._transferred += downloaded - stream.downloaded
-        stream._seen = True  # le premier événement fixe la base (reprise d'un .part comprise)
+        stream._seen = True  # the first event sets the baseline (including a resumed .part)
 
     def totals(self) -> tuple[int, int | None, bool]:
-        """(octets reçus, taille totale ou None si inconnue, la taille est-elle une estimation ?).
-        Une taille inconnue pour un seul des fichiers rend le total inconnu : jamais de somme partielle."""
+        """Return (bytes received, total or None if unknown, is the size an estimate?).
+        One unknown file size makes the total unknown: never a partial sum.
+        """
         media = self._media()
         done = sum(s.downloaded for s in media)
         measures = [s.measure() for s in media]
@@ -325,8 +338,8 @@ class ProgressTracker:
         if not total:
             return None
         value = sum(m[0] * m[1] for m in known) / total * 100
-        # 100 % est réservé au moment où chaque fichier est terminé ; avant, l'estimation
-        # (fragments comptés, dernier octet pas encore reçu) reste sous la barre.
+        # 100% is reserved for when each file is finished; before that the estimate
+        # (counted fragments, last byte not yet received) stays below.
         return value if self.downloads_complete() else min(value, 99.9)
 
     def _update_progress(self) -> None:
@@ -346,10 +359,10 @@ class ProgressTracker:
         done, total, _ = self.totals()
         if total is not None and self.speed >= 1:
             self.eta = int(max(0, total - done) / self.speed)
-        else:  # taille inconnue ou transfert arrêté : pas de temps restant plutôt qu'un temps faux
+        else:  # unknown size or stalled transfer: no remaining time rather than a wrong one
             self.eta = None
 
-    # -- persistance ------------------------------------------------------------
+    # -- persistence ------------------------------------------------------
     def flush(self, force: bool = False) -> None:
         now = time.monotonic()
         if not force and now - self._last_flush < PROGRESS_THROTTLE_SECONDS:
@@ -370,12 +383,13 @@ class ProgressTracker:
 
 
 def planner_postprocessor(tracker: ProgressTracker):
-    """Post-traitement « avant téléchargement » qui transmet au suivi les formats choisis par
-    yt-dlp (`requested_formats`), absents des événements de progression."""
+    """ "Before download" post-processor that passes yt-dlp's chosen formats (`requested_formats`), absent
+    from progress events, to the tracker.
+    """
     from yt_dlp.postprocessor.common import PostProcessor
 
     class FormatPlanner(PostProcessor):
-        def run(self, information: Any) -> tuple[list[str], Any]:  # nom du paramètre : celui de yt-dlp
+        def run(self, information: Any) -> tuple[list[str], Any]:  # parameter name imposed by yt-dlp
             tracker.plan(information)
             return [], information
 
@@ -383,7 +397,7 @@ def planner_postprocessor(tracker: ProgressTracker):
 
 
 # --------------------------------------------------------------------------
-# Exécution d'une tâche
+# Job execution
 # --------------------------------------------------------------------------
 def _finish(job_id: Any, **fields: Any) -> None:
     DownloadJob.objects.filter(pk=job_id).update(finished_at=timezone.now(), **fields)
@@ -410,19 +424,16 @@ def _annotate(error: AppError, notes: list[str]) -> AppError:
 
 
 def missing_subtitles(options: DownloadOptions, files: list[dict[str, Any]]) -> list[str]:
-    """Langues de sous-titres demandées pour lesquelles aucun fichier n'a été produit."""
+    """Return the requested subtitle languages for which no file was produced."""
     names = [f["name"] for f in files if f["kind"] == "subtitle"]
     requested = dict.fromkeys([*options.manual_subtitles, *options.auto_subtitles])
-    return [
-        code
-        for code in requested
-        if not any(re.search(rf"\.{re.escape(code)}\.[^.]+$", name) for name in names)
-    ]
+    return [code for code in requested if not any(re.search(rf"\.{re.escape(code)}\.[^.]+$", name) for name in names)]
 
 
 def result_warnings(logger: Any, options: DownloadOptions, files: list[dict[str, Any]]) -> list[str]:
-    """Tout ce qui s'est mal passé sans faire échouer le téléchargement. yt-dlp traite par
-    exemple un sous-titre introuvable comme un simple avertissement : on le transmet quand même."""
+    """Collect everything that went wrong without failing the download. yt-dlp treats a missing subtitle,
+    for example, as a mere warning: report it anyway.
+    """
     warnings: list[str] = []
     missing = missing_subtitles(options, files)
     if missing:
@@ -436,9 +447,9 @@ def result_warnings(logger: Any, options: DownloadOptions, files: list[dict[str,
 
 
 def conversion_threads() -> int:
-    """Fils FFmpeg d'une conversion : fixés dans .env, sinon les cœurs divisés entre les tâches actives
-    (la conversion qui démarre compte déjà parmi elles), pour que plusieurs conversions ne se disputent pas
-    le processeur et ne multiplient pas la mémoire."""
+    """FFmpeg threads for a conversion: set in .env, else cores divided among active jobs (the starting
+    conversion counts), so conversions do not compete for CPU or multiply memory use.
+    """
     if settings.YTMOVIE_FFMPEG_THREADS:
         return settings.YTMOVIE_FFMPEG_THREADS
     with _lock:
@@ -449,10 +460,11 @@ def conversion_threads() -> int:
 def _ensure_mp4(
     sink: Sink, files: list[dict[str, Any]], cancel: threading.Event | None
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    """Vérifie chaque vidéo téléchargée et la convertit en MP4 (H.264 + AAC) si elle ne l'est pas.
+    """Check each downloaded video and convert it to MP4 (H.264 + AAC) if needed.
 
-    Renvoie les fichiers à jour (le nom change si l'extension change) et les remarques à montrer.
-    Sans ffprobe, la vérification est impossible : le fichier est conservé et on le dit."""
+    Return the updated files (the name changes with the extension) and the notes to show. Without
+    ffprobe no check is possible: the file is kept and the user is told.
+    """
     import yt_dlp.utils
 
     notes: list[str] = []
@@ -487,8 +499,7 @@ def _ensure_mp4(
         except mediacheck.MediaError as exc:
             raise AppError(
                 "conversion_failed",
-                f"{exc} Le fichier téléchargé est resté tel quel dans le dossier de destination : "
-                f"« {entry['name']} ».",
+                f"{exc} Le fichier téléchargé est resté tel quel dans le dossier de destination : « {entry['name']} ».",
                 status=500,
                 retryable=True,
                 detail=exc.detail,
@@ -500,14 +511,14 @@ def _ensure_mp4(
 
 @dataclass(frozen=True)
 class DownloadSpec:
-    """Tout ce qu'il faut pour télécharger : indépendant de la base et de l'interface."""
+    """Everything needed to download, independent of the database and the UI."""
 
     url: str
     platform: str
     video_id: str
     title: str
     options: DownloadOptions
-    # Dossier de destination propre au compte (web) ; None : YTMOVIE_DIR lui-même (CLI).
+    # Account destination folder (web); None: YTMOVIE_DIR itself (CLI).
     directory: Path | None = None
 
 
@@ -527,13 +538,12 @@ def execute_download(
     cancel: threading.Event | None = None,
     cookie_notes: list[str] | None = None,
 ) -> Execution:
-    """Télécharge, collecte les fichiers, garantit le MP4 H.264 + AAC si la plateforme l'exige.
+    """Download, collect files, and ensure MP4 H.264 + AAC when the platform requires it.
 
-    C'est LE traitement commun à l'interface web (`run_job`) et à la CLI : mêmes arguments yt-dlp,
-    mêmes cookies, mêmes noms de fichiers, mêmes vérifications, mêmes avertissements. Il ne touche
-    pas à la base : la progression part vers `sink`, les erreurs sont levées (AppError, YTMovieError,
-    erreurs yt-dlp, DownloadCancelled) pour que l'appelant les présente à sa façon.
-    `cookie_notes` : liste que l'appelant garde pour y retrouver les cookies ignorés, même en cas d'échec.
+    This is the processing shared by the web UI (`run_job`) and the CLI: same yt-dlp arguments, cookies,
+    file names, checks and warnings. It does not touch the database: progress goes to `sink` and errors
+    are raised (AppError, YTMovieError, yt-dlp errors, DownloadCancelled) for the caller to present.
+    `cookie_notes`: list kept by the caller to find ignored cookies, even on failure.
     """
     import yt_dlp.utils
 
@@ -544,7 +554,7 @@ def execute_download(
     destination = DestinationDirectory(download_dir)
     destination.check_writable()
     filename = options.filename
-    if filename is None:  # tâche ancienne, sans nom choisi : nom original, sans identifiant
+    if filename is None:  # old job without a chosen name: original name, without identifier
         limit = destination.stem_limit()
         filename = destination.free_stem(suggest_stem(spec.title or "video", limit), limit)
     args = DownloadCommand(
@@ -560,7 +570,7 @@ def execute_download(
     ).arguments()
 
     def download(source, analysis):
-        """Un passage de yt-dlp. `analysis` : extraction déjà faite (None : on interroge le site)."""
+        """One yt-dlp pass. `analysis`: extraction already done (None: query the site)."""
         opts, logger = build_ydl_opts(args, source)
         tracker = ProgressTracker(None, cancel, sink)
         opts["progress_hooks"] = [tracker.hook]
@@ -569,7 +579,7 @@ def execute_download(
             with yt_dlp.YoutubeDL(opts) as ydl:
                 ydl.add_post_processor(planner_postprocessor(tracker), when="before_dl")
                 if analysis is not None:
-                    result = ydl.process_ie_result(analysis, download=True)  # sans nouvelle extraction
+                    result = ydl.process_ie_result(analysis, download=True)  # without a new extraction
                 else:
                     result = ydl.extract_info(spec.url, download=True)
                 return ydl.sanitize_info(result), logger
@@ -581,7 +591,7 @@ def execute_download(
     def run(source):
         analysis = None
         if reusable[0]:
-            reusable[0] = False  # une autre source de cookies (nouvel essai) repart d'une extraction neuve
+            reusable[0] = False  # another cookie source (retry) starts from a fresh extraction
             analysis = info_cache.recall(platform, spec.video_id)
         if analysis is not None:
             try:
@@ -589,15 +599,17 @@ def execute_download(
             except yt_dlp.utils.DownloadCancelled:
                 raise
             except (yt_dlp.utils.DownloadError, yt_dlp.utils.ExtractorError) as exc:
-                # Adresse refusée ou expirée, réseau : l'extraction habituelle reprend la main.
+                # Rejected or expired address, network: fall back to the normal extraction.
                 info_cache.forget(platform, spec.video_id)
                 log.info("Analyse mémorisée inutilisable (%s) : nouvelle extraction.", clean_message(exc))
         return download(source, None)
 
     info, logger = cookies.run_with_cookies(run, notes, platform)
-    files = collect_files(cast("dict[str, Any]", info or {}), spec.video_id, started, filename, directory=Path(download_dir))
+    files = collect_files(
+        cast("dict[str, Any]", info or {}), spec.video_id, started, filename, directory=Path(download_dir)
+    )
     if not files:
-        if logger.lines:  # yt-dlp a signalé la cause sans lever d'exception
+        if logger.lines:  # yt-dlp reported the cause without raising
             raise classify_error(" ".join(logger.lines[-3:]), platform)
         raise AppError(
             "no_output",
@@ -614,8 +626,9 @@ def execute_download(
 
 
 def failure_from(exc: BaseException, platform: str | None, notes: list[str]) -> AppError:
-    """Erreur présentable (message, code, détail) pour n'importe quelle exception d'un téléchargement.
-    Même classification dans l'interface web et dans la CLI."""
+    """Return a presentable error (message, code, detail) for any download exception.
+    Same classification in the web UI and the CLI.
+    """
     import yt_dlp.utils
 
     if isinstance(exc, AppError):
@@ -629,11 +642,11 @@ def failure_from(exc: BaseException, platform: str | None, notes: list[str]) -> 
 
 
 def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
-    """Exécute la tâche jusqu'au bout (synchrone) et enregistre le résultat. Ne lève jamais."""
+    """Run the job to completion (synchronous) and record the result. Never raises."""
     import yt_dlp.utils
 
-    cookie_notes: list[str] = []  # cookies ignorés ou illisibles : jamais passés sous silence
-    platform = None  # plateforme de la vidéo, connue dès que la tâche est lue (messages d'erreur)
+    cookie_notes: list[str] = []  # ignored or unreadable cookies: never hidden
+    platform = None  # video platform, known once the job is read (for error messages)
     try:
         job = DownloadJob.objects.get(pk=job_id)
         platform = job.platform
@@ -679,37 +692,35 @@ def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
 def _worker(job_id: Any, cancel: threading.Event) -> None:
     try:
         run_job(job_id, cancel)
-    except BaseException:  # filet de sécurité : la tâche ne doit jamais rester « en cours »
+    except BaseException:  # safety net: the job must never stay "running"
         log.exception("Erreur fatale dans le thread du téléchargement %s", job_id)
         try:
             _fail(job_id, AppError("internal_error", "Erreur interne pendant le téléchargement.", 500, True))
         except Exception:
-            # Le dernier recours a échoué (base verrouillée ?) : la tâche sera signalée
-            # « interrompue » à la prochaine lecture, et la cause reste dans les journaux.
+            # The last resort failed (locked database?): the job will be reported as "interrupted"
+            # on the next read, and the cause remains in the logs.
             log.exception("Impossible d'enregistrer l'échec du téléchargement %s", job_id)
     finally:
         with _lock:
             _active.pop(str(job_id), None)
-        connections.close_all()  # chaque thread ferme ses propres connexions
+        connections.close_all()  # each thread closes its own connections
 
 
 def _launch(job: DownloadJob) -> None:
     cancel = threading.Event()
     _active[str(job.id)] = cancel
-    threading.Thread(
-        target=_worker, args=(job.id, cancel), name=f"ytmovie-{job.id}", daemon=True
-    ).start()
+    threading.Thread(target=_worker, args=(job.id, cancel), name=f"ytmovie-{job.id}", daemon=True).start()
 
 
 # --------------------------------------------------------------------------
-# Gestion des tâches (appelée par les vues)
+# Job management (called by the views)
 # --------------------------------------------------------------------------
 def is_alive(job_id: Any) -> bool:
     return str(job_id) in _active
 
 
 def reconcile_stale(jobs: list[DownloadJob]) -> None:
-    """Marque en échec les tâches « en cours » dont le thread n'existe plus."""
+    """Mark as failed the "running" jobs whose thread no longer exists."""
     for job in jobs:
         if job.is_active and not is_alive(job.id):
             error = AppError(
@@ -744,11 +755,11 @@ def _check_capacity(running: list[DownloadJob]) -> None:
 def _check_name_unused(
     running: list[DownloadJob], filename: str | None, own: Any = None, owner_id: int | None = None
 ) -> None:
-    """Deux téléchargements en cours ne doivent jamais écrire dans le même fichier. Chaque compte a son
-    dossier : seuls les téléchargements du même compte sont comparés."""
+    """Two running downloads must never write to the same file. Each account has its folder, so only
+    downloads of the same account are compared.
+    """
     if filename and any(
-        (j.options or {}).get("filename") == filename and j.pk != own and j.owner_id == owner_id
-        for j in running
+        (j.options or {}).get("filename") == filename and j.pk != own and j.owner_id == owner_id for j in running
     ):
         raise AppError(
             "file_exists",
@@ -766,22 +777,20 @@ def create_job_for(
     options: DownloadOptions,
     owner_id: int | None = None,
 ) -> tuple[DownloadJob, bool]:
-    """Crée et lance un téléchargement à partir de ce qu'il faut pour le décrire (plateforme,
-    identifiant, URL canonique, fiche de la vidéo). Renvoie (tâche, créée) ; si la même vidéo
-    (même plateforme, même identifiant) est déjà en cours de téléchargement, renvoie cette tâche
-    et False (aucun doublon). Les doublons ne se cherchent que parmi les téléchargements du même
-    compte (`owner_id`) : un autre compte n'obtient jamais la tâche de quelqu'un d'autre. La capacité
-    (nombre de téléchargements simultanés) est, elle, celle du serveur : elle se partage.
+    """Create and start a download from its description (platform, identifier, canonical URL, video
+    details). Return (job, created); if the same video is already downloading, return that job and False.
+    Duplicates are searched only among the same account's (`owner_id`): another account never gets
+    someone else's job. Capacity (simultaneous downloads) belongs to the server and is shared.
 
-    C'est le seul point de création des tâches : la confirmation de la page « Télécharger » et le
-    lancement depuis la liste d'attente y passent, avec les mêmes contrôles (capacité, doublons,
-    nom de fichier déjà utilisé par une tâche en cours)."""
+    This is the only place jobs are created: the download page and the waiting list both use it, with
+    the same checks (capacity, duplicates, file name used by a running job).
+    """
     with _lock:
         running = active_jobs()
         for job in running:
             if (job.platform, job.video_id, job.owner_id) == (platform, video_id, owner_id):
                 return job, False
-        _check_capacity(running)  # inutile de parler du nom si le téléchargement ne peut pas démarrer
+        _check_capacity(running)  # no point discussing the name if the download cannot start
         _check_name_unused(running, options.filename, owner_id=owner_id)
         job = DownloadJob.objects.create(
             owner_id=owner_id,
@@ -799,25 +808,24 @@ def create_job_for(
 
 
 def create_job(analysis: VideoAnalysis, options: DownloadOptions) -> tuple[DownloadJob, bool]:
-    """Crée et lance le téléchargement d'une vidéo analysée (voir `create_job_for`)."""
+    """Create and start the download of an analysed video (see `create_job_for`)."""
     return create_job_for(
         analysis.platform, analysis.video_id, analysis.url, analysis.data["video"], options, analysis.owner_id
     )
 
 
 def retry_job(job: DownloadJob, filename: str | None = None) -> DownloadJob:
-    """Relance une tâche en échec ou annulée ; yt-dlp reprend les fichiers partiels.
+    """Retry a failed or cancelled job; yt-dlp resumes partial files.
 
-    `filename` : nouveau nom (déjà validé) quand l'échec venait du nom du fichier."""
+    `filename`: new validated name when the failure came from the file name.
+    """
     with _lock:
         job.refresh_from_db()
         if job.status not in (Status.FAILED, Status.CANCELLED):
             raise AppError("not_retryable", "Ce téléchargement ne peut pas être relancé.", 409)
         running = active_jobs()
         if any((j.platform, j.video_id, j.owner_id) == (job.platform, job.video_id, job.owner_id) for j in running):
-            raise AppError(
-                "already_running", "Cette vidéo est déjà en cours de téléchargement.", 409
-            )
+            raise AppError("already_running", "Cette vidéo est déjà en cours de téléchargement.", 409)
         _check_name_unused(running, filename, own=job.pk, owner_id=job.owner_id)
         _check_capacity(running)
         options = dict(job.options or {})
@@ -848,12 +856,12 @@ def retry_job(job: DownloadJob, filename: str | None = None) -> DownloadJob:
 
 
 def update_job_options(job: DownloadJob, options: DownloadOptions) -> DownloadJob:
-    """Enregistre les nouveaux choix d'une tâche en échec ou annulée, sans la relancer."""
+    """Save new choices for a failed or cancelled job without restarting it."""
     with _lock:
         job.refresh_from_db()
         ensure_job_editable(job)
         old, new = job.options or {}, options.to_json()
-        # Un fichier partiel ne doit pas être repris avec un autre format.
+        # A partial file must not be resumed with another format.
         if any(old.get(k) != new.get(k) for k in ("profile", "resolution", "audio_language")):
             _discard_partials(job.owner_id, str(old.get("filename") or ""))
         job.options = new
@@ -868,7 +876,7 @@ def ensure_job_editable(job: DownloadJob) -> None:
 
 def _discard_partials(owner_id: int | None, stem: str) -> None:
     if owner_id is not None:
-        adopt_partials(owner_id, stem)  # ceux d'un ancien dossier « u<id> » sont écartés aussi
+        adopt_partials(owner_id, stem)  # those of a former "u<id>" folder are discarded too
     folder = destination_for(owner_id)
     if not stem or not folder.is_dir():
         return
@@ -879,7 +887,7 @@ def _discard_partials(owner_id: int | None, stem: str) -> None:
 
 
 def cancel_job(job: DownloadJob) -> DownloadJob:
-    """Demande l'annulation ; elle prend effet au prochain événement de progression."""
+    """Request cancellation; it takes effect at the next progress event."""
     with _lock:
         job.refresh_from_db()
         if not job.is_active:

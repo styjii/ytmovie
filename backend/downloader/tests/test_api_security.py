@@ -1,4 +1,4 @@
-"""Garanties de sécurité de la couche DRF."""
+"""Security guarantees of the DRF layer."""
 
 import uuid
 
@@ -45,7 +45,7 @@ class ApiSecurityTests(TestCase):
             method = next(m for m in view.http_method_names if hasattr(view, m))
             response = getattr(Client(), method)(path_of(pattern))
             with self.subTest(route=str(pattern.pattern)):
-                # l'import par jeton refuse le HTTP distant ou l'absence de jeton
+                # token import rejects remote HTTP or a missing token
                 self.assertEqual(response.status_code, 401)
 
     def test_bodies_must_be_declared_as_json(self):
@@ -61,9 +61,10 @@ class ApiSecurityTests(TestCase):
     @override_settings(YTMOVIE_ANALYZE_MAX_PER_MINUTE=2)
     def test_analyses_are_rate_limited_per_account(self):
         def analyze(client):
-            # URL acceptée, analyse simulée en échec : seul le compteur nous intéresse.
-            return client.post("/api/analyze/", data='{"url": "https://youtu.be/dQw4w9WgXcQ"}',
-                               content_type="application/json")
+            # URL accepted, analysis simulated as failing: only the counter matters.
+            return client.post(
+                "/api/analyze/", data='{"url": "https://youtu.be/dQw4w9WgXcQ"}', content_type="application/json"
+            )
 
         from unittest import mock
 

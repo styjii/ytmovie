@@ -4,15 +4,18 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('downloader', '0007_owner'),
+        ("downloader", "0007_owner"),
     ]
 
     operations = [
         migrations.AddField(
-            model_name='waitingitem',
-            name='analysis',
-            field=models.JSONField(blank=True, help_text="Analyse de la vidéo à l'ajout (formats, langues, sous-titres proposés) : elle sert à valider et à modifier les options. Vide pour les éléments ajoutés avant cette fonction : relue à la première modification.", null=True),
+            model_name="waitingitem",
+            name="analysis",
+            field=models.JSONField(
+                blank=True,
+                help_text="Analyse de la vidéo à l'ajout (formats, langues, sous-titres proposés) : elle sert à valider et à modifier les options. Vide pour les éléments ajoutés avant cette fonction : relue à la première modification.",
+                null=True,
+            ),
         ),
     ]

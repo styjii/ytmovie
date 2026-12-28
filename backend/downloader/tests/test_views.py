@@ -17,8 +17,13 @@ from .fixtures import make_info
 from .helpers import body_of, login
 
 URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
-STATUS_OK = {"ffmpeg": True, "js_runtime": "node", "download_dir": "/tmp/x", "download_dir_writable": True,
-             "max_concurrent_downloads": 2}
+STATUS_OK = {
+    "ffmpeg": True,
+    "js_runtime": "node",
+    "download_dir": "/tmp/x",
+    "download_dir_writable": True,
+    "max_concurrent_downloads": 2,
+}
 
 
 def post(client, path, payload):
@@ -33,27 +38,27 @@ class ApiTests(TestCase):
         patcher = mock.patch.object(analysis_service, "extract_video_info", side_effect=lambda url: make_info())
         self.extract = patcher.start()
         self.addCleanup(patcher.stop)
-        # Aucun thread : on teste les vues seules. La tâche est tout de même
-        # enregistrée comme « vivante », comme le ferait le vrai lancement.
+        # No thread: views are tested alone. The job is still registered as "alive", as the real start
+        # would do.
         launch = mock.patch.object(
-            runner, "_launch",
+            runner,
+            "_launch",
             side_effect=lambda job: runner._active.__setitem__(str(job.id), threading.Event()),
         )
         self.launch = launch.start()
         self.addCleanup(launch.stop)
         self.addCleanup(runner._active.clear)
 
-
     # -- analyse ---------------------------------------------------------------
     def test_analyze_returns_available_options_and_stores_the_analysis(self, _status):
         response = post(self.client, "/api/analyze/", {"url": URL + "&list=PLx"})
         self.assertEqual(response.status_code, 200)
         data = response.json()
-        self.extract.assert_called_once_with(URL)  # l'URL transmise à yt-dlp est canonique
+        self.extract.assert_called_once_with(URL)  # the URL passed to yt-dlp is canonical
         self.assertEqual(data["video"]["title"], make_info()["title"])
         self.assertTrue(VideoAnalysis.objects.filter(pk=data["analysis_id"]).exists())
         self.assertEqual(response["Cache-Control"], "no-store")
-        self.assertFalse(DownloadJob.objects.exists())  # analyser ne télécharge rien
+        self.assertFalse(DownloadJob.objects.exists())  # analysing downloads nothing
 
     def test_analyze_validates_the_url_before_any_network_call(self, _status):
         for payload in ({"url": "https://evil.example/x"}, {"url": ""}, {}, {"url": 3}, {"url": "file:///etc/passwd"}):
@@ -69,19 +74,25 @@ class ApiTests(TestCase):
 
     def test_unexpected_error_is_reported_with_its_cause_but_without_secrets(self, _status):
         self.extract.side_effect = RuntimeError("boom /home/moi/cookies-yt.txt")
-        with override_settings(YTMOVIE_COOKIES_FILE=Path("/home/moi/cookies-yt.txt")), \
-                self.assertLogs("ytmovie", level="ERROR"):
+        with (
+            override_settings(YTMOVIE_COOKIES_FILE=Path("/home/moi/cookies-yt.txt")),
+            self.assertLogs("ytmovie", level="ERROR"),
+        ):
             response = post(self.client, "/api/analyze/", {"url": URL})
         error = response.json()["error"]
         self.assertEqual((response.status_code, error["code"]), (500, "internal_error"))
-        self.assertIn("RuntimeError: boom", error["detail"])  # la cause arrive au navigateur
-        self.assertNotIn("cookies-yt", response.content.decode())  # mais pas les chemins secrets
+        self.assertIn("RuntimeError: boom", error["detail"])  # the cause reaches the browser
+        self.assertNotIn("cookies-yt", response.content.decode())  # but not secret paths
 
     def test_bad_requests(self, _status):
         self.assertEqual(self.client.get("/api/analyze/").status_code, 405)
         self.assertEqual(self.client.get("/api/analyze/")["Allow"], "POST")
-        self.assertEqual(self.client.post("/api/analyze/", data="{pas du json", content_type="application/json").status_code, 400)
-        self.assertEqual(self.client.post("/api/analyze/", data="[1]", content_type="application/json").status_code, 400)
+        self.assertEqual(
+            self.client.post("/api/analyze/", data="{pas du json", content_type="application/json").status_code, 400
+        )
+        self.assertEqual(
+            self.client.post("/api/analyze/", data="[1]", content_type="application/json").status_code, 400
+        )
         big = json.dumps({"url": "x" * 70000})
         self.assertEqual(self.client.post("/api/analyze/", data=big, content_type="application/json").status_code, 413)
 
@@ -93,20 +104,34 @@ class ApiTests(TestCase):
             self.assertEqual(response.status_code, 403, path)
             self.assertEqual(response.json()["error"]["code"], "csrf_failed")
         job = DownloadJob.objects.create(owner=self.user, video_id="aaaaaaaaaaa", url=URL, options={})
-        self.assertEqual(strict.post(f"/api/downloads/{job.id}/cancel/", data="{}", content_type="application/json").status_code, 403)
-        self.assertEqual(strict.post(f"/api/downloads/{job.id}/retry/", data="{}", content_type="application/json").status_code, 403)
+        self.assertEqual(
+            strict.post(f"/api/downloads/{job.id}/cancel/", data="{}", content_type="application/json").status_code, 403
+        )
+        self.assertEqual(
+            strict.post(f"/api/downloads/{job.id}/retry/", data="{}", content_type="application/json").status_code, 403
+        )
         token = strict.get("/api/auth/session/").json()["csrf"]
-        ok = strict.post("/api/analyze/", data=json.dumps({"url": URL}), content_type="application/json",
-                         headers={"X-CSRFToken": token})
+        ok = strict.post(
+            "/api/analyze/",
+            data=json.dumps({"url": URL}),
+            content_type="application/json",
+            headers={"X-CSRFToken": token},
+        )
         self.assertEqual(ok.status_code, 200)
 
-    # -- confirmation et téléchargement -------------------------------------------
+    # -- confirmation and download ------------------------------------------------
     def analyze(self):
         return post(self.client, "/api/analyze/", {"url": URL}).json()["analysis_id"]
 
     def payload(self, analysis_id, **changes):
-        return {"analysis_id": analysis_id, "profile": "mp4", "resolution": "720", "audio_language": "fr-FR",
-                "subtitles": {"manual": ["fr"], "automatic": []}, **changes}
+        return {
+            "analysis_id": analysis_id,
+            "profile": "mp4",
+            "resolution": "720",
+            "audio_language": "fr-FR",
+            "subtitles": {"manual": ["fr"], "automatic": []},
+            **changes,
+        }
 
     def test_download_starts_only_after_confirmation_with_valid_options(self, _status):
         analysis_id = self.analyze()
@@ -123,10 +148,18 @@ class ApiTests(TestCase):
 
     def test_options_not_offered_by_the_analysis_are_refused(self, _status):
         analysis_id = self.analyze()
-        for changes in ({"profile": "avi"}, {"resolution": "4320"}, {"resolution": "2160"}, {"audio_language": "ja"},
-                        {"subtitles": {"manual": ["zz"]}}, {"subtitles": {"manual": ["de"]}}):
+        for changes in (
+            {"profile": "avi"},
+            {"resolution": "4320"},
+            {"resolution": "2160"},
+            {"audio_language": "ja"},
+            {"subtitles": {"manual": ["zz"]}},
+            {"subtitles": {"manual": ["de"]}},
+        ):
             response = post(self.client, "/api/downloads/", self.payload(analysis_id, **changes))
-            self.assertEqual((response.status_code, response.json()["error"]["code"]), (400, "invalid_options"), changes)
+            self.assertEqual(
+                (response.status_code, response.json()["error"]["code"]), (400, "invalid_options"), changes
+            )
         self.assertFalse(DownloadJob.objects.exists())
 
     def test_unknown_or_expired_analysis(self, _status):
@@ -161,16 +194,20 @@ class ApiTests(TestCase):
 
         self.extract.side_effect = fake_extract
         with override_settings(YTMOVIE_MAX_CONCURRENT_DOWNLOADS=1):
-            ids = [post(self.client, "/api/analyze/", {"url": f"https://youtu.be/{vid}"}).json()["analysis_id"]
-                   for vid in ("aaaaaaaaaaa", "bbbbbbbbbbb")]
+            ids = [
+                post(self.client, "/api/analyze/", {"url": f"https://youtu.be/{vid}"}).json()["analysis_id"]
+                for vid in ("aaaaaaaaaaa", "bbbbbbbbbbb")
+            ]
             with mock.patch.object(runner, "is_alive", return_value=True):
                 self.assertEqual(post(self.client, "/api/downloads/", self.payload(ids[0])).status_code, 201)
                 response = post(self.client, "/api/downloads/", self.payload(ids[1]))
         self.assertEqual((response.status_code, response.json()["error"]["code"]), (429, "too_many_downloads"))
 
-    # -- état, annulation, reprise -------------------------------------------------
+    # -- status, cancellation, retry ----------------------------------------------
     def test_list_and_detail(self, _status):
-        job = DownloadJob.objects.create(owner=self.user, video_id="aaaaaaaaaaa", url=URL, title="T", status="done", options={})
+        job = DownloadJob.objects.create(
+            owner=self.user, video_id="aaaaaaaaaaa", url=URL, title="T", status="done", options={}
+        )
         listing = self.client.get("/api/downloads/").json()["jobs"]
         self.assertEqual([j["id"] for j in listing], [str(job.id)])
         self.assertEqual(self.client.get(f"/api/downloads/{job.id}/").json()["job"]["status"], "done")
@@ -179,7 +216,9 @@ class ApiTests(TestCase):
     def test_stale_running_job_is_marked_interrupted_and_can_be_retried(self, _status):
         job = DownloadJob.objects.create(owner=self.user, video_id="aaaaaaaaaaa", url=URL, status="running", options={})
         data = self.client.get(f"/api/downloads/{job.id}/").json()["job"]
-        self.assertEqual((data["status"], data["error"]["code"], data["error"]["retryable"]), ("failed", "interrupted", True))
+        self.assertEqual(
+            (data["status"], data["error"]["code"], data["error"]["retryable"]), ("failed", "interrupted", True)
+        )
         response = post(self.client, f"/api/downloads/{job.id}/retry/", {})
         self.assertEqual(response.status_code, 200)
         retried = response.json()["job"]
@@ -201,11 +240,16 @@ class ApiTests(TestCase):
         self.assertEqual(data["phase"], "cancelling")
 
     def test_status_endpoint_exposes_no_secret(self, _status):
-        with override_settings(YTMOVIE_COOKIES_FILE=Path("/home/moi/secret-cookies.txt"), YTMOVIE_COOKIES_FROM_BROWSER="firefox"):
+        with override_settings(
+            YTMOVIE_COOKIES_FILE=Path("/home/moi/secret-cookies.txt"), YTMOVIE_COOKIES_FROM_BROWSER="firefox"
+        ):
             body = self.client.get("/api/status/").content.decode()
         self.assertNotIn("secret-cookies", body)
         self.assertNotIn("firefox", body)
-        self.assertEqual(set(json.loads(body)), {"ffmpeg", "js_runtime", "download_dir", "download_dir_writable", "max_concurrent_downloads"})
+        self.assertEqual(
+            set(json.loads(body)),
+            {"ffmpeg", "js_runtime", "download_dir", "download_dir_writable", "max_concurrent_downloads"},
+        )
 
 
 @mock.patch("downloader.views.system_status", return_value=STATUS_OK)
@@ -222,11 +266,18 @@ class FileServingTests(TestCase):
         outside.write_text("hors dossier")
         self.addCleanup(outside.unlink, missing_ok=True)
         self.job = DownloadJob.objects.create(
-            owner=self.user, video_id="aaaaaaaaaaa", url=URL, status="done", options={},
-            files=[{"name": "Titre [abc].mp4", "size": 5, "kind": "video"},
-                   {"name": "../ytmovie_outside.txt", "size": 11, "kind": "video"},
-                   {"name": "/etc/passwd", "size": 1, "kind": "video"},
-                   {"name": "absent.mp4", "size": 1, "kind": "video"}])
+            owner=self.user,
+            video_id="aaaaaaaaaaa",
+            url=URL,
+            status="done",
+            options={},
+            files=[
+                {"name": "Titre [abc].mp4", "size": 5, "kind": "video"},
+                {"name": "../ytmovie_outside.txt", "size": 11, "kind": "video"},
+                {"name": "/etc/passwd", "size": 1, "kind": "video"},
+                {"name": "absent.mp4", "size": 1, "kind": "video"},
+            ],
+        )
 
     def get(self, index, job=None):
         return self.client.get(f"/api/downloads/{(job or self.job).id}/files/{index}/")

@@ -1,4 +1,5 @@
-"""Validation des comptes (connexion, inscription, réinitialisation du mot de passe)."""
+"""Account validation (login, sign-up, password reset)."""
+
 from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
@@ -26,11 +27,13 @@ class LoginSerializer(serializers.Serializer):
     remember = serializers.BooleanField(default=False)
 
     def validate(self, attrs):
-        attrs["user"] = authenticate(self.context["request"]._request,
-                                     username=attrs["username"], password=attrs["password"])
+        attrs["user"] = authenticate(
+            self.context["request"]._request, username=attrs["username"], password=attrs["password"]
+        )
         if attrs["user"] is None:
             raise serializers.ValidationError(
-                "Identifiant ou mot de passe incorrect. Les majuscules comptent dans le mot de passe.")
+                "Identifiant ou mot de passe incorrect. Les majuscules comptent dans le mot de passe."
+            )
         return attrs
 
 
@@ -52,8 +55,7 @@ class SignUpSerializer(serializers.Serializer):
         return value
 
     def validate(self, attrs):
-        _check_password(attrs["password1"], attrs["password2"],
-                        User(username=attrs["username"], email=attrs["email"]))
+        _check_password(attrs["password1"], attrs["password2"], User(username=attrs["username"], email=attrs["email"]))
         return attrs
 
     def create(self, data):

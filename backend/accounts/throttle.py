@@ -1,11 +1,11 @@
-"""Limitation des tentatives (connexion, inscription, demande de réinitialisation).
+"""Attempt limiting (login, sign-up, password reset request).
 
-Un compteur par clé (compte visé + adresse du client), stocké dans le cache de Django : après
-`limit` tentatives dans la fenêtre `window`, la clé est bloquée jusqu'à la fin de la fenêtre. Les
-clés sont hachées : ni identifiant ni adresse IP en clair dans le cache.
+One counter per key (targeted account + client address), stored in the Django cache: after `limit`
+attempts within `window`, the key is blocked until the window ends. Keys are hashed, so no username
+or IP address is kept in clear text in the cache.
 
-Prévu pour un seul processus serveur, comme le reste de l'application (cache en mémoire locale) ;
-avec plusieurs processus, configurez un cache partagé (CACHES) pour que le compteur soit commun.
+Designed for a single server process, like the rest of the application (local-memory cache);
+with several processes, configure a shared cache (CACHES) so the counter is common to all.
 """
 
 from __future__ import annotations
@@ -21,8 +21,8 @@ from django.http import HttpRequest
 
 
 def client_ip(request: HttpRequest) -> str:
-    """Adresse du client telle que la voit le serveur. `X-Forwarded-For` n'est volontairement pas lu :
-    n'importe quel client pourrait l'écrire et contourner la limite."""
+    """Client address as seen by the server. `X-Forwarded-For` is deliberately ignored:
+    any client could forge it and bypass the limit."""
     return request.META.get("REMOTE_ADDR", "") or "?"
 
 
@@ -30,21 +30,21 @@ def client_ip(request: HttpRequest) -> str:
 class Throttle:
     scope: str
     limit: int
-    window: int  # secondes
+    window: int  # seconds
 
     def _key(self, *parts: str) -> str:
         digest = hashlib.sha256("\x1f".join(p.casefold() for p in parts).encode()).hexdigest()[:32]
         return f"ytmovie-throttle:{self.scope}:{digest}"
 
     def retry_after(self, *parts: str) -> int:
-        """Secondes à attendre avant une nouvelle tentative (0 : autorisé)."""
+        """Seconds to wait before the next attempt (0: allowed)."""
         state = cache.get(self._key(*parts))
         if not state or state["n"] < self.limit:
             return 0
         return max(0, int(state["t0"] + self.window - time.time()) + 1)
 
     def hit(self, *parts: str) -> None:
-        """Compte une tentative (échec de connexion, demande envoyée…)."""
+        """Record one attempt (failed login, request sent, etc.)."""
         key = self._key(*parts)
         now = time.time()
         state = cache.get(key)
@@ -63,10 +63,16 @@ def wait_text(seconds: int) -> str:
 
 
 def login_keys(request, username):
-    """Par identifiant + adresse (protège un compte), et par adresse seule (balayage de comptes)."""
-    window, limit, ip = settings.YTMOVIE_LOGIN_LOCK_MINUTES * 60, settings.YTMOVIE_LOGIN_MAX_ATTEMPTS, client_ip(request)
-    return [(Throttle("login-user", limit, window), (str(username).strip(), ip)),
-            (Throttle("login-ip", limit * 4, window), (ip,))]
+    """Per username and address (protects an account), and per address alone (account scanning)."""
+    window, limit, ip = (
+        settings.YTMOVIE_LOGIN_LOCK_MINUTES * 60,
+        settings.YTMOVIE_LOGIN_MAX_ATTEMPTS,
+        client_ip(request),
+    )
+    return [
+        (Throttle("login-user", limit, window), (str(username).strip(), ip)),
+        (Throttle("login-ip", limit * 4, window), (ip,)),
+    ]
 
 
 def check(keys):

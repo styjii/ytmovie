@@ -1,8 +1,8 @@
-"""Nom du fichier : proposition, validation et conflits avec les fichiers déjà présents.
+"""File name: suggestion, validation and conflicts with existing files.
 
-La logique de nettoyage et de longueur vit dans `core.filenames` (partagée avec la CLI) ;
-ce module l'applique au dossier de destination du serveur et traduit ses refus en
-`AppError`, pour que chaque problème arrive au navigateur avec un message clair.
+Cleaning and length logic lives in `core.filenames` (shared with the CLI); this module applies it
+to the server destination folder and turns its refusals into `AppError`, so that every problem
+reaches the browser with a clear message.
 """
 
 from __future__ import annotations
@@ -19,26 +19,20 @@ _UNIT_LABELS = {"bytes": "octets", "utf16": "unités de nom (UTF-16)"}
 _NOTE_MESSAGES = {
     "characters": (
         "Certains caractères du nom ne sont pas autorisés dans un nom de fichier "
-        "(par exemple / \\ : * ? \" < > |) : ils ont été remplacés ou retirés."
+        '(par exemple / \\ : * ? " < > |) : ils ont été remplacés ou retirés.'
     ),
-    "extension": (
-        "L'extension saisie a été retirée : elle est ajoutée automatiquement, "
-        "selon le format choisi."
-    ),
-    "truncated": (
-        "Le nom a été raccourci à {limit} {unit}, le maximum accepté par le système de "
-        "fichiers du serveur."
-    ),
+    "extension": ("L'extension saisie a été retirée : elle est ajoutée automatiquement, selon le format choisi."),
+    "truncated": ("Le nom a été raccourci à {limit} {unit}, le maximum accepté par le système de fichiers du serveur."),
 }
 
 
 def _destination(owner_id: int | None = None) -> DestinationDirectory:
-    """Dossier de destination du compte (`owner_id`), ou la racine (CLI)."""
+    """Destination folder of the account (`owner_id`), or the root (CLI)."""
     return DestinationDirectory(destination_for(owner_id))
 
 
 def name_limit(owner_id: int | None = None) -> int:
-    """Longueur maximale du nom (sans extension) dans le dossier de destination."""
+    """Maximum name length (without extension) in the destination folder."""
     try:
         return _destination(owner_id).stem_limit()
     except FilenameError as exc:
@@ -46,16 +40,17 @@ def name_limit(owner_id: int | None = None) -> int:
 
 
 def name_info(video: dict[str, Any], owner_id: int | None = None) -> dict[str, Any]:
-    """Nom proposé (le titre original, sans identifiant) et limite, pour l'interface.
+    """Suggested name (original title, without identifier) and limit, for the web UI.
 
-    Si un fichier porte déjà ce nom, la proposition devient « Titre (2) » : l'utilisateur peut de
-    toute façon la modifier, et un nom déjà pris est refusé au lancement."""
+    If a file already has this name, the suggestion becomes "Title (2)"; the user can still change it,
+    and a taken name is rejected at start.
+    """
     limit = name_limit(owner_id)
     suggested = suggest_stem(video["title"], limit)
     try:
         suggested = _destination(owner_id).free_stem(suggested, limit)
     except (OSError, FilenameError):
-        pass  # dossier illisible : la vérification au lancement donnera le message précis
+        pass  # unreadable folder: the check at start will give the precise message
     return {
         "suggested": suggested,
         "limit": limit,
@@ -64,29 +59,25 @@ def name_info(video: dict[str, Any], owner_id: int | None = None) -> dict[str, A
 
 
 def normalize(raw: object, owner_id: int | None = None) -> tuple[str, list[dict[str, str]]]:
-    """Nom à utiliser et modifications apportées (code + message). Lève AppError si inutilisable."""
+    """Return the name to use and the changes made (code + message). Raise AppError if unusable."""
     limit = name_limit(owner_id)
     try:
         result = normalize_stem(raw, limit)
     except FilenameError as exc:
         raise AppError("invalid_filename", str(exc), 400) from None
     unit = _UNIT_LABELS[name_unit()]
-    notes = [
-        {"code": code, "message": _NOTE_MESSAGES[code].format(limit=limit, unit=unit)}
-        for code in result.changes
-    ]
+    notes = [{"code": code, "message": _NOTE_MESSAGES[code].format(limit=limit, unit=unit)} for code in result.changes]
     return result.stem, notes
 
 
 def existing_files(stem: str, owner_id: int | None = None) -> list[str]:
-    """Fichiers déjà présents dans le dossier de destination qui portent ce nom."""
+    """Return the files of the destination folder that already carry this name."""
     try:
         return _destination(owner_id).files_with_stem(stem)
     except OSError as exc:
         raise AppError(
             "destination_error",
-            "Impossible de lire le dossier de destination du serveur : vérifiez qu'il est "
-            "accessible (YTMOVIE_DIR).",
+            "Impossible de lire le dossier de destination du serveur : vérifiez qu'il est accessible (YTMOVIE_DIR).",
             500,
             True,
             detail=describe_exception(exc),
@@ -94,10 +85,11 @@ def existing_files(stem: str, owner_id: int | None = None) -> list[str]:
 
 
 def ensure_free(stem: str | None, video_id: str, owner_id: int | None = None) -> None:
-    """Refuse un nom déjà pris, plutôt que de laisser yt-dlp « réussir » en réutilisant le fichier
-    d'une autre vidéo. Un nom qui contient l'identifiant de cette vidéo est exempté : c'est
-    forcément elle, et yt-dlp reprend ses fichiers (comportement historique). Sans nom choisi (ancien
-    élément), le nom original est choisi au lancement, parmi les noms libres : rien à vérifier."""
+    """Reject a taken name rather than let yt-dlp "succeed" by reusing another video's file.
+
+    A name containing this video's identifier is exempt: it is necessarily that video, and yt-dlp
+    resumes its files. Without a chosen name (old item), a free original name is picked at start.
+    """
     if not stem or f"[{video_id}]" in stem:
         return
     found = existing_files(stem, owner_id)

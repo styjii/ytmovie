@@ -1,4 +1,11 @@
-import type { BrowserList, CookieCheck, CookieConfig, CookieOverview, CreatedToken, ServerStatus } from "../types/api";
+import type {
+  BrowserList,
+  CookieCheck,
+  CookieConfig,
+  CookieOverview,
+  CreatedToken,
+  ServerStatus,
+} from "../types/api";
 import { api } from "./http";
 
 export const status = () => api<ServerStatus>("status/");

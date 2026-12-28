@@ -1,4 +1,4 @@
-"""État du système (prérequis), sans aucune donnée sensible."""
+"""System status (prerequisites), without any sensitive data."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ def download_dir_writable(path: Path | None = None) -> bool:
 
 
 def system_status(force: bool = False) -> dict:
-    """FFmpeg, moteur JavaScript et dossier de destination (mis en cache 30 s)."""
+    """FFmpeg, JavaScript runtime and destination folder (cached for 30 s)."""
     global _cache
     with _lock:
         now = time.monotonic()

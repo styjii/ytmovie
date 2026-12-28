@@ -1,4 +1,4 @@
-"""Classe de base des vues de l'API : JSON uniquement, compte connecté par défaut, jamais de cache."""
+"""Base class of the API views: JSON only, signed-in account by default, never cached."""
 
 from __future__ import annotations
 
@@ -18,8 +18,9 @@ MAX_BODY_BYTES = 64 * 1024
 
 
 class JSONOnlyNegotiation(BaseContentNegotiation):
-    """La réponse est toujours en JSON, quel que soit l'en-tête `Accept`. Le type du corps reçu,
-    lui, doit correspondre à un parser de la vue (415 sinon)."""
+    """The response is always JSON, whatever the `Accept` header says. The type of the received body,
+    however, must match one of the view parsers (415 otherwise).
+    """
 
     def select_parser(self, request, parsers):
         content_type = request.content_type.split(";")[0].strip().lower()
@@ -30,23 +31,23 @@ class JSONOnlyNegotiation(BaseContentNegotiation):
 
 
 class BaseAPIView(APIView):
-    # Déclarés ici (et pas seulement dans REST_FRAMEWORK) : la sécurité ne dépend pas d'un réglage.
+    # Declared here, not only in REST_FRAMEWORK: security must not depend on a setting.
     authentication_classes = [AppSessionAuthentication]
     permission_classes = [IsAuthenticated]
     parser_classes = [LimitedJSONParser]
     renderer_classes = [JSONRenderer]
     content_negotiation_class = JSONOnlyNegotiation
-    http_method_names = ["get", "post", "patch", "delete"]  # ni OPTIONS ni HEAD
+    http_method_names = ["get", "post", "patch", "delete"]  # neither OPTIONS nor HEAD
     max_body_bytes = MAX_BODY_BYTES
     csrf_protected = True
 
     @classmethod
     def as_view(cls, **initkwargs):
         view = super().as_view(**initkwargs)
-        # DRF exempte ses vues du middleware CSRF : on le rétablit, pour contrôler aussi les
-        # requêtes anonymes (réponse par CSRF_FAILURE_VIEW).
+        # DRF exempts its views from the CSRF middleware: restore it so that anonymous requests
+        # are checked too (response from CSRF_FAILURE_VIEW).
         view.csrf_exempt = not cls.csrf_protected
-        # L'API répond elle-même 401 en JSON : pas de redirection par LoginRequiredMiddleware.
+        # The API returns its own JSON 401: no redirect from LoginRequiredMiddleware.
         view.login_required = False
         return view
 
@@ -56,7 +57,7 @@ class BaseAPIView(APIView):
     def initial(self, request, *args, **kwargs):
         method = request.method.lower()
         if method not in self.http_method_names or not hasattr(self, method):
-            raise exceptions.MethodNotAllowed(request.method)  # 405 avant tout examen de la session
+            raise exceptions.MethodNotAllowed(request.method)  # 405 before the session is even examined
         super().initial(request, *args, **kwargs)
 
     def finalize_response(self, request, response, *args, **kwargs):
@@ -65,7 +66,7 @@ class BaseAPIView(APIView):
         return response
 
     def body(self) -> dict:
-        """Le corps de la requête, borné en taille. Sans corps : objet vide."""
+        """Return the size-limited request body. No body gives an empty object."""
         try:
             length = int(self.request.META.get("CONTENT_LENGTH") or 0)
         except ValueError:
@@ -79,7 +80,7 @@ class BaseAPIView(APIView):
         raise AppError("payload_too_large", "Requête trop volumineuse.", 413)
 
     def validated(self, serializer_class, **context) -> dict:
-        """Valide le corps avec `serializer_class` ; renvoie les données validées."""
+        """Validate the body with `serializer_class` and return the validated data."""
         serializer = serializer_class(data=self.body(), context={"request": self.request, **context})
         if not serializer.is_valid():
             raise AppError("invalid_request", "Requête invalide.", 400)

@@ -1,10 +1,10 @@
-"""Stockage chiffré du fichier de cookies importé.
+"""Encrypted storage of the imported cookie file.
 
-- AES-256-GCM (pycryptodomex, déjà installé avec `yt-dlp[default]` : aucune dépendance de plus).
-- Clé : variable YTMOVIE_COOKIES_KEY, sinon `cookies.key` créé (droits 0600) dans YTMOVIE_DATA_DIR.
-- Jamais de cookie en clair sur le disque, sauf la copie temporaire que yt-dlp doit lire
-  (dossier privé 0700, effacée en écrasant son contenu dès la fin de l'opération).
-- Rien de ce module n'écrit un cookie dans un journal ou un message d'erreur.
+- AES-256-GCM (pycryptodomex, already installed with `yt-dlp[default]`).
+- Key: YTMOVIE_COOKIES_KEY, else a `cookies.key` file (mode 0600) created in YTMOVIE_DATA_DIR.
+- No clear-text cookie on disk, except the temporary copy yt-dlp must read (private 0700 folder,
+  overwritten and removed as soon as the operation ends).
+- Nothing here writes a cookie to a log or an error message.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ _lock = threading.RLock()
 
 
 class CookieStoreError(Exception):
-    """Problème de stockage ; `message` est destiné à l'utilisateur, jamais de contenu secret."""
+    """Storage problem; `message` is meant for the user and never holds secret content."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -50,8 +50,8 @@ def data_dir() -> Path:
             os.chmod(path, 0o700)
     except OSError as exc:
         raise CookieStoreError(
-            "data_dir", f"Le dossier de données du serveur est inaccessible ({exc.strerror or exc}). "
-            "Vérifiez YTMOVIE_DATA_DIR."
+            "data_dir",
+            f"Le dossier de données du serveur est inaccessible ({exc.strerror or exc}). Vérifiez YTMOVIE_DATA_DIR.",
         ) from exc
     return path
 
@@ -73,7 +73,7 @@ def _aes():
 
 
 def _write_private(path: Path, data: bytes, exclusive: bool = False) -> None:
-    """Écriture atomique d'un fichier lisible par son seul propriétaire."""
+    """Atomically write a file readable by its owner only."""
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
     fd = os.open(tmp, flags, 0o600)
@@ -83,7 +83,7 @@ def _write_private(path: Path, data: bytes, exclusive: bool = False) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         if exclusive:
-            os.link(tmp, path)  # échoue si le fichier existe déjà (course entre deux démarrages)
+            os.link(tmp, path)  # fails if the file already exists (race between two start-ups)
             os.unlink(tmp)
         else:
             os.replace(tmp, path)
@@ -137,9 +137,9 @@ def encrypt(plain: bytes) -> bytes:
 def decrypt(blob: bytes) -> bytes:
     if not blob.startswith(MAGIC) or len(blob) < len(MAGIC) + NONCE_LEN + TAG_LEN:
         raise CookieStoreError("corrupt", "Le fichier de cookies enregistré est corrompu : réimportez-le.")
-    nonce = blob[len(MAGIC): len(MAGIC) + NONCE_LEN]
-    tag = blob[len(MAGIC) + NONCE_LEN: len(MAGIC) + NONCE_LEN + TAG_LEN]
-    body = blob[len(MAGIC) + NONCE_LEN + TAG_LEN:]
+    nonce = blob[len(MAGIC) : len(MAGIC) + NONCE_LEN]
+    tag = blob[len(MAGIC) + NONCE_LEN : len(MAGIC) + NONCE_LEN + TAG_LEN]
+    body = blob[len(MAGIC) + NONCE_LEN + TAG_LEN :]
     cipher = _aes().new(_key(), _aes().MODE_GCM, nonce=nonce, mac_len=TAG_LEN)
     cipher.update(MAGIC)
     try:
@@ -160,7 +160,7 @@ def exists() -> bool:
 
 
 def save(text: str) -> None:
-    """Chiffre et enregistre le fichier de cookies (remplace le précédent, de façon atomique)."""
+    """Encrypt and save the cookie file (atomically replacing the previous one)."""
     blob = encrypt(text.encode("utf-8"))
     with _lock:
         try:
@@ -176,13 +176,16 @@ def load() -> str | None:
         except FileNotFoundError:
             return None
         except OSError as exc:
-            raise CookieStoreError("read", f"Lecture impossible du fichier de cookies ({exc.strerror or exc}).") from exc
+            raise CookieStoreError(
+                "read", f"Lecture impossible du fichier de cookies ({exc.strerror or exc})."
+            ) from exc
     return decrypt(blob).decode("utf-8")
 
 
 def secure_delete(path: Path) -> None:
-    """Écrase le contenu puis supprime. (Sur SSD ou système de fichiers journalisé, l'écrasement
-    n'est pas garanti : c'est pourquoi le fichier stocké est de toute façon chiffré.)"""
+    """Overwrite the content, then delete. (On SSDs or journaling file systems overwriting is not
+    guaranteed, which is why the stored file is encrypted anyway.)
+    """
     try:
         size = path.stat().st_size
         with open(path, "r+b") as handle:
@@ -200,7 +203,7 @@ def secure_delete(path: Path) -> None:
 
 
 def delete() -> bool:
-    """Supprime le fichier de cookies chiffré. Renvoie False s'il n'y en avait pas."""
+    """Delete the encrypted cookie file. Return False if there was none."""
     with _lock:
         path = store_path()
         if not path.exists():
@@ -221,7 +224,7 @@ def _temp_root() -> Path:
 
 
 def purge_stale_temp() -> None:
-    """Efface les copies temporaires oubliées (arrêt brutal du serveur pendant un téléchargement)."""
+    """Remove forgotten temporary copies (server killed during a download)."""
     try:
         root = _temp_root()
         for folder in root.iterdir():
@@ -235,10 +238,11 @@ def purge_stale_temp() -> None:
 
 @contextlib.contextmanager
 def plaintext_copy() -> Iterator[tuple[Path, str]]:
-    """Copie déchiffrée (0600, dossier 0700) pour yt-dlp ; détruite à la sortie.
+    """Decrypted copy (0600, folder 0700) for yt-dlp, destroyed on exit.
 
-    Renvoie (chemin, contenu d'origine). yt-dlp réécrit ce fichier en fin d'exécution avec les
-    cookies renouvelés par YouTube : l'appelant peut les récupérer avant la destruction."""
+    Returns (path, original content). yt-dlp rewrites this file with the cookies renewed by YouTube:
+    the caller can read them before destruction.
+    """
     original = load()
     if original is None:
         raise CookieStoreError("missing", "Aucun fichier de cookies importé n'est enregistré.")

@@ -1,4 +1,4 @@
-"""CLI : mêmes services, mêmes options, mêmes cookies, mêmes erreurs que l'interface web."""
+"""CLI: same services, options, cookies and errors as the web UI."""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ from .helpers import PAYLOAD, LocalMediaServer
 
 YT = "https://youtu.be/dQw4w9WgXcQ"
 FB = "https://www.facebook.com/watch/?v=1234567890123456"
-YT_TITLE = "Exemple de vidéo - (b)test(-b) & co"  # titre de la fixture, caractères interdits retirés
+YT_TITLE = "Exemple de vidéo - (b)test(-b) & co"  # fixture title, forbidden characters removed
 FFMPEG = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
 FAR = 4102444800
 COOKIES = (
@@ -48,8 +48,9 @@ COOKIES = (
 
 
 def run_cli(*argv, info=None, local_url=None):
-    """Lance la CLI ; renvoie (code, stdout, stderr). `local_url` : le téléchargement réel est
-    redirigé vers un petit serveur local (aucun accès à YouTube ni à Facebook)."""
+    """Run the CLI; return (code, stdout, stderr). `local_url`: the real download is redirected to a small
+    local server (no access to YouTube or Facebook).
+    """
     original = analysis_service.build_analysis
 
     def build(info_, parsed):
@@ -59,9 +60,12 @@ def run_cli(*argv, info=None, local_url=None):
         return data
 
     out, err = io.StringIO(), io.StringIO()
-    with mock.patch.object(analysis_service, "extract_video_info", side_effect=lambda url: info or make_info()), \
-            mock.patch.object(analysis_service, "build_analysis", side_effect=build), \
-            redirect_stdout(out), redirect_stderr(err):
+    with (
+        mock.patch.object(analysis_service, "extract_video_info", side_effect=lambda url: info or make_info()),
+        mock.patch.object(analysis_service, "build_analysis", side_effect=build),
+        redirect_stdout(out),
+        redirect_stderr(err),
+    ):
         code = cli.main(list(argv))
     return code, out.getvalue(), err.getvalue()
 
@@ -72,8 +76,13 @@ class CliBase(TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name) / "videos"
         self.data = Path(self.tmp.name) / "data"
-        patch = override_settings(YTMOVIE_DIR=self.dir, YTMOVIE_DATA_DIR=self.data, YTMOVIE_COOKIES_KEY="",
-                                  YTMOVIE_COOKIES_FILE=None, YTMOVIE_COOKIES_FROM_BROWSER="")
+        patch = override_settings(
+            YTMOVIE_DIR=self.dir,
+            YTMOVIE_DATA_DIR=self.data,
+            YTMOVIE_COOKIES_KEY="",
+            YTMOVIE_COOKIES_FILE=None,
+            YTMOVIE_COOKIES_FROM_BROWSER="",
+        )
         patch.enable()
         self.addCleanup(patch.disable)
         cache.clear()
@@ -97,7 +106,7 @@ class CliDownloadTests(CliBase):
             code, out, err = run_cli(YT, "-y", "-n", "Cours: partie 1.mp4", local_url=server.url())
         self.assertEqual(code, 0, err)
         self.assertEqual(self.names(), ["Cours - partie 1.mp4"])
-        self.assertIn("ajoutée automatiquement", out)  # même note que l'interface web
+        self.assertIn("ajoutée automatiquement", out)  # same note as the web UI
 
     def test_taken_name_is_refused_never_overwritten(self):
         self.dir.mkdir(parents=True)
@@ -116,8 +125,28 @@ class CliDownloadTests(CliBase):
     @unittest.skipUnless(FFMPEG, "FFmpeg requis")
     def test_facebook_is_converted_to_mp4_h264_aac_exactly_like_the_web(self):
         src = self.dir.parent / "src.webm"
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=2",
-                        "-f", "lavfi", "-i", "sine=duration=2", "-c:v", "libvpx-vp9", "-c:a", "libopus", str(src)], check=True)
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=320x240:rate=25:duration=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=duration=2",
+                "-c:v",
+                "libvpx-vp9",
+                "-c:a",
+                "libopus",
+                str(src),
+            ],
+            check=True,
+        )
         with LocalMediaServer(payload=src.read_bytes(), content_type="video/webm") as server:
             code, out, err = run_cli(FB, "-y", info=make_facebook_info(), local_url=server.url("/sample.webm"))
         self.assertEqual(code, 0, err)
@@ -125,7 +154,7 @@ class CliDownloadTests(CliBase):
         self.assertEqual(self.names(), ["Vidéo Facebook d'exemple.mp4"])
         info = mediacheck.probe(self.dir / "Vidéo Facebook d'exemple.mp4")
         self.assertEqual((info.video_codec, info.pixel_format, info.audio_codec), ("h264", "yuv420p", "aac"))
-        self.assertIn("Converti en MP4", err)  # l'avertissement est affiché, comme dans la page web
+        self.assertIn("Converti en MP4", err)  # the warning is shown, as on the web page
         self.assertIn("Conversion en MP4", out)
 
     def test_output_folder_option_overrides_ytmovie_dir(self):
@@ -137,7 +166,7 @@ class CliDownloadTests(CliBase):
 
 
 class CliOptionsTests(CliBase):
-    """Les options sont celles que l'analyse autorise, validées par le même code que le web."""
+    """The options are those the analysis allows, validated by the same code as the web."""
 
     def captured_spec(self, *argv, info=None) -> tuple[int, Any, str, str]:
         seen: dict[str, Any] = {}
@@ -155,20 +184,33 @@ class CliOptionsTests(CliBase):
         self.assertEqual(code, 0, err)
         data = analysis_service.build_analysis(make_info(), parse_media_url(YT))
         profile = next(p for p in data["profiles"] if p["key"] == data["default_profile"])
-        expected = parse_download_request(data, {
-            "profile": profile["key"], "resolution": profile["default_resolution"],
-            "audio_language": data["default_audio_language"],
-            "subtitles": {"manual": data["subtitles"]["default_manual"], "automatic": []},
-        })
+        expected = parse_download_request(
+            data,
+            {
+                "profile": profile["key"],
+                "resolution": profile["default_resolution"],
+                "audio_language": data["default_audio_language"],
+                "subtitles": {"manual": data["subtitles"]["default_manual"], "automatic": []},
+            },
+        )
         got = spec.options
-        self.assertEqual((got.profile, got.resolution, got.cap, got.audio_language, got.manual_subtitles, got.auto_subtitles),
-                         (expected.profile, expected.resolution, expected.cap, expected.audio_language,
-                          expected.manual_subtitles, expected.auto_subtitles))
+        self.assertEqual(
+            (got.profile, got.resolution, got.cap, got.audio_language, got.manual_subtitles, got.auto_subtitles),
+            (
+                expected.profile,
+                expected.resolution,
+                expected.cap,
+                expected.audio_language,
+                expected.manual_subtitles,
+                expected.auto_subtitles,
+            ),
+        )
         self.assertEqual((spec.platform, spec.video_id), ("youtube", "dQw4w9WgXcQ"))
 
     def test_explicit_options(self):
         code, spec, _out, err = self.captured_spec(
-            YT, "-y", "--profile", "webm", "-q", "720", "--audio-lang", "en-us", "--subs", "fr,en", "--auto-subs", "fr")
+            YT, "-y", "--profile", "webm", "-q", "720", "--audio-lang", "en-us", "--subs", "fr,en", "--auto-subs", "fr"
+        )
         self.assertEqual(code, 0, err)
         o = spec.options
         self.assertEqual((o.profile, o.resolution, o.audio_language), ("webm", "720", "en-US"))
@@ -180,12 +222,20 @@ class CliOptionsTests(CliBase):
         _code, spec, out, _err = self.captured_spec(YT, "-y", "-q", "900")
         self.assertEqual(spec.options.resolution, "720")
         _code, spec, out, _err = self.captured_spec(YT, "-y", "-q", "100")
-        lowest = analysis_service.build_analysis(make_info(), parse_media_url(YT))["profiles"][0]["resolutions"][0]["value"]
+        lowest = analysis_service.build_analysis(make_info(), parse_media_url(YT))["profiles"][0]["resolutions"][0][
+            "value"
+        ]
         self.assertEqual(spec.options.resolution, lowest)
         self.assertIn("non disponible", out)
         _code, spec, *_ = self.captured_spec(YT, "-y", "-q", "max")
-        self.assertEqual(int(spec.options.resolution), max(int(r["value"]) for p in analysis_service.build_analysis(
-            make_info(), parse_media_url(YT))["profiles"][:1] for r in p["resolutions"]))
+        self.assertEqual(
+            int(spec.options.resolution),
+            max(
+                int(r["value"])
+                for p in analysis_service.build_analysis(make_info(), parse_media_url(YT))["profiles"][:1]
+                for r in p["resolutions"]
+            ),
+        )
 
     def test_unavailable_choices_are_refused_with_the_web_wording(self):
         code, spec, _out, err = self.captured_spec(FB, "-y", "--profile", "webm", info=make_facebook_info())
@@ -206,17 +256,22 @@ class CliOptionsTests(CliBase):
         self.assertEqual((spec.platform, o.profile, o.audio_language), ("facebook", "mp4", None))
         self.assertEqual(spec.video_id, "1234567890123456")
         self.assertIn("Langue audio non indiquée par Facebook", out)
-        self.assertIn("Facebook ne précise pas", out)  # note de plateforme, comme sur la page
+        self.assertIn("Facebook ne précise pas", out)  # platform note, as on the page
 
     def test_invalid_and_unsupported_urls_use_the_web_messages(self):
-        for url, text in (("https://vimeo.com/1", "YouTube (youtube.com, youtu.be) et Facebook"),
-                          ("https://www.facebook.com/LaPage", "ne désigne pas une vidéo précise"), ("pasuneurl", "Seules")):
+        for url, text in (
+            ("https://vimeo.com/1", "YouTube (youtube.com, youtu.be) et Facebook"),
+            ("https://www.facebook.com/LaPage", "ne désigne pas une vidéo précise"),
+            ("pasuneurl", "Seules"),
+        ):
             code, _out, err = run_cli(url, "-y")
             self.assertEqual(code, 2, url)
             self.assertIn(text, err)
 
     def test_interactive_questions_offer_the_analysis_choices(self):
-        answers = iter(["", "5", "", "", "1", "Mon film", ""])  # format, résolution, audio, type de sous-titres, langue, nom, confirmer
+        answers = iter(
+            ["", "5", "", "", "1", "Mon film", ""]
+        )  # format, resolution, audio, subtitle type, language, name, confirm
         seen = []
 
         def fake_input(prompt=""):
@@ -227,8 +282,10 @@ class CliOptionsTests(CliBase):
             code, spec, out, err = self.captured_spec(YT)
         self.assertEqual(code, 0, err)
         o = spec.options
-        self.assertEqual((o.profile, o.resolution, o.audio_language, o.manual_subtitles, o.filename),
-                         ("mp4", "720", "fr-FR", ("fr",), "Mon film"))
+        self.assertEqual(
+            (o.profile, o.resolution, o.audio_language, o.manual_subtitles, o.filename),
+            ("mp4", "720", "fr-FR", ("fr",), "Mon film"),
+        )
         self.assertIn("MP4 (H.264 + AAC)", out)
         self.assertIn("720p", out)
         self.assertIn("fr - French (défaut)", out)
@@ -236,8 +293,11 @@ class CliOptionsTests(CliBase):
     def test_interactive_name_is_asked_again_when_taken(self):
         self.dir.mkdir(parents=True)
         (self.dir / "Pris.mp4").write_bytes(b"x")
-        answers = iter(["", "", "", "", "", "Pris", "Libre", ""])  # …, nom refusé puis accepté, confirmer
-        with mock.patch.object(cli, "_is_interactive", return_value=True), mock.patch("builtins.input", lambda p="": next(answers)):
+        answers = iter(["", "", "", "", "", "Pris", "Libre", ""])  # ..., name rejected then accepted, confirm
+        with (
+            mock.patch.object(cli, "_is_interactive", return_value=True),
+            mock.patch("builtins.input", lambda p="": next(answers)),
+        ):
             code, spec, out, err = self.captured_spec(YT)
         self.assertEqual((code, spec.options.filename), (0, "Libre"))
         self.assertIn("existe déjà", out)
@@ -256,13 +316,17 @@ class CliErrorTests(CliBase):
         self.assertNotIn("YouTube", err)
 
     def test_technical_detail_and_retry_hint_are_printed(self):
-        code, _out, err = self.failing(yt_dlp.utils.DownloadError("ERROR: HTTP Error 429: Too Many Requests"), YT, make_info())
+        code, _out, err = self.failing(
+            yt_dlp.utils.DownloadError("ERROR: HTTP Error 429: Too Many Requests"), YT, make_info()
+        )
         self.assertIn("limite temporairement", err)
         self.assertIn("Détails techniques", err)
         self.assertIn("réessayer", err)
 
     def test_app_errors_keep_their_message(self):
-        code, _out, err = self.failing(AppError("conversion_failed", "La conversion a échoué.", 500, True, "ffmpeg: boum"))
+        code, _out, err = self.failing(
+            AppError("conversion_failed", "La conversion a échoué.", 500, True, "ffmpeg: boum")
+        )
         self.assertEqual(code, 1)
         self.assertIn("La conversion a échoué.", err)
         self.assertIn("ffmpeg: boum", err)
@@ -280,7 +344,7 @@ class CliErrorTests(CliBase):
 
 
 class CliCookieTests(CliBase):
-    """La CLI utilise le même cookies.txt (chiffré) et la même sélection que l'interface web."""
+    """The CLI uses the same (encrypted) cookies.txt and the same selection as the web UI."""
 
     def capture_source(self, *argv, info=None, url=FB):
         seen: dict[str, Any] = {}
@@ -295,11 +359,11 @@ class CliCookieTests(CliBase):
         return seen, code, err
 
     def test_cookies_imported_in_the_web_interface_are_used(self):
-        cookie_store.save(COOKIES)  # exactement ce que fait l'import de la page web
+        cookie_store.save(COOKIES)  # exactly what the web page import does
         CookieSettings.objects.update_or_create(pk=1, defaults={"mode": CookieSettings.Mode.FILE})
         seen, _code, _err = self.capture_source()
         self.assertEqual(seen["source"].kind, "imported")
-        self.assertEqual(seen["content"], COOKIES)  # copie déchiffrée, identique au fichier importé
+        self.assertEqual(seen["content"], COOKIES)  # decrypted copy, identical to the imported file
 
     def test_auto_mode_picks_the_imported_file_too(self):
         cookie_store.save(COOKIES)
@@ -329,7 +393,7 @@ class CliCookieTests(CliBase):
         self.assertIn("AUTRE", seen["content"])
         seen, *_ = self.capture_source("--cookies-from-browser", "firefox")
         self.assertEqual((seen["source"].kind, seen["source"].browser_spec), ("cli_browser", "firefox"))
-        # la configuration de l'interface web n'est ni modifiée ni polluée par un échec de la CLI
+        # a CLI failure neither changes nor pollutes the web UI configuration
         self.assertEqual(CookieSettings.load().last_error, {})
 
     def test_missing_cookies_file_is_reported(self):
@@ -347,8 +411,11 @@ class CliCookieTests(CliBase):
     def test_login_hint_names_the_cookie_source_actually_used(self):
         cookie_store.save(COOKIES.replace("facebook.com", "youtube.com").replace("c_user", "SID"))
         CookieSettings.objects.update_or_create(
-            pk=1, defaults={"mode": CookieSettings.Mode.FILE, "imported_summary": {"domains": ["youtube.com"]}})
-        with mock.patch.object(cli, "execute_download", side_effect=yt_dlp.utils.DownloadError("ERROR: You must log in to continue")):
+            pk=1, defaults={"mode": CookieSettings.Mode.FILE, "imported_summary": {"domains": ["youtube.com"]}}
+        )
+        with mock.patch.object(
+            cli, "execute_download", side_effect=yt_dlp.utils.DownloadError("ERROR: You must log in to continue")
+        ):
             code, _out, err = run_cli(FB, "-y", info=make_facebook_info())
         self.assertIn("ne contient aucun cookie Facebook", err)
 
@@ -358,7 +425,16 @@ class CliProgressTests(TestCase):
         out = io.StringIO()
         progress = cli.TerminalProgress(out)
         for percent in (0, 3, 9, 11, 12, 25, 99.9):
-            progress({"phase": "video", "progress": percent, "downloaded_bytes": int(percent * 1e6), "total_bytes": 100e6, "speed": 2e6, "eta": 12})
+            progress(
+                {
+                    "phase": "video",
+                    "progress": percent,
+                    "downloaded_bytes": int(percent * 1e6),
+                    "total_bytes": 100e6,
+                    "speed": 2e6,
+                    "eta": 12,
+                }
+            )
         progress({"phase": "converting", "progress": 0})
         lines = out.getvalue().splitlines()
         self.assertEqual(len(lines), 5)
@@ -387,8 +463,15 @@ class CliProgressAccuracyTests(TestCase):
         return out.getvalue().strip()
 
     def test_estimated_total_is_marked_with_a_tilde(self):
-        line = self.line(phase="audio", progress=40.0, downloaded_bytes=40_000_000, total_bytes=100_000_000,
-                         total_estimated=True, speed=2e6, eta=30)
+        line = self.line(
+            phase="audio",
+            progress=40.0,
+            downloaded_bytes=40_000_000,
+            total_bytes=100_000_000,
+            total_estimated=True,
+            speed=2e6,
+            eta=30,
+        )
         self.assertIn("~ 40.0 %", line)
         self.assertIn("/ ~100,0 Mo", line)
         self.assertIn("reste ~0:30", line)
@@ -400,8 +483,9 @@ class CliProgressAccuracyTests(TestCase):
         self.assertIn("40,0 Mo", line)
 
     def test_merge_phase_has_no_percentage_speed_or_bytes(self):
-        line = self.line(phase="merging", progress=100.0, downloaded_bytes=295_000_000, total_bytes=295_000_000,
-                         speed=None, eta=None)
+        line = self.line(
+            phase="merging", progress=100.0, downloaded_bytes=295_000_000, total_bytes=295_000_000, speed=None, eta=None
+        )
         self.assertIn("Fusion", line)
         self.assertNotIn("%", line)
         self.assertNotIn("Mo", line)
@@ -409,8 +493,11 @@ class CliProgressAccuracyTests(TestCase):
 
 class ManagementCommandTests(CliBase):
     def test_manage_py_ytmovie_runs_the_same_cli(self):
-        with mock.patch.object(analysis_service, "extract_video_info") as extract, \
-                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
+        with (
+            mock.patch.object(analysis_service, "extract_video_info") as extract,
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(io.StringIO()) as err,
+        ):
             with self.assertRaises(SystemExit) as ctx:
                 call_command("ytmovie", "https://vimeo.com/1", "-y")
         self.assertEqual(ctx.exception.code, 2)
@@ -419,7 +506,7 @@ class ManagementCommandTests(CliBase):
 
 
 class CliPrerequisiteTests(CliBase):
-    """Prérequis et erreurs communs à tous les points d'entrée (lanceur et manage.py ytmovie)."""
+    """Prerequisites and errors common to all entry points (launcher and manage.py ytmovie)."""
 
     def test_invalid_configuration_is_reported_like_check_would(self):
         problem = checks.Error("Deux sources de cookies.", hint="Gardez-en une.", id="downloader.E001")
@@ -435,7 +522,7 @@ class CliPrerequisiteTests(CliBase):
         warning = checks.Warning("Pas de moteur JavaScript.", id="downloader.W002")
         with mock.patch.object(cli, "check_ytmovie", return_value=[warning]):
             code, _out, err = run_cli("https://vimeo.com/1", "-y")
-        self.assertEqual(code, 2)  # elle va jusqu'à l'adresse refusée : l'avertissement n'a rien bloqué
+        self.assertEqual(code, 2)  # it reaches the rejected address: the warning blocked nothing
         self.assertNotIn("Configuration invalide", err)
 
     def test_missing_ffmpeg_is_explained_on_stderr(self):
@@ -466,8 +553,11 @@ class CliPrerequisiteTests(CliBase):
     def test_database_is_created_when_migrations_are_pending(self):
         executor = mock.Mock()
         executor.migration_plan.return_value = [("downloader.0001", False)]
-        with mock.patch.object(cli, "MigrationExecutor", return_value=executor), \
-                mock.patch.object(cli, "call_command") as migrate, redirect_stdout(io.StringIO()) as out:
+        with (
+            mock.patch.object(cli, "MigrationExecutor", return_value=executor),
+            mock.patch.object(cli, "call_command") as migrate,
+            redirect_stdout(io.StringIO()) as out,
+        ):
             cli.ensure_database()
         migrate.assert_called_once_with("migrate", interactive=False, verbosity=0)
         self.assertIn("Initialisation de la base de données", out.getvalue())
@@ -475,15 +565,18 @@ class CliPrerequisiteTests(CliBase):
     def test_database_is_left_alone_when_up_to_date(self):
         executor = mock.Mock()
         executor.migration_plan.return_value = []
-        with mock.patch.object(cli, "MigrationExecutor", return_value=executor), \
-                mock.patch.object(cli, "call_command") as migrate, redirect_stdout(io.StringIO()) as out:
+        with (
+            mock.patch.object(cli, "MigrationExecutor", return_value=executor),
+            mock.patch.object(cli, "call_command") as migrate,
+            redirect_stdout(io.StringIO()) as out,
+        ):
             cli.ensure_database()
         migrate.assert_not_called()
         self.assertEqual(out.getvalue(), "")
 
 
 class EntryPointParityTests(TestCase):
-    """`manage.py ytmovie` et le lanceur exposent les mêmes options, décrites de la même façon."""
+    """`manage.py ytmovie` and the launcher expose the same options, described the same way."""
 
     def django_parser(self):
         return Command().create_parser("manage.py", "ytmovie")
@@ -491,7 +584,16 @@ class EntryPointParityTests(TestCase):
     @staticmethod
     def signature(parser):
         return sorted(
-            (tuple(a.option_strings), a.dest, a.help, tuple(a.choices or ()), a.metavar, repr(a.default), a.nargs, a.required)
+            (
+                tuple(a.option_strings),
+                a.dest,
+                a.help,
+                tuple(a.choices or ()),
+                a.metavar,
+                repr(a.default),
+                a.nargs,
+                a.required,
+            )
             for a in parser._actions
             if a.dest in cli.ARGUMENT_NAMES
         )

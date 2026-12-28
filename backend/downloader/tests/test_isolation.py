@@ -1,4 +1,4 @@
-"""Isolation entre comptes : chacun ne voit, ne modifie et ne supprime que ses propres données."""
+"""Isolation between accounts: each one sees, changes and deletes only its own data."""
 
 import json
 import uuid
@@ -19,7 +19,7 @@ A, B = "aaaaaaaaaaa", "bbbbbbbbbbb"
 
 
 class TwoUsersCase(WaitlistTestCase):
-    """Alice (`self.client`) et Bob (`self.bob_client`), sur le même serveur."""
+    """Alice (`self.client`) and Bob (`self.bob_client`), on the same server."""
 
     def setUp(self):
         super().setUp()
@@ -156,7 +156,7 @@ class WaitlistIsolationTests(TwoUsersCase):
         post(self.client, "/api/waitlist/start-all/")
         post(self.bob_client, "/api/waitlist/start-all/")
         self.assertTrue(waitlist.dispatch_next())
-        self.assertTrue(waitlist.dispatch_next())  # deux places : un téléchargement chacun, pas deux pour Alice
+        self.assertTrue(waitlist.dispatch_next())  # two slots: one download each, not two for Alice
         self.assertEqual(sorted(DownloadJob.objects.values_list("owner_id", flat=True)), sorted([self.user.pk, self.bob.pk]))
 
     def test_the_same_video_in_two_lists_is_independent(self):
@@ -164,7 +164,7 @@ class WaitlistIsolationTests(TwoUsersCase):
         b = self.add_as(self.bob_client, A)
         self.assertNotEqual(a["id"], b["id"])
         self.assertEqual(WaitingItem.objects.filter(video_id=A).count(), 2)
-        # même titre proposé aux deux : chacun a son dossier, aucun nom n'est « déjà pris » par l'autre
+        # same title suggested to both: each has a folder, no name is "already taken" by the other
         self.assertEqual(a["options"]["filename"], b["options"]["filename"])
 
     def test_the_limit_of_items_is_per_account(self):
@@ -210,12 +210,12 @@ class AnalysisAndDownloadIsolationTests(TwoUsersCase):
     @override_settings(YTMOVIE_MAX_CONCURRENT_DOWNLOADS=6)
     def test_each_account_downloads_into_its_own_folder_so_names_never_collide(self):
         alice = self.start_download(self.client, A, filename="Même nom")
-        bob = self.start_download(self.bob_client, A, filename="Même nom")  # pas de conflit « fichier déjà présent »
+        bob = self.start_download(self.bob_client, A, filename="Même nom")  # no "file already exists" conflict
         self.assertEqual(alice["filename"]["stem"], bob["filename"]["stem"])
         self.udir.mkdir(exist_ok=True)
         (self.dir / files.user_dir_name(self.user.pk)).mkdir(exist_ok=True)
         (self.dir / files.user_dir_name(self.user.pk) / "Pris.mp4").write_bytes(b"x")
-        # le fichier d'Alice ne bloque ni ne révèle rien à Bob
+        # Alice's file neither blocks nor reveals anything to Bob
         self.assertEqual(naming.existing_files("Pris", self.bob.pk), [])
         self.assertEqual(naming.existing_files("Pris", self.user.pk), ["Pris.mp4"])
         refused = post(self.client, "/api/downloads/", {"analysis_id": post(self.client, "/api/analyze/", {"url": watch("ccccccccccc")}).json()["analysis_id"],
@@ -257,7 +257,7 @@ class FileIsolationTests(TwoUsersCase):
 
     def test_a_job_can_never_point_into_another_accounts_folder(self):
         bob_job = self.make_finished_job(self.bob, "bob.mp4")
-        # une tâche d'Alice (base corrompue ou bug) dont le chemin vise le dossier de Bob
+        # a job of Alice (corrupted database or bug) whose path targets Bob's folder
         evil = DownloadJob.objects.create(
             owner=self.user, video_id=A, url=watch(A), status="done", options={},
             files=[{"name": bob_job.files[0]["name"], "size": 10, "kind": "video"}],
@@ -278,7 +278,7 @@ class PersistenceTests(TwoUsersCase):
     def test_lists_survive_logout_and_login(self):
         self.user.set_password("un-mot-de-passe-solide-42")
         self.user.save()
-        self.client.force_login(self.user)  # (changer le mot de passe ferme les sessions ouvertes)
+        self.client.force_login(self.user)  # (changing the password closes open sessions)
         a = self.add_as(self.client, A)["id"]
         job = self.start_download(self.client, "ccccccccccc")
         self.assertEqual(self.client.post("/api/auth/logout/").status_code, 200)
@@ -298,7 +298,7 @@ class PersistenceTests(TwoUsersCase):
 
 
 class UpgradeTests(TwoUsersCase):
-    """Données créées avant l'authentification (propriétaire vide)."""
+    """Data created before authentication (empty owner)."""
 
     def make_orphans(self):
         item = WaitingItem.objects.create(

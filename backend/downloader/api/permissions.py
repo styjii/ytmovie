@@ -1,5 +1,6 @@
-"""Permissions de l'API. La propriété des objets est assurée par le filtrage `owner=request.user`
-(un objet d'un autre compte est « introuvable », jamais « interdit »)."""
+"""API permissions. Object ownership is enforced by filtering on `owner=request.user`
+(another account's object is "not found", never "forbidden").
+"""
 
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ COOKIES_PERMISSION = "downloader.manage_cookies"
 
 
 def is_cookie_admin(user) -> bool:
-    if not isinstance(user, AbstractUser):  # anonyme
+    if not isinstance(user, AbstractUser):  # anonymous
         return False
     return bool(user.is_authenticated and user.is_staff and user.has_perm(COOKIES_PERMISSION))
 
@@ -36,20 +37,28 @@ def require_secure_transport(request) -> None:
 
 
 class IsCookieAdmin(BasePermission):
-    """Compte « staff » avec la permission `manage_cookies`."""
+    """Staff account with the `manage_cookies` permission."""
 
     def has_permission(self, request, view) -> bool:
         if not request.user.is_authenticated:
-            raise ApiException(AppError(
-                "auth_required", "Connexion requise : connectez-vous avec un compte administrateur, puis revenez ici.", 401))
+            raise ApiException(
+                AppError(
+                    "auth_required",
+                    "Connexion requise : connectez-vous avec un compte administrateur, puis revenez ici.",
+                    401,
+                )
+            )
         if not is_cookie_admin(request.user):
-            raise ApiException(AppError(
-                "forbidden", "Ce compte n'a pas le droit de gérer les cookies (permission « manage_cookies »).", 403))
+            raise ApiException(
+                AppError(
+                    "forbidden", "Ce compte n'a pas le droit de gérer les cookies (permission « manage_cookies »).", 403
+                )
+            )
         return True
 
 
 class SecureTransport(BasePermission):
-    """Pour les opérations qui transportent des secrets : HTTPS ou accès local."""
+    """For operations that carry secrets: HTTPS or local access."""
 
     def has_permission(self, request, view) -> bool:
         try:

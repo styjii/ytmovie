@@ -1,20 +1,26 @@
 import { useCallback, useState } from "react";
 import { errorMessage } from "../utils/errors";
 
-/** Action asynchrone déclenchée par l'interface ; son résultat est ignoré. */
+/** Asynchronous action triggered by the UI; its result is ignored. */
 export type Action = () => Promise<unknown>;
 
-/** Exécute une action en suivant son état et son erreur. */
+/** Run an action while tracking its state and error. */
 export function useAction() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const run = useCallback(async (action: Action) => {
     setBusy(true);
     setError("");
-    try { await action(); return true; }
-    catch (e) { setError(errorMessage(e)); return false; }
-    finally { setBusy(false); }
+    try {
+      await action();
+      return true;
+    } catch (e) {
+      setError(errorMessage(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
   }, []);
-  
+
   return { busy, error, run };
 }

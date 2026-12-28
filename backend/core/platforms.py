@@ -1,9 +1,8 @@
-"""Plateformes prises en charge (YouTube, Facebook) : la seule liste du projet.
+"""Supported platforms (YouTube, Facebook): the only list of the project.
 
-Ce module ne dépend ni de Django ni de yt-dlp : la CLI (`ytmovie.py`), la validation
-des URL, l'analyse, les messages d'erreur, la gestion des cookies, le filtrage des miniatures
-et l'interface web s'appuient tous dessus. Pour ajouter un site que yt-dlp sait lire,
-on ajoute une entrée à `PLATFORMS` (et son analyseur d'URL dans `downloader/validators.py`).
+No dependency on Django or yt-dlp: the CLI, URL validation, analysis, error messages, cookie
+management, thumbnail filtering and web UI all rely on it. To add a site yt-dlp can read, add an
+entry to `PLATFORMS` (and its URL parser in `downloader/validators.py`).
 """
 
 from __future__ import annotations
@@ -16,28 +15,27 @@ from urllib.parse import urlsplit
 class Platform:
     key: str
     label: str
-    # Hôtes acceptés tels quels dans une URL collée par l'utilisateur (comparaison exacte).
+    # Hosts accepted as is in a URL pasted by the user (exact match).
     hosts: frozenset[str]
-    # Famille de domaines du site : sert seulement à reconnaître « c'est bien une adresse de
-    # cette plateforme, mais d'un type qu'on ne sait pas traiter » pour donner un message précis.
+    # Domain family of the site: only used to recognise "an address of this platform, but of a
+    # type we cannot handle", to give a precise message.
     domains: tuple[str, ...]
-    # Domaines dont on conserve les cookies, et noms des cookies qui prouvent une session ouverte.
+    # Domains whose cookies are kept, and names of the cookies proving an open session.
     cookie_domains: tuple[str, ...]
     login_cookies: frozenset[str]
-    # Domaines autorisés pour les miniatures (analyse + Content Security Policy).
+    # Domains allowed for thumbnails.
     thumbnail_domains: tuple[str, ...]
-    # Options yt-dlp propres à la plateforme.
-    pacing_args: tuple[str, ...]  # pauses entre requêtes (limites de débit du site)
-    analysis_args: tuple[str, ...]  # ajoutées à l'analyse (extract_info sans téléchargement)
-    # Facebook annonce parfois des fichiers « tout-en-un » sans codec : on les propose quand même.
+    # Platform-specific yt-dlp options.
+    pacing_args: tuple[str, ...]  # pauses between requests (site rate limits)
+    analysis_args: tuple[str, ...]  # added to the analysis (extract_info without download)
+    # Facebook sometimes announces "all-in-one" files without codec: offer them anyway.
     muxed_without_codec: bool
-    # Profil MP4 (H.264 + AAC) toujours proposé, et fichier vérifié puis converti après le
-    # téléchargement si nécessaire. YouTube fournit nativement H.264/AAC : inutile (et sans risque
-    # de régression) de le vérifier ; passer à True pour l'activer aussi.
+    # MP4 (H.264 + AAC) profile always offered, and file checked then converted after download if
+    # needed. YouTube provides H.264/AAC natively, so it is not checked; set True to enable it.
     ensure_mp4: bool
     example_url: str
-    site: str  # nom de domaine à citer à l'utilisateur (cookies à exporter sur ce site)
-    display_hosts: tuple[str, ...]  # adresses citées dans les messages (« youtube.com, youtu.be »)
+    site: str  # domain name to quote to the user (cookies to export from this site)
+    display_hosts: tuple[str, ...]  # addresses quoted in messages ("youtube.com, youtu.be")
 
 
 YOUTUBE = Platform(
@@ -59,12 +57,20 @@ YOUTUBE = Platform(
     cookie_domains=("youtube.com", "youtube-nocookie.com", "google.com", "googlevideo.com"),
     login_cookies=frozenset(
         {
-            "SID", "HSID", "SSID", "APISID", "SAPISID", "LOGIN_INFO",
-            "__Secure-1PSID", "__Secure-3PSID", "__Secure-1PAPISID", "__Secure-3PAPISID",
+            "SID",
+            "HSID",
+            "SSID",
+            "APISID",
+            "SAPISID",
+            "LOGIN_INFO",
+            "__Secure-1PSID",
+            "__Secure-3PSID",
+            "__Secure-1PAPISID",
+            "__Secure-3PAPISID",
         }
     ),
     thumbnail_domains=("ytimg.com", "ggpht.com"),
-    # Valeurs historiques de la CLI : ne pas les modifier sans raison.
+    # Historical CLI values: do not change without reason.
     pacing_args=("--sleep-requests", "2", "--sleep-subtitles", "5"),
     analysis_args=(),
     muxed_without_codec=False,
@@ -92,12 +98,12 @@ FACEBOOK = Platform(
     ),
     domains=("facebook.com", "fb.watch", "fb.com", "fb.me"),
     cookie_domains=("facebook.com",),
-    # Les mêmes deux cookies que ceux dont yt-dlp vérifie la présence (session connectée).
+    # The same two cookies whose presence yt-dlp checks (signed-in session).
     login_cookies=frozenset({"c_user", "xs"}),
     thumbnail_domains=("fbcdn.net", "fbsbx.com"),
     pacing_args=("--sleep-requests", "1"),
-    # Une publication avec plusieurs vidéos est une « playlist » pour yt-dlp : on ne résout pas
-    # chaque entrée (lent), il suffit de la reconnaître pour demander le lien d'une seule vidéo.
+    # A post with several videos is a "playlist" for yt-dlp: entries are not resolved (slow),
+    # recognising it is enough to ask for the link of a single video.
     analysis_args=("--flat-playlist",),
     muxed_without_codec=True,
     ensure_mp4=True,
@@ -111,17 +117,17 @@ DEFAULT = YOUTUBE.key
 
 
 def get(key: str | None) -> Platform:
-    """Plateforme d'une clé ; YouTube (comportement historique) si la clé est vide ou inconnue."""
+    """Platform of a key; YouTube (historical behaviour) if the key is empty or unknown."""
     return PLATFORMS.get(key or DEFAULT, YOUTUBE)
 
 
 def names() -> str:
-    """« YouTube ou Facebook » : pour les messages destinés à l'utilisateur."""
+    """ "YouTube ou Facebook": for user-facing messages."""
     return " ou ".join(p.label for p in PLATFORMS.values())
 
 
 def accepted_text() -> str:
-    """« YouTube (youtube.com, youtu.be) et Facebook (facebook.com, fb.watch) »."""
+    """ "YouTube (youtube.com, youtu.be) et Facebook (facebook.com, fb.watch)"."""
     return " et ".join(f"{p.label} ({', '.join(p.display_hosts)})" for p in PLATFORMS.values())
 
 
@@ -130,7 +136,7 @@ def _matches(host: str, domain: str) -> bool:
 
 
 def hostname(value: str) -> str:
-    """Nom d'hôte en minuscules d'une URL collée (le schéma peut manquer) ; vide si illisible."""
+    """Lowercase host name of a pasted URL (the scheme may be missing); empty if unreadable."""
     value = (value or "").strip()
     if "://" not in value:
         value = "https://" + value
@@ -141,19 +147,19 @@ def hostname(value: str) -> str:
 
 
 def by_host(host: str) -> Platform | None:
-    """Plateforme dont `host` est un des hôtes acceptés (comparaison exacte)."""
+    """Platform for which `host` is an accepted host (exact match)."""
     host = host.lower().rstrip(".")
     return next((p for p in PLATFORMS.values() if host in p.hosts), None)
 
 
 def family_of(host: str) -> Platform | None:
-    """Plateforme à laquelle appartient ce domaine, même pour une adresse qu'on ne traite pas."""
+    """Platform owning this domain, even for an address that is not handled."""
     host = host.lower().rstrip(".")
     return next((p for p in PLATFORMS.values() if any(_matches(host, d) for d in p.domains)), None)
 
 
 def detect(url: str) -> Platform | None:
-    """Plateforme d'une URL d'après son hôte, ou None si elle n'est pas prise en charge."""
+    """Platform of a URL from its host, or None if unsupported."""
     return by_host(hostname(url))
 
 
@@ -165,15 +171,13 @@ def login_cookie_names() -> frozenset[str]:
     return frozenset(n for p in PLATFORMS.values() for n in p.login_cookies)
 
 
-
 def covers_domains(platform: Platform, domains: list[str] | tuple[str, ...]) -> bool:
-    """Vrai si l'un de ces domaines de cookies appartient à la plateforme."""
+    """True if one of these cookie domains belongs to the platform."""
     return any(_matches(d.lstrip(".").lower(), c) for d in domains for c in platform.cookie_domains)
 
 
 def public_list() -> list[dict[str, object]]:
-    """Description sans donnée sensible, transmise à l'interface (détection au fil de la saisie)."""
+    """Description without sensitive data, sent to the web UI (detection while typing)."""
     return [
-        {"key": p.key, "label": p.label, "hosts": sorted(p.hosts), "example": p.example_url}
-        for p in PLATFORMS.values()
+        {"key": p.key, "label": p.label, "hosts": sorted(p.hosts), "example": p.example_url} for p in PLATFORMS.values()
     ]

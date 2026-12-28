@@ -22,9 +22,15 @@ urlpatterns = [
     path("api/waitlist/reorder/", waitlist_views.WaitlistReorderView.as_view(), name="waitlist-reorder"),
     path("api/waitlist/start-all/", waitlist_views.WaitlistStartAllView.as_view(), name="waitlist-start-all"),
     path("api/waitlist/stop/", waitlist_views.WaitlistStopView.as_view(), name="waitlist-stop"),
-    path("api/waitlist/clear-finished/", waitlist_views.WaitlistClearFinishedView.as_view(), name="waitlist-clear-finished"),
+    path(
+        "api/waitlist/clear-finished/",
+        waitlist_views.WaitlistClearFinishedView.as_view(),
+        name="waitlist-clear-finished",
+    ),
     path("api/waitlist/<uuid:item_id>/", waitlist_views.WaitlistItemView.as_view(), name="waitlist-item"),
-    path("api/waitlist/<uuid:item_id>/start/", waitlist_views.WaitlistItemStartView.as_view(), name="waitlist-item-start"),
+    path(
+        "api/waitlist/<uuid:item_id>/start/", waitlist_views.WaitlistItemStartView.as_view(), name="waitlist-item-start"
+    ),
     path("api/downloads/", views.DownloadListView.as_view(), name="downloads"),
     path("api/downloads/<uuid:job_id>/", views.DownloadDetailView.as_view(), name="download-detail"),
     path("api/downloads/<uuid:job_id>/edit/", views.DownloadEditView.as_view(), name="download-edit"),

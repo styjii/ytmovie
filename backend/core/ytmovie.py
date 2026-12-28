@@ -1,27 +1,26 @@
 #!/usr/bin/env python3
-"""Téléchargeur YouTube et Facebook multiplateforme : Windows, Linux et Xubuntu.
+"""Cross-platform YouTube and Facebook downloader: Windows, Linux and Xubuntu.
 
-Lanceur de la CLI : il utilise l'environnement virtuel du projet (`.venv` à la RACINE, celui de
-`python manage.py`), le crée et y installe `requirements.txt` si besoin, charge l'application Django
-puis passe la main à `downloader/cli.py`. La CLI a ainsi les mêmes dépendances, la même configuration
-(.env), les mêmes services et les mêmes cookies que l'interface web et que `python manage.py ytmovie`,
-qui exécute le même code (`downloader.cli.run`). FFmpeg doit être installé séparément (PATH).
+CLI launcher: it uses the project virtual environment (`.venv` at the ROOT, the one of
+`python manage.py`), creates it and installs `requirements.txt` if needed, loads the Django
+application then hands over to `downloader/cli.py`. The CLI thus has the same dependencies,
+configuration (.env), services and cookies as the web UI. FFmpeg must be installed separately (PATH).
 
-Organisation de `core/` :
+Layout of `core/`:
 
-    errors.py       YTMovieError, FilenameError
-    platforms.py    Platform (YouTube, Facebook) et fonctions de détection
-    formats.py      Profile (abstraite) et ses spécialisations, langues, sous-titres
-    filenames.py    règles de nommage, DestinationDirectory
-    command.py      options communes yt-dlp, DownloadCommand
-    tools.py        FFmpeg et moteur JavaScript
-    mediacheck.py   vérification et conversion MP4 (H.264 + AAC)
-    hardware.py     cœurs et mémoire, réglages de performance
-    console.py      questions dans le terminal
-    environment.py  .venv, dépendances, démarrage de Django
-    ytmovie.py      ce fichier : point d'entrée (lanceur)
+errors.py       YTMovieError, FilenameError
+platforms.py    Platform (YouTube, Facebook) and detection functions
+formats.py      Profile (abstract) and its specialisations, languages, subtitles
+filenames.py    naming rules, DestinationDirectory
+command.py      common yt-dlp options, DownloadCommand
+tools.py        FFmpeg and JavaScript runtime
+mediacheck.py   MP4 (H.264 + AAC) check and conversion
+hardware.py     cores and memory, performance settings
+console.py      terminal questions
+environment.py  .venv, dependencies, Django start-up
+ytmovie.py      this file: entry point (launcher)
 
-Usage : voir USAGE ci-dessous, ou `python3 ytmovie.py --help` une fois l'environnement prêt.
+Usage: see USAGE below, or `python3 ytmovie.py --help` once the environment is ready.
 """
 
 from __future__ import annotations
@@ -29,7 +28,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-if not __package__:  # lancé comme script (python core/ytmovie.py) : seul le dossier core/ est dans sys.path
+if not __package__:  # run as a script (python core/ytmovie.py): only core/ is in sys.path
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.environment import (
@@ -43,8 +42,8 @@ from core.environment import (
 from core.errors import YTMovieError
 
 EXIT_ERROR, EXIT_INTERRUPTED = 1, 130
-# Affiché quand l'aide est demandée alors que l'environnement n'est pas encore installé : on ne
-# crée pas 200 Mo de dépendances pour afficher de l'aide.
+# Shown when help is requested before the environment is installed: do not create
+# 200 MB of dependencies to display help.
 USAGE = """\
 Usage :
   ytmovie [URL] [-o DOSSIER] [-n NOM] [--profile mp4|webm|mkv|auto] [-q HAUTEUR]
@@ -64,9 +63,9 @@ LAUNCHER_EPILOG = (
 
 
 def run_cli(argv: list[str]) -> int:
-    """Prépare l'environnement puis lance la CLI. Renvoie le code de sortie."""
+    """Prepare the environment, then run the CLI. Return the exit code."""
     check_python_version()
-    from core.tools import require_ffmpeg  # après le contrôle de version : ce module demande Python 3.12
+    from core.tools import require_ffmpeg  # after the version check: this module requires Python 3.12
 
     if argv == ["--update"]:
         update_dependencies()
@@ -79,7 +78,7 @@ def run_cli(argv: list[str]) -> int:
         print(USAGE)
         return 0
     if not help_requested:
-        require_ffmpeg()  # avant d'installer quoi que ce soit : inutile de préparer .venv sans FFmpeg
+        require_ffmpeg()  # before installing anything: no point preparing .venv without FFmpeg
     ensure_environment(Path(__file__))
     bootstrap_django()
     from downloader import cli
@@ -91,7 +90,7 @@ def main(argv: list[str] | None = None) -> None:
     try:
         code = run_cli(sys.argv[1:] if argv is None else argv)
     except YTMovieError as exc:
-        print(f"\nErreur : {exc}", file=sys.stderr)  # même présentation que downloader.cli
+        print(f"\nErreur : {exc}", file=sys.stderr)  # same presentation as downloader.cli
         code = EXIT_ERROR
     raise SystemExit(code)
 

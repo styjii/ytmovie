@@ -1,9 +1,9 @@
-"""API et page de gestion des cookies YouTube.
+"""YouTube cookie management API.
 
-Protection : toutes les routes (sauf l'import par jeton) exigent un compte « staff » de
-l'administration Django avec la permission `manage_cookies`, et la protection CSRF de Django.
-Les opérations qui transportent des cookies exigent aussi HTTPS ou un accès depuis le serveur lui-même
-(sauf YTMOVIE_ALLOW_INSECURE_COOKIES). Aucune réponse ne contient de valeur de cookie.
+Every route (except the token import) requires a Django admin "staff" account with the
+`manage_cookies` permission, plus Django CSRF protection. Operations that carry cookies also require
+HTTPS or access from the server itself (unless YTMOVIE_ALLOW_INSECURE_COOKIES). No response ever
+contains a cookie value.
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ class CookieAdminView(BaseAPIView):
 
 
 class CookieUploadMixin(BaseAPIView):
-    """Contenu envoyé : fichier multipart (champ « file ») ou JSON {"cookies": "..."}."""
+    """Return the content sent: multipart file (field "file") or JSON {"cookies": "..."}."""
 
     parser_classes = [LimitedJSONParser, MultiPartParser]
 
@@ -66,7 +66,7 @@ class CookieUploadMixin(BaseAPIView):
 
     def cookie_bytes(self) -> bytes:
         if self.request._request.content_type == "multipart/form-data":
-            self.body()  # contrôle la taille
+            self.body()  # checks the size
             upload = self.request.FILES.get("file")
             if upload is None:
                 raise AppError("no_file", "Aucun fichier reçu.", 400)
@@ -74,7 +74,7 @@ class CookieUploadMixin(BaseAPIView):
         return self.validated(CookieContentSerializer)["cookies"].encode("utf-8")
 
 
-# ----------------------------------------------------------------------------- API (administrateur)
+# ----------------------------------------------------------------------------- API (administrator)
 class CookieOverviewView(CookieAdminView):
     def get(self, request):
         data = cookies.overview()
@@ -85,11 +85,15 @@ class CookieOverviewView(CookieAdminView):
 class BrowsersView(CookieAdminView):
     def get(self, request):
         found = browsers.detect(refresh=request.query_params.get("refresh") == "1")
-        return Response({
-            "environment": browsers.environment(),
-            "browsers": [b.public() for b in found if b.installed or b.error],
-            "supported": [{"key": k, "label": browsers.LABELS.get(k, k.title())} for k in browsers.supported_browsers()],
-        })
+        return Response(
+            {
+                "environment": browsers.environment(),
+                "browsers": [b.public() for b in found if b.installed or b.error],
+                "supported": [
+                    {"key": k, "label": browsers.LABELS.get(k, k.title())} for k in browsers.supported_browsers()
+                ],
+            }
+        )
 
 
 class CookieConfigView(CookieAdminView):
@@ -101,7 +105,7 @@ class CookieConfigView(CookieAdminView):
 
 class CookieImportView(CookieUploadMixin, CookieAdminView):
     def post(self, request):
-        require_secure_transport(request)  # l'envoi seulement : la suppression reste possible en HTTP
+        require_secure_transport(request)  # sending only: deletion stays possible over HTTP
         summary = cookies.import_cookies(self.cookie_bytes(), via=f"interface ({request.user.get_username()})")
         return Response({"summary": summary, "overview": cookies.overview()}, status=201)
 
@@ -119,7 +123,7 @@ class TokenCreateView(CookieAdminView):
 
     def post(self, request):
         token, row = cookies.create_token(self.validated(TokenCreateSerializer)["label"])
-        # Le jeton n'est montré qu'ici, une seule fois : seule son empreinte est conservée.
+        # The token is shown only here, once: only its hash is stored.
         return Response({"token": token, "id": str(row.id), "expires_at": row.expires_at.isoformat()}, status=201)
 
 
@@ -129,11 +133,11 @@ class TokenRevokeView(CookieAdminView):
         return Response({"revoked": True})
 
 
-# ----------------------------------------------------------------------------- import par jeton
+# ----------------------------------------------------------------------------- token import
 class AgentImportView(CookieUploadMixin):
     authentication_classes = [AgentTokenAuthentication]
     permission_classes = [HasAgentToken]
-    csrf_protected = False  # authentifié par l'en-tête Authorization, jamais par un cookie de session
+    csrf_protected = False  # authenticated by the Authorization header, never by a session cookie
 
     def post(self, request):
         summary = cookies.import_cookies(self.cookie_bytes(), via=f"extension ou agent « {request.auth.label} »")

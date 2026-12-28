@@ -3,7 +3,7 @@ import { api } from "./http";
 
 export const analyze = (url: string) => api<IdentifiedAnalysis>("analyze/", "POST", { url });
 export const start = (body: DownloadRequest) => api("downloads/", "POST", body);
-/** Seule la relance accepte un corps (nom de fichier corrigé). */
+/** Only retry accepts a body (corrected file name). */
 export type ActRequest = [what: "cancel"] | [what: "retry", body: { filename: string | null }];
 export const act = (id: string, ...[what, body]: ActRequest) => api(`downloads/${id}/${what}/`, "POST", body);
 export const editData = (id: string) => api<JobEditData>(`downloads/${id}/edit/`);

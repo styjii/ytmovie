@@ -12,9 +12,9 @@ export default function Settings() {
   const [status, setStatus] = useState<ServerStatus>();
   const [theme, setTheme] = useState("");
   const { error, run } = useAction();
-  
-  useEffect(() => { 
-    setTheme(localStorage.getItem("theme") ?? ""); 
+
+  useEffect(() => {
+    setTheme(localStorage.getItem("theme") ?? "");
     run(async () => setStatus(await settingsService.status()));
   }, []);
 
@@ -22,11 +22,12 @@ export default function Settings() {
     setTheme(value);
     saveTheme(value);
   };
-  
+
   return (
     <>
       <section className="card bg-base-100 card-body">
-        <label className="fieldset">Thème
+        <label className="fieldset">
+          Thème
           <select className="select w-full" value={theme} onChange={(e) => choose(e.target.value)}>
             <option value="">Système</option>
             <option value="light">Clair</option>
@@ -39,16 +40,24 @@ export default function Settings() {
       <section className="card bg-base-100 card-body">
         <h2 className="card-title">Serveur</h2>
         <Alert text={error} />
-        
-        {status && <ul className="text-sm break-all">
-          <li>FFmpeg : {status.ffmpeg ? "disponible" : "introuvable"}</li>
-          <li>Moteur JavaScript : {status.js_runtime ?? "introuvable"}</li>
-          <li>Dossier : {status.download_dir} {!status.download_dir_writable && "(non inscriptible)"}</li>
-          <li>Téléchargements simultanés : {status.max_concurrent_downloads} (réglable dans .env)</li>
-        </ul>}
+
+        {status && (
+          <ul className="text-sm break-all">
+            <li>FFmpeg : {status.ffmpeg ? "disponible" : "introuvable"}</li>
+            <li>Moteur JavaScript : {status.js_runtime ?? "introuvable"}</li>
+            <li>
+              Dossier : {status.download_dir} {!status.download_dir_writable && "(non inscriptible)"}
+            </li>
+            <li>Téléchargements simultanés : {status.max_concurrent_downloads} (réglable dans .env)</li>
+          </ul>
+        )}
       </section>
 
-      {user.cookie_admin ? <Cookies /> : <Alert kind="alert-info" text="La gestion des cookies est réservée à un administrateur autorisé." />}
+      {user.cookie_admin ? (
+        <Cookies />
+      ) : (
+        <Alert kind="alert-info" text="La gestion des cookies est réservée à un administrateur autorisé." />
+      )}
     </>
   );
 }

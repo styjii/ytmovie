@@ -1,4 +1,4 @@
-"""Liste d'attente : API, ordre, lancement individuel et groupé, persistance."""
+"""Waiting list: API, order, single and grouped start, persistence."""
 
 import json
 import tempfile
@@ -21,8 +21,13 @@ from downloader.services.options import DownloadOptions
 from .fixtures import make_info
 from .helpers import PAYLOAD, LocalMediaServer, login, start_patches
 
-STATUS_OK = {"ffmpeg": True, "js_runtime": "node", "download_dir": "/tmp/x", "download_dir_writable": True,
-             "max_concurrent_downloads": 2}
+STATUS_OK = {
+    "ffmpeg": True,
+    "js_runtime": "node",
+    "download_dir": "/tmp/x",
+    "download_dir_writable": True,
+    "max_concurrent_downloads": 2,
+}
 STATUS_NO_FFMPEG = {**STATUS_OK, "ffmpeg": False}
 
 
@@ -43,7 +48,7 @@ def post(client, path, payload=None):
 
 
 class WaitlistTestCase(TestCase):
-    """Aucun fil réel : le répartiteur est piloté à la main avec `waitlist.dispatch_next()`."""
+    """No real thread: the dispatcher is driven by hand with `waitlist.dispatch_next()`."""
 
     def setUp(self):
         self.client = Client()
@@ -58,7 +63,8 @@ class WaitlistTestCase(TestCase):
             mock.patch.object(waitlist, "system_status", return_value=STATUS_OK),
             mock.patch.object(waitlist, "_ensure_dispatcher"),
             mock.patch.object(
-                runner, "_launch",
+                runner,
+                "_launch",
                 side_effect=lambda job: runner._active.__setitem__(str(job.id), threading.Event()),
             ),
         )
@@ -68,7 +74,7 @@ class WaitlistTestCase(TestCase):
     # -- aides ---------------------------------------------------------------
     @property
     def udir(self) -> Path:
-        """Dossier de téléchargement du compte de test (un sous-dossier par compte)."""
+        """Download folder of the test account (one subfolder per account)."""
         path = self.dir / files.user_dir_name(self.user.pk)
         path.mkdir(exist_ok=True)
         return path
@@ -87,13 +93,13 @@ class WaitlistTestCase(TestCase):
         return [i["id"] for i in self.listing()["items"]]
 
     def again(self) -> Client:
-        """Nouveau navigateur du même compte (après un redémarrage du serveur, par exemple)."""
+        """New browser of the same account (after a server restart, for example)."""
         client = Client()
         client.force_login(self.user)
         return client
 
     def finish(self, item_id: str, status: str = "done") -> DownloadJob:
-        """Termine la tâche d'un élément comme le ferait le fil de téléchargement."""
+        """Finish the job of an item as the download thread would."""
         job = WaitingItem.objects.get(pk=item_id).job
         assert job is not None, "l'élément n'a pas été lancé"
         runner._active.pop(str(job.id), None)
@@ -111,7 +117,7 @@ class AddTests(WaitlistTestCase):
         options = item["options"]
         self.assertEqual(options["format"], "MP4 (H.264 + AAC)")
         self.assertEqual(options["resolution"], "480p")
-        self.assertEqual(options["audio"], "fr-FR")  # le français est prioritaire, comme à l'accueil
+        self.assertEqual(options["audio"], "fr-FR")  # French has priority, as on the home page
         self.assertEqual(options["manual_subtitles"], ["fr"])
         self.assertEqual(options["filename"], "Vidéo dQw4w9WgXcQ")
         self.assertEqual(DownloadJob.objects.count(), 0)
@@ -119,10 +125,18 @@ class AddTests(WaitlistTestCase):
 
     def test_add_from_analysis_keeps_the_choices_made_on_the_download_page(self):
         analysis = post(self.client, "/api/analyze/", {"url": watch("dQw4w9WgXcQ")}).json()
-        response = post(self.client, "/api/waitlist/", {
-            "analysis_id": analysis["analysis_id"], "profile": "mp4", "resolution": "720",
-            "audio_language": "en-US", "subtitles": {"manual": ["en"], "automatic": ["de"]}, "filename": "Mon nom",
-        })
+        response = post(
+            self.client,
+            "/api/waitlist/",
+            {
+                "analysis_id": analysis["analysis_id"],
+                "profile": "mp4",
+                "resolution": "720",
+                "audio_language": "en-US",
+                "subtitles": {"manual": ["en"], "automatic": ["de"]},
+                "filename": "Mon nom",
+            },
+        )
         self.assertEqual(response.status_code, 201, response.content)
         options = response.json()["item"]["options"]
         self.assertEqual((options["resolution"], options["audio"], options["filename"]), ("720p", "en-US", "Mon nom"))
@@ -132,9 +146,16 @@ class AddTests(WaitlistTestCase):
 
     def test_options_the_video_does_not_offer_are_refused(self):
         analysis = post(self.client, "/api/analyze/", {"url": watch("dQw4w9WgXcQ")}).json()
-        response = post(self.client, "/api/waitlist/", {
-            "analysis_id": analysis["analysis_id"], "profile": "mp4", "resolution": "4320", "filename": "x",
-        })
+        response = post(
+            self.client,
+            "/api/waitlist/",
+            {
+                "analysis_id": analysis["analysis_id"],
+                "profile": "mp4",
+                "resolution": "4320",
+                "filename": "x",
+            },
+        )
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["error"]["code"], "invalid_options")
         self.assertEqual(WaitingItem.objects.count(), 0)
@@ -149,15 +170,24 @@ class AddTests(WaitlistTestCase):
     def test_a_chosen_file_name_already_used_in_the_list_is_refused(self):
         self.add("aaaaaaaaaaa")
         analysis = post(self.client, "/api/analyze/", {"url": watch("bbbbbbbbbbb")}).json()
-        response = post(self.client, "/api/waitlist/", {
-            "analysis_id": analysis["analysis_id"], "profile": "mp4", "resolution": "480", "filename": "Vidéo aaaaaaaaaaa",
-        })
+        response = post(
+            self.client,
+            "/api/waitlist/",
+            {
+                "analysis_id": analysis["analysis_id"],
+                "profile": "mp4",
+                "resolution": "480",
+                "filename": "Vidéo aaaaaaaaaaa",
+            },
+        )
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json()["error"]["code"], "file_exists")
 
     def test_the_proposed_name_is_shifted_when_it_is_taken_in_the_list(self):
-        # Deux vidéos différentes qui portent le même titre.
-        with mock.patch.object(analysis_service, "extract_video_info", side_effect=lambda url: {**info_for(url), "title": "Même titre"}):
+        # Two different videos with the same title.
+        with mock.patch.object(
+            analysis_service, "extract_video_info", side_effect=lambda url: {**info_for(url), "title": "Même titre"}
+        ):
             first, second = self.add("aaaaaaaaaaa"), self.add("bbbbbbbbbbb")
         self.assertEqual(first["options"]["filename"], "Même titre")
         self.assertEqual(second["options"]["filename"], "Même titre (2)")
@@ -165,9 +195,16 @@ class AddTests(WaitlistTestCase):
     def test_a_file_name_already_on_disk_is_refused_for_a_chosen_name(self):
         (self.udir / "Pris.mp4").write_bytes(b"x")
         analysis = post(self.client, "/api/analyze/", {"url": watch("dQw4w9WgXcQ")}).json()
-        response = post(self.client, "/api/waitlist/", {
-            "analysis_id": analysis["analysis_id"], "profile": "mp4", "resolution": "480", "filename": "Pris",
-        })
+        response = post(
+            self.client,
+            "/api/waitlist/",
+            {
+                "analysis_id": analysis["analysis_id"],
+                "profile": "mp4",
+                "resolution": "480",
+                "filename": "Pris",
+            },
+        )
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json()["error"]["code"], "file_exists")
 
@@ -271,7 +308,7 @@ class StartTests(WaitlistTestCase):
         self.assertEqual(job.options["filename"], "Vidéo aaaaaaaaaaa")
         self.assertEqual(job.options["cap"], 480)
         self.assertEqual(job.title, "Vidéo aaaaaaaaaaa")
-        # la tâche est visible dans l'API des téléchargements existante, comme n'importe quelle autre
+        # the job is visible in the existing downloads API, like any other
         listed = self.client.get("/api/downloads/").json()["jobs"]
         self.assertEqual([j["id"] for j in listed], [str(job.id)])
 
@@ -306,12 +343,18 @@ class StartTests(WaitlistTestCase):
         self.assertEqual(DownloadJob.objects.count(), 2)
 
     def test_start_an_unknown_item_is_a_404(self):
-        self.assertEqual(post(self.client, "/api/waitlist/11111111-1111-1111-1111-111111111111/start/").status_code, 404)
+        self.assertEqual(
+            post(self.client, "/api/waitlist/11111111-1111-1111-1111-111111111111/start/").status_code, 404
+        )
 
     def test_the_item_follows_the_job_when_the_same_video_is_already_downloading(self):
         item = self.add("aaaaaaaaaaa")["id"]
         existing = DownloadJob.objects.create(
-            owner=self.user, platform="youtube", video_id="aaaaaaaaaaa", url=watch("aaaaaaaaaaa"), title="Lancée à l'accueil",
+            owner=self.user,
+            platform="youtube",
+            video_id="aaaaaaaaaaa",
+            url=watch("aaaaaaaaaaa"),
+            title="Lancée à l'accueil",
             options=DownloadOptions(profile="mp4", resolution="480", cap=480, audio_language=None).to_json(),
         )
         runner._active[str(existing.id)] = threading.Event()
@@ -322,7 +365,7 @@ class StartTests(WaitlistTestCase):
     def test_an_interrupted_job_is_reported_as_failed_in_the_list(self):
         item = self.add("aaaaaaaaaaa")["id"]
         post(self.client, f"/api/waitlist/{item}/start/")
-        runner._active.clear()  # le serveur a redémarré : plus aucun fil
+        runner._active.clear()  # the server restarted: no thread left
         entry = self.listing()["items"][0]
         self.assertEqual(entry["job"]["status"], "failed")
         self.assertEqual(entry["job"]["error"]["code"], "interrupted")
@@ -340,19 +383,21 @@ class ScheduleTests(WaitlistTestCase):
 
         self.assertTrue(waitlist.dispatch_next())
         self.assertTrue(waitlist.dispatch_next())
-        self.assertEqual([j.video_id for j in DownloadJob.objects.order_by("created_at")], ["ccccccccccc", "bbbbbbbbbbb"])
+        self.assertEqual(
+            [j.video_id for j in DownloadJob.objects.order_by("created_at")], ["ccccccccccc", "bbbbbbbbbbb"]
+        )
         self.assertFalse(waitlist.dispatch_next(), "plus de place : on attend")
         self.assertEqual(DownloadJob.objects.count(), 2)
         self.assertEqual(waitlist.scheduled_ids(), {a})
 
-        self.finish(c)  # une place se libère
+        self.finish(c)  # a slot is freed
         self.assertTrue(waitlist.dispatch_next())
         self.assertEqual(DownloadJob.objects.count(), 3)
         self.assertEqual(waitlist.scheduled_ids(), set())
         self.assertEqual(self.listing()["scheduled_count"], 0)
 
     def test_the_order_can_still_change_while_items_are_scheduled(self):
-        for _ in range(2):  # remplit les deux places
+        for _ in range(2):  # fills both slots
             post(self.client, f"/api/waitlist/{self.add(f'{_}' * 11)['id']}/start/")
         b, c = self.add("bbbbbbbbbbb")["id"], self.add("ccccccccccc")["id"]
         post(self.client, "/api/waitlist/start-all/")
@@ -385,7 +430,7 @@ class ScheduleTests(WaitlistTestCase):
         a = self.add("aaaaaaaaaaa")["id"]
         self.add("bbbbbbbbbbb")
         post(self.client, "/api/waitlist/start-all/")
-        (self.udir / "Vidéo aaaaaaaaaaa.mp4").write_bytes(b"x")  # un fichier de ce nom apparaît entre-temps
+        (self.udir / "Vidéo aaaaaaaaaaa.mp4").write_bytes(b"x")  # a file of that name appears meanwhile
         self.assertTrue(waitlist.dispatch_next())
         entries = {i["id"]: i for i in self.listing()["items"]}
         self.assertEqual(entries[a]["start_error"]["code"], "file_exists")
@@ -394,17 +439,20 @@ class ScheduleTests(WaitlistTestCase):
         self.assertTrue(waitlist.dispatch_next())
         self.assertEqual(DownloadJob.objects.get().video_id, "bbbbbbbbbbb")
         self.assertIsNotNone(self.listing()["items"][1]["job"])
-        # une nouvelle tentative efface l'ancienne raison
+        # a new attempt clears the old reason
         post(self.client, "/api/waitlist/start-all/")
         self.assertIsNone(self.listing()["items"][0]["start_error"])
 
     def test_an_unexpected_error_in_the_dispatcher_is_reported_not_swallowed(self):
         a = self.add("aaaaaaaaaaa")["id"]
         post(self.client, "/api/waitlist/start-all/")
-        with mock.patch.object(waitlist, "dispatch_next", side_effect=RuntimeError("base verrouillée")), \
-                mock.patch.object(waitlist, "connections"), mock.patch.object(waitlist, "_wake") as wake:
+        with (
+            mock.patch.object(waitlist, "dispatch_next", side_effect=RuntimeError("base verrouillée")),
+            mock.patch.object(waitlist, "connections"),
+            mock.patch.object(waitlist, "_wake") as wake,
+        ):
             cast(mock.Mock, waitlist._ensure_dispatcher).reset_mock()
-            # un tour de boucle, exécuté directement
+            # one loop turn, run directly
             with mock.patch.object(waitlist, "_dispatcher", None), self.assertLogs("ytmovie", "ERROR"):
                 waitlist._dispatch_loop()
             wake.wait.assert_not_called()
@@ -420,7 +468,7 @@ class PersistenceTests(WaitlistTestCase):
         a, b = self.add("aaaaaaaaaaa")["id"], self.add("bbbbbbbbbbb")["id"]
         post(self.client, "/api/waitlist/reorder/", {"order": [b, a]})
         post(self.client, "/api/waitlist/start-all/")
-        # Redémarrage : la mémoire du processus est perdue, la base reste.
+        # Restart: process memory is lost, the database remains.
         waitlist._scheduled.clear()
         runner._active.clear()
         data = self.again().get("/api/waitlist/").json()
@@ -453,7 +501,8 @@ class MethodTests(WaitlistTestCase):
 class ServiceUnitTests(WaitlistTestCase):
     def test_default_choice_matches_the_download_page(self):
         data = analysis_service.build_analysis(
-            info_for(watch("aaaaaaaaaaa")), mock.Mock(platform="youtube", video_id="aaaaaaaaaaa", canonical_url=watch("aaaaaaaaaaa"))
+            info_for(watch("aaaaaaaaaaa")),
+            mock.Mock(platform="youtube", video_id="aaaaaaaaaaa", canonical_url=watch("aaaaaaaaaaa")),
         )
         choice = waitlist.default_choice(data)
         self.assertEqual(choice["profile"], data["default_profile"])
@@ -468,7 +517,7 @@ class ServiceUnitTests(WaitlistTestCase):
 
 
 class RealDownloadTests(TransactionTestCase):
-    """De bout en bout : vrais fils, vrai téléchargement (yt-dlp contre un serveur HTTP local)."""
+    """End to end: real threads, real download (yt-dlp against a local HTTP server)."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -487,17 +536,25 @@ class RealDownloadTests(TransactionTestCase):
 
     @property
     def udir(self) -> Path:
-        """Dossier de téléchargement du compte de test (un sous-dossier par compte)."""
+        """Download folder of the test account (one subfolder per account)."""
         path = self.dir / files.user_dir_name(self.user.pk)
         path.mkdir(exist_ok=True)
         return path
 
     def make_item(self, url: str, video_id: str, position: int) -> WaitingItem:
-        options = DownloadOptions(profile="mp4", resolution="480", cap=480, audio_language=None, filename=f"Essai {video_id}")
+        options = DownloadOptions(
+            profile="mp4", resolution="480", cap=480, audio_language=None, filename=f"Essai {video_id}"
+        )
         return WaitingItem.objects.create(
-            owner=self.user, position=position, platform="youtube", video_id=video_id, url=url, title=f"Essai {video_id}",
+            owner=self.user,
+            position=position,
+            platform="youtube",
+            video_id=video_id,
+            url=url,
+            title=f"Essai {video_id}",
             video={"title": f"Essai {video_id}", "channel": "", "thumbnail": "", "duration": None},
-            options=options.to_json(), summary={"format": "MP4", "resolution": "480p"},
+            options=options.to_json(),
+            summary={"format": "MP4", "resolution": "480p"},
         )
 
     def wait_for(self, predicate, timeout=60):

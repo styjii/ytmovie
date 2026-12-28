@@ -1,16 +1,12 @@
-"""Interface en ligne de commande de YTMovie : les mêmes services que l'interface web.
+"""YTMovie command-line interface: the same services as the web UI.
 
-Ce module ne contient aucune logique de téléchargement. Il enchaîne, dans le terminal, ce que fait
-la page web : valider l'URL (`validators`), analyser la vidéo (`services.analysis`), proposer les
-options que l'analyse autorise (`services.options` valide le choix), choisir le nom du fichier
-(`services.naming`), puis télécharger avec `services.runner.execute_download`, le traitement que
-l'interface web utilise aussi. Cookies, plateformes, MP4 H.264 + AAC, noms de fichiers, messages
-d'erreur : un seul code, donc un seul comportement.
+This module holds no download logic. In the terminal it chains what the web page does: validate the
+URL (`validators`), analyse the video (`services.analysis`), offer the options the analysis allows
+(`services.options`), choose the file name (`services.naming`), then download with
+`services.runner.execute_download`, also used by the web UI.
 
-Trois points d'entrée, un seul comportement : `./core/ytmovie.sh URL` et `python core/ytmovie.py URL`
-(le lanceur prépare `.venv`, à la racine du projet) et `python manage.py ytmovie URL` appellent tous
-`run()` ci-dessous. Arguments, validation de la configuration, création de la base, messages d'erreur
-et codes de sortie y sont donc identiques.
+Three entry points, one behaviour: `./core/ytmovie.sh URL`, `python core/ytmovie.py URL` (the
+launcher prepares `.venv` at the project root) and `python manage.py ytmovie URL` all call `run()`.
 """
 
 from __future__ import annotations
@@ -45,12 +41,21 @@ from .services.runner import DownloadSpec, execute_download, failure_from
 from .validators import parse_media_url
 
 EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_INTERRUPTED = 0, 1, 2, 130
-# Noms des arguments (dest) de la commande, pour `manage.py ytmovie` qui reçoit aussi les options de Django.
+# Argument names (dest) of the command, for `manage.py ytmovie`, which also receives Django options.
 ARGUMENT_NAMES = (
-    "url", "output", "name", "profile", "quality", "audio_lang", "subs", "auto_subs", "yes",
-    "cookies_from_browser", "cookies",
+    "url",
+    "output",
+    "name",
+    "profile",
+    "quality",
+    "audio_lang",
+    "subs",
+    "auto_subs",
+    "yes",
+    "cookies_from_browser",
+    "cookies",
 )
-# Même texte pour `ytmovie --help` et `manage.py ytmovie --help`.
+# Same text for `ytmovie --help` and `manage.py ytmovie --help`.
 DESCRIPTION = f"Télécharge une vidéo {platforms.names()} : mêmes options et mêmes cookies que l'interface web."
 EPILOG = (
     "Codes de sortie : 0 réussi, 1 erreur, 2 adresse ou option invalide, "
@@ -77,27 +82,39 @@ AUTOMATIC = "Automatique"
 # --------------------------------------------------------------------------
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("url", nargs="?", help=f"URL de la vidéo ({platforms.names()}) ; sinon demandée")
-    parser.add_argument("-o", "--output", type=Path, help="dossier de destination (défaut : YTMOVIE_DIR, comme l'interface web)")
+    parser.add_argument(
+        "-o", "--output", type=Path, help="dossier de destination (défaut : YTMOVIE_DIR, comme l'interface web)"
+    )
     parser.add_argument("-n", "--name", help="nom du fichier, sans extension (défaut : le titre original de la vidéo)")
     parser.add_argument("--profile", choices=PROFILE_KEYS, help="format : mp4 (H.264 + AAC), webm, mkv ou auto")
     parser.add_argument("-q", "--quality", metavar="HAUTEUR", help="résolution maximale, ex. 720 (ou « max »)")
     parser.add_argument("--audio-lang", metavar="CODE", help="langue de l'audio prioritaire, ex. fr-FR")
-    parser.add_argument("--subs", metavar="CODES", help="sous-titres manuels à enregistrer, ex. fr,en (« none » : aucun)")
+    parser.add_argument(
+        "--subs", metavar="CODES", help="sous-titres manuels à enregistrer, ex. fr,en (« none » : aucun)"
+    )
     parser.add_argument("--auto-subs", metavar="CODES", help="sous-titres automatiques à enregistrer, ex. fr")
-    parser.add_argument("-y", "--yes", action="store_true", help="aucune question : valeurs par défaut pour tout ce qui n'est pas indiqué")
+    parser.add_argument(
+        "-y",
+        "--yes",
+        action="store_true",
+        help="aucune question : valeurs par défaut pour tout ce qui n'est pas indiqué",
+    )
     auth = parser.add_mutually_exclusive_group()
     auth.add_argument(
-        "--cookies-from-browser", metavar="NAVIGATEUR",
+        "--cookies-from-browser",
+        metavar="NAVIGATEUR",
         help="cookies lus dans un navigateur (firefox, chrome, brave…), à la place de la configuration habituelle",
     )
     auth.add_argument(
-        "--cookies", type=Path, metavar="FICHIER",
+        "--cookies",
+        type=Path,
+        metavar="FICHIER",
         help="fichier cookies.txt à la place de la configuration habituelle (par défaut : les mêmes cookies que l'interface web)",
     )
 
 
 def build_parser(launcher_epilog: str = "") -> argparse.ArgumentParser:
-    """Analyseur de la ligne de commande du lanceur ; `manage.py ytmovie` utilise `add_arguments` seul."""
+    """Command-line parser of the launcher; `manage.py ytmovie` uses `add_arguments` only."""
     parser = argparse.ArgumentParser(
         prog="ytmovie",
         description=DESCRIPTION,
@@ -109,14 +126,14 @@ def build_parser(launcher_epilog: str = "") -> argparse.ArgumentParser:
 
 
 # --------------------------------------------------------------------------
-# Affichage
+# Display
 # --------------------------------------------------------------------------
 def _human_bytes(value: float | None) -> str:
     if not value:
         return ""
     for unit in ("o", "Ko", "Mo", "Go"):
         if value < 1000 or unit == "Go":
-            return (f"{value:.0f} {unit}" if unit == "o" else f"{value:.1f} {unit}".replace(".", ","))
+            return f"{value:.0f} {unit}" if unit == "o" else f"{value:.1f} {unit}".replace(".", ",")
         value /= 1000
     return ""
 
@@ -130,8 +147,9 @@ def _duration(seconds: int | None) -> str:
 
 
 class TerminalProgress:
-    """Affiche la progression envoyée par l'exécuteur : une ligne qui se met à jour dans un terminal,
-    une ligne tous les 10 % (et à chaque changement de phase) quand la sortie est redirigée."""
+    """Show the progress sent by the runner: a self-updating line in a terminal, one line every 10% (and at
+    each phase change) when output is redirected.
+    """
 
     def __init__(self, stream=None) -> None:
         self.stream = stream or sys.stdout
@@ -146,11 +164,11 @@ class TerminalProgress:
         phase = self.state.get("phase") or "media"
         progress = float(self.state.get("progress") or 0)
         measurable = phase in ("video", "audio", "media", "subtitles", "converting") or (
-            phase == "merging" and progress < 100  # fusion : estimation d'après la taille écrite
+            phase == "merging" and progress < 100  # merge: estimate from the size written
         )
         label = PHASES.get(phase, "Téléchargement")
         approx = "~" if self.state.get("total_estimated") else ""
-        # Post-traitement sans mesure (fusion, extraction audio…) : pas de pourcentage, il serait faux.
+        # Unmeasurable post-processing (merge, audio extraction): a percentage would be wrong.
         parts = [f"{label} {approx}{progress:5.1f} %" if measurable and progress > 0 else label]
         done, total = self.state.get("downloaded_bytes"), self.state.get("total_bytes")
         downloading = phase in ("video", "audio", "media")
@@ -180,18 +198,20 @@ class TerminalProgress:
 
 
 def report_error(error: AppError) -> None:
-    """Même message et même détail technique que l'interface web."""
+    """Same message and technical detail as the web UI."""
     print(f"\nErreur : {error.message}", file=sys.stderr)
     if error.detail:
         print("Détails techniques :", file=sys.stderr)
         for line in str(error.detail).splitlines():
             print(f"  {line}", file=sys.stderr)
     if error.retryable:
-        print("Vous pouvez relancer la même commande pour réessayer (les fichiers partiels sont repris).", file=sys.stderr)
+        print(
+            "Vous pouvez relancer la même commande pour réessayer (les fichiers partiels sont repris).", file=sys.stderr
+        )
 
 
 # --------------------------------------------------------------------------
-# Questions (sauter ce qui est déjà indiqué en option, ou pris par défaut sans terminal)
+# Questions (skip what an option already gives, or use defaults without a terminal)
 # --------------------------------------------------------------------------
 def _is_interactive(args: argparse.Namespace) -> bool:
     return not args.yes and sys.stdin.isatty()
@@ -233,7 +253,7 @@ def pick_resolution(profile: dict[str, Any], requested: str | None, interactive:
         if not requested.isdigit():
             raise _invalid("La résolution doit être un nombre (ex. 720) ou « max ».")
         below = [e for e in entries if int(e["value"]) <= int(requested)]
-        chosen = below[-1] if below else entries[0]  # la plus haute sous le plafond, sinon la plus basse
+        chosen = below[-1] if below else entries[0]  # highest under the cap, else the lowest
         if chosen["value"] != requested:
             print(f"Résolution {requested} non disponible : {chosen['label']} sera utilisée.")
         return chosen["value"]
@@ -276,7 +296,7 @@ def _language_labels(entries: list[dict[str, Any]]) -> dict[str, str]:
 
 def pick_subtitles(data: dict[str, Any], args: argparse.Namespace, interactive: bool) -> dict[str, list[str]]:
     subtitles = data["subtitles"]
-    if args.subs is not None or args.auto_subs is not None:  # choix explicite : seul ce qui est demandé
+    if args.subs is not None or args.auto_subs is not None:  # explicit choice: only what is asked
         return {"manual": _codes(args.subs), "automatic": _codes(args.auto_subs)}
     if not interactive:
         return {"manual": list(subtitles["default_manual"]), "automatic": []}
@@ -301,7 +321,7 @@ def pick_subtitles(data: dict[str, Any], args: argparse.Namespace, interactive: 
 
 
 def pick_filename(data: dict[str, Any], requested: str | None, interactive: bool) -> tuple[str, list[dict[str, str]]]:
-    """Nom du fichier : le titre original, modifiable ; mêmes règles et mêmes refus que le web."""
+    """File name: the original title, editable; same rules and refusals as the web."""
     video = data["video"]
     suggested = naming.name_info(video)["suggested"]
     raw = requested
@@ -313,9 +333,9 @@ def pick_filename(data: dict[str, Any], requested: str | None, interactive: bool
             naming.ensure_free(stem, video["id"])
             return stem, notes
         except AppError as error:
-            if not interactive or requested is not None:  # nom imposé en option ou pas de terminal : refus net
+            if not interactive or requested is not None:  # name forced by option, or no terminal: refuse
                 raise
-            print(error.message)  # nom saisi refusé (déjà pris, vide…) : on redemande
+            print(error.message)  # typed name rejected (taken, empty, etc.): ask again
             raw = None
 
 
@@ -324,7 +344,7 @@ def choose_options(data: dict[str, Any], args: argparse.Namespace, interactive: 
     resolution = pick_resolution(profile, args.quality, interactive)
     audio = pick_audio(data, args.audio_lang, interactive)
     subtitles = pick_subtitles(data, args, interactive)
-    filename, notes = pick_filename(data, args.name, interactive)  # en dernier, comme sur la page web
+    filename, notes = pick_filename(data, args.name, interactive)  # last, as on the web page
     for note in notes:
         print(note["message"])
     payload = {
@@ -334,11 +354,11 @@ def choose_options(data: dict[str, Any], args: argparse.Namespace, interactive: 
         "subtitles": subtitles,
         "filename": filename,
     }
-    return parse_download_request(data, payload)  # même validation que l'interface web
+    return parse_download_request(data, payload)  # same validation as the web UI
 
 
 # --------------------------------------------------------------------------
-# Programme
+# Program
 # --------------------------------------------------------------------------
 def describe(data: dict[str, Any], options: DownloadOptions) -> None:
     video = data["video"]
@@ -360,7 +380,7 @@ def describe(data: dict[str, Any], options: DownloadOptions) -> None:
 
 
 def ensure_database() -> None:
-    """Crée ou met à jour la base si besoin (`migrate`), comme au premier lancement du serveur."""
+    """Create or update the database if needed (`migrate`), as on the first server start."""
     executor = MigrationExecutor(connection)
     if executor.migration_plan(executor.loader.graph.leaf_nodes()):
         print("Initialisation de la base de données (migrate)…")
@@ -368,10 +388,11 @@ def ensure_database() -> None:
 
 
 def prepare_application() -> None:
-    """Prérequis communs à tous les points d'entrée : FFmpeg, configuration valide, base prête.
+    """Prerequisites common to all entry points: FFmpeg, valid configuration, database ready.
 
-    Seules les erreurs de configuration bloquent (comme `manage.py check`) ; les avertissements
-    (moteur JavaScript, dossier) sont signalés plus loin par la CLI, au moment où ils comptent."""
+    Only configuration errors block (as in `manage.py check`); warnings (JavaScript runtime, folder) are
+    reported later by the CLI, when they matter.
+    """
     require_ffmpeg()
     errors = [message for message in check_ytmovie(None) if message.level >= checks.ERROR]
     if errors:
@@ -381,12 +402,13 @@ def prepare_application() -> None:
 
 
 def run(args: argparse.Namespace) -> int:
-    """Exécute une commande. Renvoie le code de sortie (0 : réussite).
+    """Run a command. Return the exit code (0: success).
 
-    Point d'entrée UNIQUE du lanceur et de `manage.py ytmovie` : toutes les erreurs sont présentées
-    ici, de la même façon, sur la sortie d'erreur (jamais une trace d'appels, sauf YTMOVIE_DEBUG)."""
-    # Les erreurs inattendues sont journalisées pour le serveur web ; dans le terminal on n'affiche
-    # que le message présentable, sauf si YTMOVIE_DEBUG est défini.
+    SINGLE entry point of the launcher and `manage.py ytmovie`: all errors are presented here, on
+    stderr (never a traceback, unless YTMOVIE_DEBUG).
+    """
+    # Unexpected errors are logged for the web server; the terminal shows only the
+    # presentable message, unless YTMOVIE_DEBUG is set.
     debug = bool(os.environ.get("YTMOVIE_DEBUG"))
     if not debug:
         quiet = logging.getLogger("ytmovie")
@@ -404,8 +426,8 @@ def run(args: argparse.Namespace) -> int:
             return _run(args, interactive)
     except AppError as error:
         report_error(error)
-        return EXIT_USAGE if error.status == 400 else EXIT_ERROR  # 400 : adresse ou option invalide
-    except YTMovieError as error:  # prérequis, configuration, destination…
+        return EXIT_USAGE if error.status == 400 else EXIT_ERROR  # 400: invalid address or option
+    except YTMovieError as error:  # prerequisites, configuration, destination, etc.
         print(f"\nErreur : {error}", file=sys.stderr)
         return EXIT_ERROR
     except KeyboardInterrupt:
@@ -428,7 +450,7 @@ def _run(args: argparse.Namespace, interactive: bool) -> int:
     site = platforms.get(parsed.platform)
     print(f"\nPlateforme détectée : {site.label}")
     if site.key == "youtube":
-        js_runtime_args(warn=True)  # même avertissement qu'avant : sans moteur JS, qualité réduite
+        js_runtime_args(warn=True)  # without a JavaScript runtime, quality is reduced
     print("Analyse de la vidéo…")
     data = analysis_service.build_analysis(analysis_service.extract_video_info(parsed.canonical_url), parsed)
     video = data["video"]
@@ -452,7 +474,9 @@ def _run(args: argparse.Namespace, interactive: bool) -> int:
         progress.finish()
         raise failure_from(exc, parsed.platform, notes) from None
     progress.finish()
-    print(f"\nTerminé en {_duration(int(time.monotonic() - started)) or '0:00'}. Fichiers enregistrés dans : {settings.YTMOVIE_DIR}")
+    print(
+        f"\nTerminé en {_duration(int(time.monotonic() - started)) or '0:00'}. Fichiers enregistrés dans : {settings.YTMOVIE_DIR}"
+    )
     for entry in result.files:
         print(f"  {entry['name']}  ({_human_bytes(entry['size'])})")
     for warning in result.warnings:

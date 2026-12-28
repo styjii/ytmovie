@@ -1,9 +1,19 @@
 @import "tailwindcss";
 @plugin "daisyui" {
-  themes: light --default, dracula --prefersdark, synthwave;
+  themes:
+    light --default,
+    dracula --prefersdark,
+    synthwave;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .appear { animation: appear .25s ease-out; }
+  .appear {
+    animation: appear 0.25s ease-out;
+  }
 }
-@keyframes appear { from { opacity: 0; transform: translateY(6px); } }
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}

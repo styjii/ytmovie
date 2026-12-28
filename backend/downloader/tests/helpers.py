@@ -1,4 +1,4 @@
-"""Petit serveur HTTP local : permet de tester le vrai téléchargement avec yt-dlp sans YouTube."""
+"""Small local HTTP server: tests real yt-dlp downloads without YouTube."""
 
 from __future__ import annotations
 
@@ -7,12 +7,12 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-PAYLOAD = os.urandom(900 * 1024)  # contenu quelconque servi comme « vidéo MP4 »
+PAYLOAD = os.urandom(900 * 1024)  # arbitrary content served as an "MP4 video"
 
 
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    delay = 0.0  # pause entre deux blocs, pour observer la progression
+    delay = 0.0  # pause between two blocks, to observe progress
     payload = PAYLOAD
     content_type = "video/mp4"
 
@@ -75,7 +75,7 @@ class LocalMediaServer:
 
 
 def login(client, username: str = "alice"):
-    """Compte de test connecté sur `client` (les pages et l'API exigent une session). Renvoie le compte."""
+    """Sign a test account in on `client` (pages and API require a session). Return the account."""
     from django.contrib.auth import get_user_model
 
     user = get_user_model().objects.get_or_create(username=username, defaults={"email": f"{username}@example.org"})[0]
@@ -84,7 +84,7 @@ def login(client, username: str = "alice"):
 
 
 def start_patches(case, *patchers) -> None:
-    """Démarre chaque `mock.patch` ou `override_settings` et le défait à la fin du test `case`."""
+    """Start each `mock.patch` or `override_settings` and undo it at the end of the test `case`."""
     for patcher in patchers:
         if hasattr(patcher, "enable"):  # override_settings
             patcher.enable()
@@ -95,7 +95,7 @@ def start_patches(case, *patchers) -> None:
 
 
 def body_of(response) -> bytes:
-    """Contenu d'une réponse de fichier (`FileResponse`, lue en flux)."""
+    """Content of a file response (`FileResponse`, read as a stream)."""
     from django.http import FileResponse
 
     assert isinstance(response, FileResponse), type(response)

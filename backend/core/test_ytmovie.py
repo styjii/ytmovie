@@ -1,4 +1,4 @@
-"""Non-régression de `core/` : la CLI doit se comporter comme avant le refactoring."""
+"""Non-regression of `core/`: the CLI must behave as before the refactoring."""
 
 import copy
 import tempfile
@@ -62,20 +62,36 @@ class CommandTests(TestCase):
         self.assertEqual(
             cmd,
             [
-                "--no-playlist", "--windows-filenames", "-f", formats.PROFILES["mp4"].format_selector("720", "fr"),
-                "--merge-output-format", "mp4", "-o", str(out / "%(title)s.%(ext)s"),
-                "--sleep-requests", "2", "--sleep-subtitles", "5", "--retries", "10",
-                "--fragment-retries", "10", "--newline", "https://youtu.be/x",
+                "--no-playlist",
+                "--windows-filenames",
+                "-f",
+                formats.PROFILES["mp4"].format_selector("720", "fr"),
+                "--merge-output-format",
+                "mp4",
+                "-o",
+                str(out / "%(title)s.%(ext)s"),
+                "--sleep-requests",
+                "2",
+                "--sleep-subtitles",
+                "5",
+                "--retries",
+                "10",
+                "--fragment-retries",
+                "10",
+                "--newline",
+                "https://youtu.be/x",
             ],
         )
 
     def test_parallel_fragments_are_requested_only_above_one(self):
         base = DownloadCommand("u", Path("/tmp"), 480).arguments()
         self.assertNotIn("--concurrent-fragments", base)
-        self.assertNotIn("--concurrent-fragments", DownloadCommand("u", Path("/tmp"), 480, concurrent_fragments=1).arguments())
+        self.assertNotIn(
+            "--concurrent-fragments", DownloadCommand("u", Path("/tmp"), 480, concurrent_fragments=1).arguments()
+        )
         cmd = DownloadCommand("u", Path("/tmp"), 480, concurrent_fragments=4).arguments()
         self.assertEqual(cmd[cmd.index("--concurrent-fragments") + 1], "4")
-        # le reste de la commande est inchangé : seule l'option s'ajoute
+        # the rest of the command is unchanged: only the option is added
         self.assertEqual([a for i, a in enumerate(cmd) if a not in ("--concurrent-fragments", "4") or i < 0], base)
 
     def test_auto_profile_does_not_force_a_container(self):
@@ -102,7 +118,11 @@ class CommandTests(TestCase):
 
     def test_arguments_are_understood_by_yt_dlp(self):
         args = DownloadCommand(
-            "https://youtu.be/x", Path("/tmp/dl"), 720, "fr-FR", formats.build_subtitle_args(["fr"], ["en"]),
+            "https://youtu.be/x",
+            Path("/tmp/dl"),
+            720,
+            "fr-FR",
+            formats.build_subtitle_args(["fr"], ["en"]),
         ).arguments()
         opts = cast("dict[str, Any]", yt_dlp.parse_options(["--ignore-config", *args]).ydl_opts)
         self.assertTrue(opts["noplaylist"])
@@ -114,7 +134,7 @@ class CommandTests(TestCase):
 
 class EnvironmentTests(TestCase):
     def test_destination_error_is_an_exception_not_a_system_exit(self):
-        with tempfile.NamedTemporaryFile() as f:  # un fichier à la place d'un dossier
+        with tempfile.NamedTemporaryFile() as f:  # a file in place of a folder
             with self.assertRaises(YTMovieError):
                 DestinationDirectory(Path(f.name) / "sous-dossier").check_writable()
 
@@ -169,14 +189,14 @@ class FilenameTests(TestCase):
             result = filenames.normalize_stem(text, 207)
             self.assertLessEqual(len(result.stem.encode("utf-8")), 207)
             self.assertIn("truncated", result.changes)
-            result.stem.encode("utf-8")  # jamais de demi-caractère
+            result.stem.encode("utf-8")  # never half a character
         self.assertEqual(filenames.fit_stem("abc def.x", 8), "abc def")  # pas de point ni d'espace final
 
     def test_suggestion_is_the_original_title_without_id_and_fits(self):
         stem = filenames.suggest_stem("T" * 900, 143 - filenames.NAME_OVERHEAD)
         self.assertEqual(stem, "T" * (143 - filenames.NAME_OVERHEAD))
         self.assertEqual(filenames.suggest_stem("Court", 200), "Court")
-        self.assertEqual(filenames.suggest_stem("Mon: film?", 200), "Mon - film")  # caractères interdits retirés
+        self.assertEqual(filenames.suggest_stem("Mon: film?", 200), "Mon - film")
         self.assertEqual(filenames.suggest_stem("", 200), "video")
 
     def test_limit_follows_the_filesystem(self):
@@ -187,16 +207,20 @@ class FilenameTests(TestCase):
         with mock.patch("os.pathconf", return_value=50), self.assertRaises(FilenameError):
             DestinationDirectory(Path("/tmp")).stem_limit()
 
+
 class FreeNameTests(TestCase):
     def setUp(self):
         import tempfile
+
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(__import__("shutil").rmtree, self.tmp, True)
 
     def test_files_with_stem_matches_only_its_own_files(self):
         for name in ("Film.mp4", "Film.fr.srt", "Film.f137.mp4.part", "Film 2.mp4", "Films.mp4", "Autre.mp4"):
             (self.tmp / name).write_bytes(b"x")
-        self.assertEqual(DestinationDirectory(self.tmp).files_with_stem("Film"), ["Film.f137.mp4.part", "Film.fr.srt", "Film.mp4"])
+        self.assertEqual(
+            DestinationDirectory(self.tmp).files_with_stem("Film"), ["Film.f137.mp4.part", "Film.fr.srt", "Film.mp4"]
+        )
         self.assertEqual(DestinationDirectory(self.tmp / "absent").files_with_stem("Film"), [])
 
     def test_free_stem_numbers_duplicates_instead_of_overwriting(self):

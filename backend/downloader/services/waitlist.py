@@ -1,25 +1,21 @@
-"""Liste d'attente : des vidéos mises de côté, à télécharger plus tard.
+"""Waiting list: videos set aside to be downloaded later.
 
-La liste ne télécharge rien par elle-même. Un élément (`WaitingItem`) garde l'URL et les options
-déjà validées ; au lancement, il devient un `DownloadJob` ordinaire, créé par
-`runner.create_job_for` : progression, annulation, nouvelle tentative, fichiers et erreurs sont
-ceux du système de téléchargement existant, sans second chemin de téléchargement.
+The list downloads nothing by itself. An item (`WaitingItem`) keeps the URL and validated options;
+when started it becomes an ordinary `DownloadJob` created by `runner.create_job_for`, so progress,
+cancellation, retry, files and errors are those of the existing download system.
 
-Lancer « toute la liste » ne démarre pas tout d'un coup : les éléments sont *planifiés* et un
-fil unique (le « répartiteur ») les lance dans l'ordre de la liste, au fur et à mesure que des
-places se libèrent (`YTMOVIE_MAX_CONCURRENT_DOWNLOADS`). La planification vit dans la mémoire du
-processus, comme les tâches en cours (`runner._active`) : si le serveur s'arrête, les éléments
-non lancés restent dans la liste, simplement plus planifiés. La liste, elle, est en base et
-survit aux redémarrages.
+Starting the whole list does not start everything at once: items are *scheduled* and a single thread
+(the dispatcher) starts them in list order as slots become free (`YTMOVIE_MAX_CONCURRENT_DOWNLOADS`).
+The schedule lives in process memory, like running jobs (`runner._active`): if the server stops,
+items not yet started stay in the list, no longer scheduled. The list itself is in the database.
 
-Chaque liste appartient à un compte (`WaitingItem.owner`) : toutes les fonctions publiques reçoivent le
-compte (`owner_id`) et ne voient, ne modifient et ne suppriment que ses éléments ; l'élément d'un autre
-compte est « introuvable » (404), jamais « interdit », pour ne pas révéler qu'il existe. Seul le
-répartiteur travaille sans compte : il ne lance que des éléments déjà planifiés par leur propriétaire, et
-les prend dans l'ordre (rang, ancienneté) : le premier de chaque liste passe avant le deuxième de n'importe
-quelle liste, ce qui répartit les places libres équitablement entre les comptes.
+Each list belongs to an account (`WaitingItem.owner`): public functions receive `owner_id` and only
+see, change and delete its items; another account's item is "not found" (404), never "forbidden".
+Only the dispatcher works without an account: it starts items already scheduled by their owner, in
+(position, age) order, so every list's first item goes before any list's second one, which shares
+free slots fairly.
 
-Prévu pour un seul processus serveur, comme le reste de l'application.
+Designed for a single server process, like the rest of the application.
 """
 
 from __future__ import annotations
@@ -45,25 +41,25 @@ from .system import system_status
 
 log = logging.getLogger("ytmovie")
 
-MAX_ITEMS = 200  # borne la taille de la liste (et de chaque réponse de l'API)
+MAX_ITEMS = 200  # bounds the list size (and each API response)
 MAX_NAME_TRIES = 999
-POLL_SECONDS = 1.0  # attente du répartiteur quand il n'y a plus de place libre
+POLL_SECONDS = 1.0  # dispatcher wait when no slot is free
 
-# Reste sous le verrou de `runner` dans l'ordre d'acquisition : ce module prend `_lock` puis
-# (via runner) `runner._lock`, jamais l'inverse.
+# Lock acquisition order: this module takes `_lock` then
+# (through runner) `runner._lock`, never the reverse.
 _lock = threading.RLock()
-_scheduled: dict[str, None] = {}  # ids des éléments planifiés, dans l'ordre de planification
+_scheduled: dict[str, None] = {}  # ids of scheduled items, in scheduling order
 _dispatcher: threading.Thread | None = None
 _wake = threading.Event()
 
 
 # --------------------------------------------------------------------------
-# Description d'un élément
+# Item description
 # --------------------------------------------------------------------------
 def default_choice(data: dict[str, Any]) -> dict[str, Any]:
-    """Les choix que la page « Télécharger » présélectionne, pour un ajout sans configuration :
-    format par défaut, résolution par défaut de ce format, audio français s'il existe, sous-titres
-    français manuels s'il y en a, nom proposé."""
+    """Return the choices preselected by the download page, for adding without configuration: default
+    format and its default resolution, French audio if any, manual French subtitles if any, suggested name.
+    """
     key = data["default_profile"]
     profile = next(p for p in data["profiles"] if p["key"] == key)
     return {
@@ -75,7 +71,7 @@ def default_choice(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def summarize(data: dict[str, Any], options: DownloadOptions) -> dict[str, Any]:
-    """Résumé des options choisies, prêt à afficher (étiquettes de l'analyse, pas de clés techniques)."""
+    """Return a display-ready summary of the chosen options (analysis labels, no technical keys)."""
     profile = next(p for p in data["profiles"] if p["key"] == options.profile)
     resolution = next(r for r in profile["resolutions"] if r["value"] == options.resolution)
     languages = data.get("audio_languages") or []
@@ -93,13 +89,14 @@ def summarize(data: dict[str, Any], options: DownloadOptions) -> dict[str, Any]:
 
 
 def storable_analysis(data: dict[str, Any]) -> dict[str, Any]:
-    """L'analyse telle qu'on la garde avec l'élément : sans ce qui se recalcule à chaque lecture (nom proposé,
-    qui dépend des fichiers présents) ni l'identifiant temporaire de l'analyse."""
+    """Return the analysis as stored with the item: without what is recomputed on each read (suggested name,
+    which depends on existing files) or the temporary analysis identifier.
+    """
     return {key: value for key, value in data.items() if key not in ("filename", "analysis_id")}
 
 
 def current_choice(item: WaitingItem) -> dict[str, Any]:
-    """Les choix actuels d'un élément, au format de `POST /api/downloads/` (ce que le formulaire préremplit)."""
+    """Return the current choices of an item in the `POST /api/downloads/` format (used to prefill the form)."""
     options = item.options or {}
     return {
         "profile": options.get("profile"),
@@ -114,19 +111,22 @@ def current_choice(item: WaitingItem) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------
-# Nom de fichier : jamais deux éléments en attente pour le même fichier
+# File name: never two pending items for the same file
 # --------------------------------------------------------------------------
 def _key(stem: str) -> str:
     return stem.casefold() if CASE_INSENSITIVE_FS else stem
 
 
 def _unused_name(stem: str, video_id: str, taken: set[str], owner_id: int | None = None) -> str:
-    """Premier nom libre (« Titre », « Titre (2) »…) à la fois dans le dossier de destination et
-    parmi les éléments en attente."""
+    """Return the first free name ("Title", "Title (2)", etc.) in both the destination folder and the
+    waiting items.
+    """
     limit = naming.name_limit(owner_id)
     candidate = stem
     for number in range(2, MAX_NAME_TRIES + 2):
-        if _key(candidate) not in taken and (f"[{video_id}]" in candidate or not naming.existing_files(candidate, owner_id)):
+        if _key(candidate) not in taken and (
+            f"[{video_id}]" in candidate or not naming.existing_files(candidate, owner_id)
+        ):
             return candidate
         suffix = f" ({number})"
         candidate = fit_stem(stem, max(1, limit - measure(suffix))) + suffix
@@ -136,7 +136,7 @@ def _unused_name(stem: str, video_id: str, taken: set[str], owner_id: int | None
 
 
 # --------------------------------------------------------------------------
-# Ajouter, retirer, ordonner
+# Add, remove, reorder
 # --------------------------------------------------------------------------
 def add_item(
     owner_id: int,
@@ -148,12 +148,12 @@ def add_item(
     *,
     auto_name: bool = False,
 ) -> tuple[WaitingItem, DownloadOptions]:
-    """Ajoute une vidéo analysée à la fin de la liste.
+    """Add an analysed video to the end of the list.
 
-    `payload` : les choix, au format de `POST /api/downloads/` (validés contre `data`, l'analyse :
-    aucune option que la vidéo ne propose pas). `auto_name` : le nom vient de la proposition du
-    serveur, qui est alors décalé (« Titre (2) ») s'il est déjà pris dans la liste ; un nom choisi
-    par l'utilisateur, lui, est refusé s'il est pris."""
+    `payload`: the choices, in the `POST /api/downloads/` format (validated against `data`, the analysis).
+    `auto_name`: the name comes from the server suggestion, which is then shifted ("Title (2)") if taken
+    in the list; a name chosen by the user is rejected if taken.
+    """
     options = parse_download_request(data, payload, owner_id)
     with _lock:
         pending = list(WaitingItem.objects.filter(owner_id=owner_id, job__isnull=True))
@@ -167,7 +167,7 @@ def add_item(
             )
         taken = {_key(s) for s in ((i.options or {}).get("filename") for i in pending) if s}
         stem = options.filename
-        if stem is None:  # `parse_download_request` choisit toujours un nom ; le type, lui, admet None
+        if stem is None:  # `parse_download_request` always picks a name; its type allows None
             raise AppError("invalid_filename", "Le nom de fichier est manquant.", 400)
         if auto_name:
             options = dataclasses.replace(options, filename=_unused_name(stem, video_id, taken, owner_id))
@@ -195,15 +195,15 @@ def add_item(
 
 
 # --------------------------------------------------------------------------
-# Modifier les options d'un élément qui attend encore
+# Edit the options of a pending item
 # --------------------------------------------------------------------------
 def get_item(item_id: Any, owner_id: int) -> WaitingItem:
-    """L'élément de ce compte (404 s'il n'existe pas ou appartient à un autre compte)."""
+    """Return this account's item (404 if missing or owned by another account)."""
     return _get(item_id, owner_id)
 
 
 def ensure_editable(item: WaitingItem) -> None:
-    """Les réglages ne se modifient que tant que le téléchargement n'est pas lancé : ensuite, ils sont ceux de la tâche."""
+    """Settings can change only before the download starts; afterwards they belong to the job."""
     if item.job_id is not None:
         raise AppError(
             "item_started",
@@ -213,7 +213,7 @@ def ensure_editable(item: WaitingItem) -> None:
 
 
 def remember_analysis(item_id: Any, owner_id: int, data: dict[str, Any]) -> WaitingItem:
-    """Garde l'analyse d'un élément ajouté avant que les analyses soient conservées (relue sur le site)."""
+    """Store the analysis of an item added before analyses were kept (read again from the site)."""
     with _lock:
         item = _get(item_id, owner_id)
         if item.analysis is None and item.job_id is None:
@@ -223,9 +223,10 @@ def remember_analysis(item_id: Any, owner_id: int, data: dict[str, Any]) -> Wait
 
 
 def update_item(item_id: Any, owner_id: int, payload: dict[str, Any]) -> tuple[WaitingItem, DownloadOptions]:
-    """Enregistre de nouveaux choix pour un élément qui attend : validés contre l'analyse de la vidéo comme à
-    l'ajout (aucune option que la vidéo ne propose pas, même règles de nom), puis appliqués au téléchargement
-    futur (`start_item` relit les options en base au lancement). Sans `filename`, le nom actuel est gardé."""
+    """Save new choices for a pending item: validated against the video analysis as when adding, then
+    applied to the future download (`start_item` reads them from the database). Without `filename`, the
+    current name is kept.
+    """
     with _lock:
         item = _get(item_id, owner_id)
         ensure_editable(item)
@@ -241,7 +242,7 @@ def update_item(item_id: Any, owner_id: int, payload: dict[str, Any]) -> tuple[W
             choice["filename"] = (item.options or {}).get("filename")
         options = parse_download_request(item.analysis, choice, owner_id)
         stem = options.filename
-        if stem is None:  # `parse_download_request` choisit toujours un nom ; le type, lui, admet None
+        if stem is None:  # `parse_download_request` always picks a name; its type allows None
             raise AppError("invalid_filename", "Le nom de fichier est manquant.", 400)
         others = WaitingItem.objects.filter(owner_id=owner_id, job__isnull=True).exclude(pk=item.pk)
         if _key(stem) in {_key(s) for s in ((i.options or {}).get("filename") for i in others) if s}:
@@ -253,17 +254,17 @@ def update_item(item_id: Any, owner_id: int, payload: dict[str, Any]) -> tuple[W
         naming.ensure_free(stem, item.video_id, owner_id)
         item.options = options.to_json()
         item.summary = summarize(item.analysis, options)
-        item.start_error = {}  # l'ancienne raison d'échec concernait d'anciens réglages
+        item.start_error = {}  # the old failure reason applied to old settings
         item.save(update_fields=["options", "summary", "start_error"])
     return item, options
 
 
 def remove_item(item_id: Any, owner_id: int) -> None:
-    """Retire un élément. Refusé tant que son téléchargement est en cours : on l'annule d'abord."""
+    """Remove an item. Refused while its download is running: cancel it first."""
     with _lock:
         item = _get(item_id, owner_id)
         if item.job is not None:
-            runner.reconcile_stale([item.job])  # une tâche « en cours » sans fil est interrompue, pas active
+            runner.reconcile_stale([item.job])  # a "running" job without a thread is interrupted, not active
             if item.job.is_active:
                 raise AppError(
                     "item_active",
@@ -275,7 +276,7 @@ def remove_item(item_id: Any, owner_id: int) -> None:
 
 
 def clear_finished(owner_id: int) -> int:
-    """Retire les éléments dont le téléchargement est terminé avec succès. Renvoie leur nombre."""
+    """Remove the items whose download succeeded. Return their number."""
     with _lock:
         done = WaitingItem.objects.filter(owner_id=owner_id, job__status="done")
         count = done.count()
@@ -284,7 +285,7 @@ def clear_finished(owner_id: int) -> int:
 
 
 def parse_ids(raw: object) -> list[str]:
-    """Liste d'identifiants (UUID, sans doublon) reçue de l'interface ; lève AppError sinon."""
+    """Return the list of unique UUIDs received from the web UI; raise AppError otherwise."""
     if not isinstance(raw, list) or len(raw) > MAX_ITEMS:
         raise AppError("invalid_order", "L'ordre demandé est invalide (liste d'identifiants attendue).", 400)
     ids: list[str] = []
@@ -299,9 +300,9 @@ def parse_ids(raw: object) -> list[str]:
 
 
 def reorder(ordered_ids: list[str], owner_id: int) -> None:
-    """Applique le nouvel ordre aux éléments indiqués : ils se redistribuent les rangs qu'ils
-    occupaient déjà (les autres éléments ne bougent pas). Un identifiant inconnu (élément retiré
-    entre-temps, depuis un autre onglet) ou appartenant à un autre compte est ignoré : l'interface relit la liste juste après."""
+    """Apply the new order to the given items: they redistribute the positions they already held (others do
+    not move). Unknown identifiers or another account's are ignored: the web UI reloads the list right after.
+    """
     with _lock, transaction.atomic():
         found = {str(i.pk): i for i in WaitingItem.objects.filter(owner_id=owner_id, pk__in=ordered_ids)}
         chosen = [found[i] for i in ordered_ids if i in found]
@@ -313,8 +314,9 @@ def reorder(ordered_ids: list[str], owner_id: int) -> None:
 
 
 def _get(item_id: Any, owner_id: int | None = None) -> WaitingItem:
-    """L'élément (et sa tâche) ; Http404 s'il n'existe plus ou n'appartient pas à ce compte, ce que les
-    vues JSON traduisent en 404. `owner_id` vaut None seulement pour le répartiteur interne."""
+    """Return the item (and its job); Http404 if gone or not owned by this account, which the JSON views
+    turn into 404. `owner_id` is None only for the internal dispatcher.
+    """
     items = WaitingItem.objects.select_related("job")
     if owner_id is not None:
         items = items.filter(owner_id=owner_id)
@@ -322,12 +324,13 @@ def _get(item_id: Any, owner_id: int | None = None) -> WaitingItem:
 
 
 # --------------------------------------------------------------------------
-# Lancer
+# Start
 # --------------------------------------------------------------------------
 def start_item(item_id: Any, owner_id: int | None = None) -> WaitingItem:
-    """Lance le téléchargement d'un élément, tout de suite. Lève AppError : plus de place
-    (`too_many_downloads`), FFmpeg absent, nom de fichier pris, etc. Mêmes contrôles que la
-    confirmation de la page « Télécharger ». `owner_id` : le compte qui demande (None : le répartiteur)."""
+    """Start an item's download now. Raise AppError: no free slot (`too_many_downloads`), FFmpeg missing,
+    file name taken, etc. Same checks as confirming on the download page. `owner_id`: the requesting
+    account (None: the dispatcher).
+    """
     with _lock:
         item = _get(item_id, owner_id)
         if item.job_id is not None:
@@ -344,7 +347,7 @@ def start_item(item_id: Any, owner_id: int | None = None) -> WaitingItem:
         job, _created = runner.create_job_for(
             item.platform, item.video_id, item.url, item.video, options, item.owner_id
         )
-        # `_created` faux : la même vidéo était déjà en cours (lancée depuis l'accueil) ; l'élément la suit.
+        # `_created` is False: the same video was already running; the item follows it.
         item.job = job
         item.start_error = {}
         item.save(update_fields=["job", "start_error"])
@@ -353,8 +356,7 @@ def start_item(item_id: Any, owner_id: int | None = None) -> WaitingItem:
 
 
 def start_or_schedule(item_id: Any, owner_id: int) -> tuple[WaitingItem, bool]:
-    """Lancement individuel : tout de suite s'il y a de la place, sinon l'élément est planifié et
-    démarrera dès qu'une place se libère. Renvoie (élément, planifié)."""
+    """Start one item: now if a slot is free, otherwise schedule it. Return (item, scheduled)."""
     try:
         return start_item(item_id, owner_id), False
     except AppError as exc:
@@ -367,7 +369,7 @@ def start_or_schedule(item_id: Any, owner_id: int) -> tuple[WaitingItem, bool]:
 
 
 def start_all(owner_id: int) -> int:
-    """Planifie tous les éléments de ce compte qui attendent, dans l'ordre de sa liste. Renvoie leur nombre."""
+    """Schedule all pending items of this account, in list order. Return their number."""
     if not system_status()["ffmpeg"]:
         raise AppError(
             "ffmpeg_missing", "FFmpeg est introuvable sur le serveur : installez-le puis réessayez.", 503, True
@@ -381,9 +383,9 @@ def start_all(owner_id: int) -> int:
 
 
 def stop_scheduling(owner_id: int) -> int:
-    """Annule la planification des éléments de ce compte : ils reviennent « en attente ». Les
-    téléchargements déjà démarrés continuent, ainsi que la planification des autres comptes.
-    Renvoie le nombre d'éléments déplanifiés."""
+    """Cancel the schedule of this account's items: they become pending again. Started downloads and other
+    accounts' schedules continue. Return the number of unscheduled items.
+    """
     with _lock:
         mine = [i for i in scheduled_ids(owner_id)]
         _unschedule(mine)
@@ -391,7 +393,7 @@ def stop_scheduling(owner_id: int) -> int:
 
 
 def scheduled_ids(owner_id: int | None = None) -> set[str]:
-    """Éléments planifiés (ceux d'un compte, ou de tous si `owner_id` est None)."""
+    """Return the scheduled items (of one account, or all if `owner_id` is None)."""
     with _lock:
         ids = set(_scheduled)
     if owner_id is None or not ids:
@@ -403,7 +405,7 @@ def _schedule(items: Iterable[WaitingItem]) -> None:
     ids = [str(i.pk) for i in items if i.job_id is None]
     if not ids:
         return
-    WaitingItem.objects.filter(pk__in=ids).update(start_error={})  # nouvelle tentative : l'ancienne raison est périmée
+    WaitingItem.objects.filter(pk__in=ids).update(start_error={})  # retry: the old reason is stale
     with _lock:
         for item_id in ids:
             _scheduled[item_id] = None
@@ -417,7 +419,7 @@ def _unschedule(ids: Iterable[str]) -> None:
 
 
 # --------------------------------------------------------------------------
-# Répartiteur : lance les éléments planifiés, dans l'ordre, quand il y a de la place
+# Dispatcher: starts scheduled items in order when a slot is free
 # --------------------------------------------------------------------------
 def _ensure_dispatcher() -> None:
     global _dispatcher
@@ -430,29 +432,30 @@ def _ensure_dispatcher() -> None:
 
 
 def _record_failure(item_ids: Iterable[Any], error: AppError) -> None:
-    """Garde sur l'élément pourquoi il n'a pas pu démarrer : l'interface l'affiche (jamais d'échec muet)."""
+    """Record on the item why it could not start, so the web UI shows it (no silent failure)."""
     WaitingItem.objects.filter(pk__in=list(item_ids)).update(start_error=error.payload()["error"])
 
 
 def dispatch_next() -> bool:
-    """Essaie de lancer le premier élément planifié. Renvoie True quand il faut continuer sans
-    attendre (un élément est parti, ou a été écarté), False quand il faut attendre une place libre."""
+    """Try to start the first scheduled item. Return True to continue without waiting (an item started or
+    was discarded), False to wait for a free slot.
+    """
     with _lock:
         ids = list(_scheduled)
     if not ids:
         return True
     items = list(WaitingItem.objects.filter(pk__in=ids).order_by("position", "created_at"))
     known = {str(i.pk) for i in items}
-    _unschedule(i for i in ids if i not in known)  # retirés de la liste entre-temps
+    _unschedule(i for i in ids if i not in known)  # removed from the list meanwhile
     for item in items:
-        if item.job_id is not None:  # lancé par un autre chemin (bouton individuel)
+        if item.job_id is not None:  # started another way (single-item button)
             _unschedule([str(item.pk)])
             continue
         try:
             start_item(item.pk)
         except AppError as exc:
             if exc.code == "too_many_downloads":
-                return False  # tous les suivants attendront aussi : on patiente
+                return False  # all following ones will wait too
             _record_failure([item.pk], exc)
             _unschedule([str(item.pk)])
             return True
@@ -469,12 +472,12 @@ def _dispatch_loop() -> None:
         while True:
             with _lock:
                 if not _scheduled:
-                    _dispatcher = None  # décidé sous le verrou : un ajout simultané relance un fil
+                    _dispatcher = None  # decided under the lock: a concurrent add restarts a thread
                     return
             try:
                 proceed = dispatch_next()
             except Exception as exc:
-                # Erreur imprévue (base verrouillée, bogue) : on ne boucle pas indéfiniment, et on le dit.
+                # Unexpected error (locked database, bug): do not loop forever, and report it.
                 log.exception("Erreur dans le répartiteur de la liste d'attente")
                 with _lock:
                     stuck = list(_scheduled)

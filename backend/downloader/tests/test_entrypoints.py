@@ -1,11 +1,12 @@
-"""Les trois points d'entrée de la CLI se comportent de la même façon.
+"""The three CLI entry points behave the same way.
 
-    python core/ytmovie.py …        le lanceur (Windows, Linux, macOS)
-    ./core/ytmovie.sh …             le lanceur bash, qui appelle le précédent
-    python manage.py ytmovie …      la commande Django
+    python core/ytmovie.py ...        the launcher (Windows, Linux, macOS)
+    ./core/ytmovie.sh ...             the bash launcher, which calls the former
+    python manage.py ytmovie ...      the Django command
 
-Chaque test lance de vrais processus sur une COPIE du projet (sa propre racine, son `.env` et sa base) :
-l'arborescence réelle n'est jamais touchée, et la détection de la racine est vraiment exercée."""
+Each test runs real processes on a COPY of the project (its own root, `.env` and database): the
+real tree is never touched, and root detection is truly exercised.
+"""
 
 import os
 import shutil
@@ -20,16 +21,16 @@ from pathlib import Path
 from django.test import SimpleTestCase
 
 ROOT = Path(__file__).resolve().parents[2]
-BASH = shutil.which("bash") or ""  # vide : absent (les tests qui en ont besoin sont alors ignorés)
+BASH = shutil.which("bash") or ""  # empty: absent (tests that need it are then skipped)
 FFMPEG = bool(shutil.which("ffmpeg"))
 POSIX = os.name == "posix"
-BAD_URL = "https://vimeo.com/1"  # refusée avant tout accès réseau : message et code 2
+BAD_URL = "https://vimeo.com/1"  # rejected before any network access: message and code 2
 DEFAULT_ENV = "DJANGO_DEBUG=True\n"
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "tests", "node_modules", ".venv")
 
 
 def make_project(parent: Path, env_file: str = DEFAULT_ENV) -> Path:
-    """Copie minimale du projet : config, core, downloader, manage.py, requirements.txt."""
+    """Minimal copy of the project: config, core, downloader, manage.py, requirements.txt."""
     root = parent / "projet"
     root.mkdir()
     for name in ("accounts", "config", "core", "downloader"):
@@ -41,10 +42,10 @@ def make_project(parent: Path, env_file: str = DEFAULT_ENV) -> Path:
 
 
 def clean_env(path: str | None = None, **extra: str) -> dict[str, str]:
-    """Environnement de test : aucun réglage du développeur ne fuit dans les sous-processus."""
+    """Test environment: no developer setting leaks into the subprocesses."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("YTMOVIE_", "DJANGO_", "VIRTUAL_ENV"))}
     env.update(PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8")
-    # `python3` du lanceur bash : celui de ce test (il a les dépendances), pas un autre qui les installerait.
+    # `python3` of the bash launcher: this test's one (it has the dependencies), not one that would install them.
     env["PATH"] = path if path is not None else os.pathsep.join([str(Path(sys.executable).parent), env.get("PATH", "")])
     env.update(extra)
     return env
@@ -62,8 +63,13 @@ def commands(root: Path) -> dict[str, list[str]]:
 
 def execute(command: list[str], *args: str, cwd: Path | None = None, env: dict[str, str] | None = None):
     return subprocess.run(
-        [*command, *args], cwd=cwd, env=env or clean_env(), capture_output=True, text=True,
-        stdin=subprocess.DEVNULL, timeout=180,
+        [*command, *args],
+        cwd=cwd,
+        env=env or clean_env(),
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        timeout=180,
     )
 
 
@@ -74,13 +80,15 @@ class EntryPointCase(SimpleTestCase):
         self.parent = Path(self.tmp.name)
 
     def assert_same(self, results: dict, *, code=None):
-        """Même code de sortie, même sortie standard, même sortie d'erreur pour tous les points d'entrée."""
+        """Same exit code, standard output and error output for all entry points."""
         names = list(results)
         first = results[names[0]]
         for name in names[1:]:
             with self.subTest(entree=f"{names[0]} / {name}"):
-                self.assertEqual((first.returncode, first.stdout, first.stderr),
-                                 (results[name].returncode, results[name].stdout, results[name].stderr))
+                self.assertEqual(
+                    (first.returncode, first.stdout, first.stderr),
+                    (results[name].returncode, results[name].stdout, results[name].stderr),
+                )
         if code is not None:
             self.assertEqual(first.returncode, code, first.stderr)
 
@@ -92,7 +100,7 @@ class SameResultTests(EntryPointCase):
         super().setUpClass()
         cls._tmp = tempfile.TemporaryDirectory()
         cls.root = make_project(Path(cls._tmp.name))
-        execute(commands(cls.root)["lanceur"], BAD_URL, "-y", cwd=cls.root)  # crée la base une fois pour toutes
+        execute(commands(cls.root)["lanceur"], BAD_URL, "-y", cwd=cls.root)  # create the database once for all
 
     @classmethod
     def tearDownClass(cls):
@@ -134,7 +142,7 @@ class SameResultTests(EntryPointCase):
             with self.subTest(entree=name):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn("YTMOVIE_FRAGMENT_THREADS", result.stderr)
-        # les lanceurs présentent l'erreur ; manage.py laisse Django présenter la sienne
+        # launchers present the error; manage.py lets Django present its own
         self.assert_same({k: v for k, v in results.items() if k != "manage.py"})
         self.assertIn("Erreur : Configuration invalide", results["lanceur"].stderr)
         self.assertNotIn("Traceback", results["lanceur"].stderr)
@@ -144,8 +152,18 @@ class SameResultTests(EntryPointCase):
         for name, result in results.items():
             with self.subTest(entree=name):
                 self.assertEqual(result.returncode, 0, result.stderr)
-                for flag in ("--output", "--name", "--profile", "--quality", "--audio-lang", "--subs", "--auto-subs",
-                             "--cookies", "--cookies-from-browser", "--yes"):
+                for flag in (
+                    "--output",
+                    "--name",
+                    "--profile",
+                    "--quality",
+                    "--audio-lang",
+                    "--subs",
+                    "--auto-subs",
+                    "--cookies",
+                    "--cookies-from-browser",
+                    "--yes",
+                ):
                     self.assertIn(flag, result.stdout)
                 self.assertIn("Télécharge une vidéo YouTube ou Facebook", result.stdout.replace("\n", " "))
                 self.assertIn("Codes de sortie", result.stdout.replace("\n", " "))
@@ -186,11 +204,12 @@ class MissingFfmpegTests(EntryPointCase):
         wrapper = bin_dir / "python3"
         wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
         wrapper.chmod(0o755)
-        for tool in ("dirname", "readlink"):  # utilisés par ytmovie.sh ; aucun ne fournit FFmpeg
+        for tool in ("dirname", "readlink"):  # used by ytmovie.sh; none provides FFmpeg
             (bin_dir / tool).symlink_to(str(shutil.which(tool)))
         root = make_project(self.parent)
-        results = {n: execute(c, BAD_URL, "-y", cwd=root, env=clean_env(path=str(bin_dir)))
-                   for n, c in commands(root).items()}
+        results = {
+            n: execute(c, BAD_URL, "-y", cwd=root, env=clean_env(path=str(bin_dir))) for n, c in commands(root).items()
+        }
         self.assert_same(results, code=1)
         err = results["lanceur"].stderr
         self.assertIn("Erreur : FFmpeg est requis", err)
@@ -201,7 +220,7 @@ class MissingFfmpegTests(EntryPointCase):
 @unittest.skipUnless(POSIX and BASH and FFMPEG, "bash, POSIX et FFmpeg requis")
 class LauncherTests(EntryPointCase):
     def system_python(self) -> str:
-        """Un Python du système SANS les dépendances (il doit passer par .venv), sinon le test est ignoré."""
+        """A system Python WITHOUT the dependencies (it must go through .venv), else the test is skipped."""
         for folder in ("/usr/bin", "/usr/local/bin"):
             candidate = shutil.which("python3", path=folder)
             if not candidate:
@@ -213,7 +232,7 @@ class LauncherTests(EntryPointCase):
         self.skipTest("aucun Python 3.12 du système sans Django pour ce test")
 
     def fake_root_venv(self, root: Path) -> None:
-        """Un .venv à la racine dont l'interpréteur retrouve les dépendances de l'interpréteur de test."""
+        """A .venv at the root whose interpreter finds the dependencies of the test interpreter."""
         venv.EnvBuilder(with_pip=False).create(root / ".venv")
         (site_dir,) = list((root / ".venv" / "lib").glob("python*/site-packages"))
         paths = [p for p in site.getsitepackages() if Path(p).is_dir()]
@@ -227,7 +246,7 @@ class LauncherTests(EntryPointCase):
         other.mkdir()
         env = clean_env(path=f"{folder}:/bin")
         result = execute([BASH, str(root / "core" / "ytmovie.sh")], BAD_URL, "-y", cwd=other, env=env)
-        # Le Python du système n'a pas Django : l'adresse n'est jugée que si le script a basculé dans .venv.
+        # The system Python lacks Django: the address is only judged if the script switched to .venv.
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn("Seules les URL YouTube", result.stderr)
         self.assertFalse((root / "core" / ".venv").exists())
@@ -241,7 +260,9 @@ class LauncherTests(EntryPointCase):
         other.mkdir()
         result = execute([str(link)], BAD_URL, "-y", cwd=other)
         self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertTrue((root / "db.sqlite3").exists(), "la racine du projet doit être celle du script, pas le dossier courant")
+        self.assertTrue(
+            (root / "db.sqlite3").exists(), "la racine du projet doit être celle du script, pas le dossier courant"
+        )
         self.assertFalse((other / "db.sqlite3").exists())
 
     def test_reset_removes_the_root_venv_and_nothing_else(self):
@@ -249,12 +270,16 @@ class LauncherTests(EntryPointCase):
         root = make_project(self.parent)
         self.fake_root_venv(root)
         (root / "core" / "garde.txt").write_text("x")
-        result = execute([BASH, str(root / "core" / "ytmovie.sh")], "--reset", cwd=root, env=clean_env(path=f"{folder}:/bin"))
+        result = execute(
+            [BASH, str(root / "core" / "ytmovie.sh")], "--reset", cwd=root, env=clean_env(path=f"{folder}:/bin")
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(".venv supprimé", result.stdout)
         self.assertFalse((root / ".venv").exists())
         self.assertTrue((root / "core" / "garde.txt").exists())
-        again = execute([BASH, str(root / "core" / "ytmovie.sh")], "--reset", cwd=root, env=clean_env(path=f"{folder}:/bin"))
+        again = execute(
+            [BASH, str(root / "core" / "ytmovie.sh")], "--reset", cwd=root, env=clean_env(path=f"{folder}:/bin")
+        )
         self.assertIn("Aucun environnement", again.stdout)
 
     def test_a_script_outside_a_project_explains_what_is_wrong(self):

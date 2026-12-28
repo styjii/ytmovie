@@ -1,12 +1,11 @@
-"""Préparation de l'environnement d'exécution de la CLI.
+"""Preparation of the CLI runtime environment.
 
-Le projet n'a qu'UN environnement virtuel : `.venv` à la racine, celui du README
-(`python -m venv .venv`). L'application web, `python manage.py ytmovie` et les lanceurs
-(`core/ytmovie.py`, `core/ytmovie.sh`) l'utilisent donc avec les mêmes dépendances exactement
-(`requirements.txt`), sans second environnement ni installation en double.
+The project has a SINGLE virtual environment: `.venv` at the root. The web application,
+`python manage.py ytmovie` and the launchers (`core/ytmovie.py`, `core/ytmovie.sh`) use it with the
+same dependencies (`requirements.txt`).
 
-Ce module n'importe ni Django ni yt-dlp au chargement : il doit pouvoir tourner avant leur
-installation. Toutes ses erreurs sont des `YTMovieError`, affichées telles quelles par les lanceurs.
+This module imports neither Django nor yt-dlp at load time: it must run before they are installed.
+Its errors are all `YTMovieError`, shown as is by the launchers.
 """
 
 from __future__ import annotations
@@ -23,16 +22,16 @@ from typing import Any
 
 from .errors import YTMovieError
 
-MIN_PYTHON = (3, 12)  # Django 6.1, comme l'application web
-# Racine du projet : le dossier qui contient `manage.py` et `core/`, quel que soit le dossier
-# courant ou le lien symbolique par lequel le lanceur a été appelé (`__file__` est résolu).
+MIN_PYTHON = (3, 12)  # Django 6.1, like the web application
+# Project root: the folder holding `manage.py` and `core/`, whatever the current folder or the
+# symlink used to call the launcher (`__file__` is resolved).
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 VENV_DIR = PROJECT_ROOT / ".venv"
-REQUIREMENTS = PROJECT_ROOT / "requirements.txt"  # les mêmes dépendances que l'application web
-FALLBACK_REQUIREMENTS = ("yt-dlp[default]", "curl_cffi")  # si requirements.txt manquait
-UPDATE_REQUIREMENTS = ("yt-dlp[default]", "curl_cffi")  # ce que --update met à jour
-# Exécuté par l'interpréteur à vérifier : affiche, un par ligne, les paquets absents. Une seule
-# implémentation pour l'interpréteur courant comme pour celui de .venv.
+REQUIREMENTS = PROJECT_ROOT / "requirements.txt"  # same dependencies as the web application
+FALLBACK_REQUIREMENTS = ("yt-dlp[default]", "curl_cffi")  # if requirements.txt were missing
+UPDATE_REQUIREMENTS = ("yt-dlp[default]", "curl_cffi")  # what --update upgrades
+# Run by the interpreter to check: prints the missing packages, one per line. A single
+# implementation for both the current interpreter and the .venv one.
 _MISSING_CODE = (
     "import sys\n"
     "from importlib import metadata\n"
@@ -62,7 +61,7 @@ def in_project_venv() -> bool:
 
 
 def required_packages(path: Path | None = None) -> list[str]:
-    """Noms des paquets de requirements.txt (sans version, extras ni commentaires)."""
+    """Package names of requirements.txt (without versions, extras or comments)."""
     path = REQUIREMENTS if path is None else path
     if not path.exists():
         lines = list(FALLBACK_REQUIREMENTS)
@@ -78,12 +77,10 @@ def required_packages(path: Path | None = None) -> list[str]:
 
 
 def missing_dependencies(py: Path | None = None) -> list[str]:
-    """Paquets de requirements.txt absents de l'interpréteur `py` (par défaut : le courant)."""
+    """Packages of requirements.txt missing from interpreter `py` (default: the current one)."""
     names = required_packages()
-    result = subprocess.run(
-        [str(py or sys.executable), "-c", _MISSING_CODE, *names], capture_output=True, text=True
-    )
-    if result.returncode:  # interpréteur inutilisable : on considère tout comme absent
+    result = subprocess.run([str(py or sys.executable), "-c", _MISSING_CODE, *names], capture_output=True, text=True)
+    if result.returncode:  # unusable interpreter: consider everything missing
         return names
     return result.stdout.split()
 
@@ -100,16 +97,18 @@ def pip_install(py: Path) -> None:
 
 
 def create_environment() -> Path:
-    """Interpréteur de .venv, après l'avoir créé s'il n'existe pas encore."""
+    """Return the .venv interpreter, creating the environment if it does not exist."""
     py = venv_python()
     if py.exists():
         return py
     if VENV_DIR.exists() and any(VENV_DIR.iterdir()):
-        # Jamais effacé : il peut venir d'un autre système (Windows ↔ WSL) ou d'un autre outil.
-        if (VENV_DIR / "pyvenv.cfg").is_file():  # un vrai venv, mais d'un autre système ou cassé : --reset le supprime
+        # Never deleted: it may come from another system (Windows/WSL) or another tool.
+        if (VENV_DIR / "pyvenv.cfg").is_file():  # a real venv, but from another system or broken: --reset deletes it
             advice = "Il a été créé sous un autre système ou il est cassé : supprimez-le (python3 core/ytmovie.py --reset) puis relancez."
-        else:  # --reset refuserait d'y toucher : ce n'est pas un venv
-            advice = "Ce n'est pas un environnement virtuel : déplacez ou supprimez ce dossier vous-même, puis relancez."
+        else:  # --reset would refuse to touch it: not a venv
+            advice = (
+                "Ce n'est pas un environnement virtuel : déplacez ou supprimez ce dossier vous-même, puis relancez."
+            )
         raise YTMovieError(f"{VENV_DIR} existe mais ne contient pas d'interpréteur utilisable ici ({py}).\n{advice}")
     if importlib.util.find_spec("ensurepip") is None:
         raise YTMovieError(f"Le module venv (ensurepip) est absent.\n{VENV_HINT}")
@@ -117,9 +116,9 @@ def create_environment() -> Path:
     created_here = not VENV_DIR.exists()
     try:
         venv.EnvBuilder(with_pip=True).create(VENV_DIR)
-    except Exception as exc:  # ensurepip/venv incomplet, droits d'écriture, etc.
+    except Exception as exc:  # incomplete ensurepip/venv, write permissions, etc.
         if created_here:
-            shutil.rmtree(VENV_DIR, ignore_errors=True)  # pas de .venv à moitié créé
+            shutil.rmtree(VENV_DIR, ignore_errors=True)  # no half-created .venv
         raise YTMovieError(f"Création de .venv impossible : {exc}\n{VENV_HINT}") from exc
     return py
 
@@ -132,7 +131,7 @@ def _install_missing(py: Path) -> None:
 
 
 def environment_ready() -> bool:
-    """L'environnement qui serait utilisé a-t-il toutes les dépendances ? Ne modifie rien."""
+    """Tell whether the environment that would be used has all dependencies. Changes nothing."""
     if in_project_venv():
         return not missing_dependencies()
     py = venv_python()
@@ -140,14 +139,13 @@ def environment_ready() -> bool:
 
 
 def ensure_environment(entry_script: Path) -> None:
-    """Garantit que le programme tourne avec toutes les dépendances du projet.
+    """Ensure the program runs with all project dependencies.
 
-    - dans `.venv` : on y installe ce qui manque et on continue ;
-    - `.venv` existe, mais on n'est pas dedans : on y installe ce qui manque et on y relance
-      `entry_script` (c'est l'environnement de `manage.py`, pas l'interpréteur système) ;
-    - pas de `.venv` mais l'interpréteur courant a déjà tout (autre environnement activé,
-      conteneur, installation globale) : on l'utilise tel quel, sans rien créer ;
-    - sinon : création de `.venv`, installation, relance."""
+    - inside `.venv`: install what is missing and continue;
+    - `.venv` exists but is not active: install what is missing and relaunch `entry_script` in it;
+    - no `.venv` but the current interpreter has everything: use it as is, create nothing;
+    - otherwise: create `.venv`, install, relaunch.
+    """
     if in_project_venv():
         _install_missing(Path(sys.executable))
         return
@@ -158,13 +156,13 @@ def ensure_environment(entry_script: Path) -> None:
         py = create_environment()
     _install_missing(py)
     argv = [str(py), str(Path(entry_script).resolve()), *sys.argv[1:]]
-    if os.name == "nt":  # os.execv se comporte mal sous Windows
+    if os.name == "nt":  # os.execv misbehaves on Windows
         raise SystemExit(subprocess.call(argv))
     os.execv(str(py), argv)
 
 
 def update_dependencies() -> None:
-    """`--update` : crée .venv au besoin puis met à jour yt-dlp (YouTube change souvent)."""
+    """`--update`: create .venv if needed, then update yt-dlp (YouTube changes often)."""
     py = create_environment()
     subprocess.run([str(py), "-m", "pip", "install", "--upgrade", "pip"], check=False)
     if subprocess.run([str(py), "-m", "pip", "install", "--upgrade", *UPDATE_REQUIREMENTS]).returncode:
@@ -176,7 +174,7 @@ def update_dependencies() -> None:
 
 
 def reset_environment() -> None:
-    """`--reset` : supprime .venv (recréé au prochain lancement)."""
+    """`--reset`: delete .venv (recreated at the next launch)."""
     if not VENV_DIR.exists():
         print("Aucun environnement .venv à supprimer.")
         return
@@ -195,20 +193,20 @@ def reset_environment() -> None:
 
 
 def bootstrap_django() -> None:
-    """Charge l'application Django du projet (réglages, .env) pour la CLI.
+    """Load the project's Django application (settings, .env) for the CLI.
 
-    La CLI n'a pas de logique propre : elle utilise les services de l'interface web (`downloader/`),
-    donc la même configuration (.env), les mêmes cookies et les mêmes messages d'erreur. La base de
-    données et la validation de la configuration sont gérées par `downloader.cli`, pour que
-    `python manage.py ytmovie` se comporte exactement comme le lanceur."""
+    The CLI has no logic of its own: it uses the web services (`downloader/`), hence the same
+    configuration, cookies and error messages. Database and configuration validation are handled by
+    `downloader.cli`, so `python manage.py ytmovie` behaves exactly like the launcher.
+    """
     if str(PROJECT_ROOT) not in sys.path:
         sys.path.insert(0, str(PROJECT_ROOT))
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
-    os.environ.setdefault("YTMOVIE_CLI", "1")  # pas de serveur web : la clé secrète n'est pas exigée
+    os.environ.setdefault("YTMOVIE_CLI", "1")  # no web server: the secret key is not required
     import django
     from django.core.exceptions import ImproperlyConfigured
 
     try:
         django.setup()
-    except ImproperlyConfigured as exc:  # .env ou variable d'environnement invalide
+    except ImproperlyConfigured as exc:  # invalid .env or environment variable
         raise YTMovieError(f"Configuration invalide : {exc}") from None

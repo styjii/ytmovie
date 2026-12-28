@@ -104,13 +104,18 @@ class BuildAnalysisTests(SimpleTestCase):
         info["thumbnail"] = "https://evil.example/x.jpg"
         info["thumbnails"] = [{"url": "javascript:alert(1)"}, {"url": "http://i.ytimg.com/insecure.jpg"}]
         thumbnails: list[dict[str, Any]] = info["thumbnails"]
-        self.assertEqual(build_analysis(info, PARSED)["video"]["thumbnail"], "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg")
+        self.assertEqual(
+            build_analysis(info, PARSED)["video"]["thumbnail"], "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
+        )
         thumbnails.append({"url": "https://i.ytimg.com/vi/x/hq720.jpg", "width": 1280})
         self.assertEqual(build_analysis(info, PARSED)["video"]["thumbnail"], "https://i.ytimg.com/vi/x/hq720.jpg")
 
     def test_vertical_video_is_labelled_by_its_short_side(self):
         info = make_info()
-        info["formats"] = [_video(1, "mp4", "avc1.4d401f", 1080, 1920, 5_000_000), _video(2, "mp4", "avc1.4d401f", 720, 1280, 3_000_000)]
+        info["formats"] = [
+            _video(1, "mp4", "avc1.4d401f", 1080, 1920, 5_000_000),
+            _video(2, "mp4", "avc1.4d401f", 720, 1280, 3_000_000),
+        ]
         info["formats"] += [f for f in make_formats() if f.get("vcodec") == "none" and f["format_id"].startswith("140")]
         mp4 = {p["key"]: p for p in build_analysis(info, PARSED)["profiles"]}["mp4"]
         self.assertEqual([(r["label"], r["cap"]) for r in mp4["resolutions"]], [("720p", 1280), ("1080p", 1920)])
@@ -138,14 +143,19 @@ class BuildAnalysisTests(SimpleTestCase):
 
     def test_analysis_is_json_serialisable(self):
         import json
+
         json.dumps(analysis())
 
 
 class DownloadRequestTests(SimpleTestCase):
     def setUp(self):
         self.data = analysis()
-        self.ok = {"profile": "mp4", "resolution": "720", "audio_language": "fr-FR",
-                   "subtitles": {"manual": ["fr"], "automatic": ["en"]}}
+        self.ok = {
+            "profile": "mp4",
+            "resolution": "720",
+            "audio_language": "fr-FR",
+            "subtitles": {"manual": ["fr"], "automatic": ["en"]},
+        }
 
     def parse(self, **changes):
         return parse_download_request(self.data, {**self.ok, **changes})
@@ -158,10 +168,13 @@ class DownloadRequestTests(SimpleTestCase):
     def test_valid_request(self):
         options = self.parse()
         self.assertEqual((options.profile, options.resolution, options.cap), ("mp4", "720", 720))
-        self.assertEqual((options.audio_language, options.manual_subtitles, options.auto_subtitles), ("fr-FR", ("fr",), ("en",)))
+        self.assertEqual(
+            (options.audio_language, options.manual_subtitles, options.auto_subtitles), ("fr-FR", ("fr",), ("en",))
+        )
 
     def test_json_round_trip(self):
         from downloader.services.options import DownloadOptions
+
         options = self.parse()
         self.assertEqual(DownloadOptions.from_json(options.to_json()), options)
 
@@ -171,11 +184,11 @@ class DownloadRequestTests(SimpleTestCase):
     def test_options_the_video_does_not_have_are_refused(self):
         self.assertInvalid(profile="avi")
         self.assertInvalid(profile=None)
-        self.assertInvalid(resolution="2160")  # H.264 s'arrête à 1080p
+        self.assertInvalid(resolution="2160")  # H.264 stops at 1080p
         self.assertInvalid(resolution="9999")
         self.assertInvalid(resolution=None)
         self.assertInvalid(audio_language="ja-JP")
-        self.assertInvalid(subtitles={"manual": ["de"]})  # « de » n'existe qu'en automatique
+        self.assertInvalid(subtitles={"manual": ["de"]})  # "de" exists only as automatic
         self.assertInvalid(subtitles={"automatic": ["xx"]})
         self.assertInvalid(subtitles={"manual": ["all"]})
         self.assertInvalid(subtitles={"manual": [["fr"]]})

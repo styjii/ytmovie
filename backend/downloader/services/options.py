@@ -1,4 +1,4 @@
-"""Validation du choix de l'utilisateur contre l'analyse de la vidéo."""
+"""Validation of the user's choices against the video analysis."""
 
 from __future__ import annotations
 
@@ -14,13 +14,13 @@ MAX_SUBTITLE_CODES = 400
 @dataclass(frozen=True)
 class DownloadOptions:
     profile: str
-    resolution: str  # petit côté de l'image, ex. « 1080 »
-    cap: int  # plafond de hauteur transmis au sélecteur de formats
+    resolution: str  # short side of the picture, e.g. "1080"
+    cap: int  # height cap passed to the format selector
     audio_language: str | None
     manual_subtitles: tuple[str, ...] = ()
     auto_subtitles: tuple[str, ...] = ()
-    filename: str | None = None  # nom choisi, sans extension ; None : nom original de la vidéo
-    # Modifications apportées au nom (pour en informer l'utilisateur) ; non conservées en base.
+    filename: str | None = None  # chosen name, without extension; None: original video name
+    # Changes made to the name (to inform the user); not stored in the database.
     filename_notes: tuple[dict[str, str], ...] = ()
 
     def to_json(self) -> dict[str, Any]:
@@ -64,7 +64,7 @@ def _subtitle_codes(value: object, allowed: set[str], kind: str) -> tuple[str, .
 def parse_filename(
     analysis: dict[str, Any], raw: object, owner_id: int | None = None
 ) -> tuple[str, list[dict[str, str]]]:
-    """Nom du fichier demandé ; sans choix de l'utilisateur, le nom proposé (le titre original, sans identifiant)."""
+    """Return the requested file name, or the suggested one (original title, without identifier)."""
     if raw is None:
         video = analysis["video"]
         raw = naming.name_info(video, owner_id)["suggested"]
@@ -74,7 +74,7 @@ def parse_filename(
 def parse_download_request(
     analysis: dict[str, Any], payload: dict[str, Any], owner_id: int | None = None
 ) -> DownloadOptions:
-    """Refuse toute option que l'analyse ne propose pas pour cette vidéo."""
+    """Reject any option the analysis does not offer for this video."""
     profiles = {p["key"]: p for p in analysis["profiles"]}
     profile_key = payload.get("profile")
     if not isinstance(profile_key, str) or profile_key not in profiles:
@@ -94,7 +94,7 @@ def parse_download_request(
     elif not isinstance(audio, str) or audio not in languages:
         raise _invalid("Cette langue audio n'est pas disponible pour cette vidéo.")
     elif len(languages) <= 1:
-        audio = None  # une seule piste : aucune priorité à exprimer
+        audio = None  # a single track: no priority to express
 
     subtitles = payload.get("subtitles") or {}
     if not isinstance(subtitles, dict):

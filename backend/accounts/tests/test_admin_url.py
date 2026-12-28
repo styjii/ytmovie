@@ -1,4 +1,4 @@
-"""Adresse personnalisée de l'administration (`DJANGO_ADMIN_URL`)."""
+"""Custom Django admin address (`DJANGO_ADMIN_URL`)."""
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured

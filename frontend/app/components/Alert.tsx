@@ -4,4 +4,8 @@ interface AlertProps {
 }
 
 export const Alert = ({ text, kind = "alert-error" }: AlertProps) =>
-  text ? <div role="alert" className={`alert ${kind} text-sm appear`}>{text}</div> : null;
+  text ? (
+    <div role="alert" className={`alert ${kind} text-sm appear`}>
+      {text}
+    </div>
+  ) : null;

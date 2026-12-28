@@ -1,4 +1,4 @@
-"""Vérification et conversion MP4 (H.264 + AAC) : essais avec de vraies vidéos produites par FFmpeg."""
+"""MP4 (H.264 + AAC) check and conversion, tried on real videos produced by FFmpeg."""
 
 from __future__ import annotations
 
@@ -23,8 +23,22 @@ class MediaCheckTests(unittest.TestCase):
 
     def make(self, name, *args):
         subprocess.run(
-            ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=2",
-             "-f", "lavfi", "-i", "sine=frequency=440:duration=2", *args, str(self.dir / name)],
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=320x240:rate=25:duration=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=2",
+                *args,
+                str(self.dir / name),
+            ],
             check=True,
         )
         return self.dir / name
@@ -37,8 +51,16 @@ class MediaCheckTests(unittest.TestCase):
         cases = {
             "ok.mp4": (("-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"), True, []),
             "yuv444.mp4": (("-c:v", "libx264", "-pix_fmt", "yuv444p", "-c:a", "aac"), False, ["vidéo h264 yuv444p"]),
-            "opus.mp4": (("-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "libopus", "-strict", "-2"), False, ["audio opus"]),
-            "vp9.webm": (("-c:v", "libvpx-vp9", "-c:a", "libopus"), False, ["conteneur autre que MP4", "vidéo vp9", "audio opus"]),
+            "opus.mp4": (
+                ("-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "libopus", "-strict", "-2"),
+                False,
+                ["audio opus"],
+            ),
+            "vp9.webm": (
+                ("-c:v", "libvpx-vp9", "-c:a", "libopus"),
+                False,
+                ["conteneur autre que MP4", "vidéo vp9", "audio opus"],
+            ),
             "silent.mp4": (("-an", "-c:v", "libx264", "-pix_fmt", "yuv420p"), True, []),  # pas d'audio : conforme
         }
         for name, (args, compatible, problems) in cases.items():
@@ -72,19 +94,21 @@ class MediaCheckTests(unittest.TestCase):
         reencode = self.build("v.webm", "-c:v", "libvpx-vp9", "-c:a", "libopus", threads=3, preset="veryfast")
         self.assertEqual(reencode[reencode.index("-preset") + 1], "veryfast")
         positions = [i for i, a in enumerate(reencode) if a == "-threads"]
-        self.assertEqual(len(positions), 2)  # décodeur (avant -i) et encodeur (après)
+        self.assertEqual(len(positions), 2)  # decoder (before -i) and encoder (after)
         self.assertLess(positions[0], reencode.index("-i"))
         self.assertGreater(positions[1], reencode.index("-i"))
         self.assertTrue(all(reencode[i + 1] == "3" for i in positions))
-        # une simple copie de flux n'a ni encodeur ni fils à régler
-        copy = self.build("c.mp4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "libopus", "-strict", "-2", threads=3)
+        # a plain stream copy has no encoder or threads to tune
+        copy = self.build(
+            "c.mp4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "libopus", "-strict", "-2", threads=3
+        )
         self.assertNotIn("-threads", copy)
 
     def test_default_command_is_unchanged_apart_from_the_faster_preset(self):
         default = self.build("v.webm", "-c:v", "libvpx-vp9", "-c:a", "libopus")
-        self.assertNotIn("-threads", default)  # FFmpeg décide, comme avant
+        self.assertNotIn("-threads", default)  # FFmpeg decides, as before
         self.assertEqual(default[default.index("-preset") + 1], mediacheck.DEFAULT_PRESET)
-        self.assertEqual(default[default.index("-crf") + 1], "20")  # qualité : inchangée
+        self.assertEqual(default[default.index("-crf") + 1], "20")  # quality: unchanged
 
     def test_conversion_with_limited_threads_gives_a_compliant_mp4(self):
         path = self.make("t.webm", "-c:v", "libvpx-vp9", "-c:a", "libopus")
@@ -105,8 +129,22 @@ class MediaCheckTests(unittest.TestCase):
 
     def test_odd_dimensions_are_made_even_for_h264(self):
         path = self.dir / "odd.webm"
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=321x241:rate=25:duration=1",
-                        "-c:v", "libvpx-vp9", str(path)], check=True)
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=321x241:rate=25:duration=1",
+                "-c:v",
+                "libvpx-vp9",
+                str(path),
+            ],
+            check=True,
+        )
         outcome = mediacheck.ensure_mp4(path)
         self.assertEqual(self.streams(outcome.path), ("h264", "yuv420p", None))
 
@@ -115,7 +153,7 @@ class MediaCheckTests(unittest.TestCase):
         junk.write_bytes(b"pas une video" * 100)
         with self.assertRaises(mediacheck.MediaError):
             mediacheck.ensure_mp4(junk)
-        self.assertTrue(junk.exists())  # jamais supprimé en cas d'échec
+        self.assertTrue(junk.exists())  # never deleted on failure
 
     def test_cancellation_kills_ffmpeg_and_removes_the_partial_file(self):
         path = self.make("v.webm", "-c:v", "libvpx-vp9", "-c:a", "libopus")

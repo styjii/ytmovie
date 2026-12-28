@@ -1,4 +1,4 @@
-"""Lecture des corps de requête : taille bornée, objet JSON exigé."""
+"""Request body parsing: limited size, JSON object required."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from ..errors import AppError
 
 
 class LimitedJSONParser(BaseParser):
-    """JSON dont la taille est limitée par la vue (`view.max_body_bytes`)."""
+    """JSON whose size is limited by the view (`view.max_body_bytes`)."""
 
     media_type = "application/json"
 
@@ -21,7 +21,7 @@ class LimitedJSONParser(BaseParser):
             raise AppError("payload_too_large", "Requête trop volumineuse.", 413)
         try:
             data = json.loads(raw or b"{}")
-        except (ValueError, RecursionError):  # ValueError couvre aussi UnicodeDecodeError
+        except (ValueError, RecursionError):  # ValueError also covers UnicodeDecodeError
             raise AppError("invalid_json", "Requête illisible (JSON attendu).", 400) from None
         if not isinstance(data, dict):
             raise AppError("invalid_json", "Requête illisible (objet JSON attendu).", 400)

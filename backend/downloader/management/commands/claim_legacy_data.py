@@ -1,4 +1,4 @@
-"""Rattache à un compte les téléchargements et la liste d'attente créés avant l'authentification."""
+"""Assign to an account the downloads and waiting items created before authentication."""
 
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
@@ -24,7 +24,7 @@ class Command(BaseCommand):
         except User.DoesNotExist:
             raise CommandError(f"Compte introuvable : {username!r}.") from None
 
-        # Les rangs sont propres à chaque liste : les anciens éléments passent après ceux du compte.
+        # Positions are per list: old items go after the account's.
         last = max(WaitingItem.objects.filter(owner=owner).values_list("position", flat=True), default=-1)
         orphans = list(WaitingItem.objects.filter(owner__isnull=True).order_by("position", "created_at"))
         for rank, item in enumerate(orphans, start=last + 1):

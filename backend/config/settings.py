@@ -1,8 +1,7 @@
-"""
-Réglages Django du projet YTMovie.
+"""Django settings of the YTMovie project.
 
-Tout ce qui est sensible ou propre à la machine (clé secrète, hôtes, dossier de
-téléchargement, cookies) vient du fichier `.env` : voir `.env.example`.
+Everything sensitive or machine-specific (secret key, hosts, download folder, cookies) comes from
+the `.env` file: see `.env.example`.
 """
 
 import sys
@@ -23,24 +22,24 @@ from .admin_url import clean_admin_url
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 env = environ.Env()
-# Lit .env s'il existe ; les variables déjà définies dans l'environnement sont prioritaires.
+# Read .env if present; variables already set in the environment take precedence.
 environ.Env.read_env(BASE_DIR / ".env")
 
 
 def _env_list(name: str, default: list[str]) -> list[str]:
-    """Liste séparée par des virgules (comme `env.list`, dont le stub de types n'accepte pas de défaut)."""
+    """Comma-separated list (like `env.list`, whose type stub accepts no default)."""
     raw = env.str(name, default=",".join(default))
     return [item for item in raw.split(",") if item]
 
 
 def _absolute(value: str) -> Path:
-    """Chemin absolu ; un chemin relatif part de la racine du projet."""
+    """Absolute path; a relative path starts from the project root."""
     path = Path(value).expanduser()
     return path if path.is_absolute() else BASE_DIR / path
 
 
 # --------------------------------------------------------------------------
-# Sécurité
+# Security
 # --------------------------------------------------------------------------
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = env.bool("DJANGO_DEBUG", default=False)
@@ -48,14 +47,15 @@ DEBUG = env.bool("DJANGO_DEBUG", default=False)
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = env.str("DJANGO_SECRET_KEY", default="")
 def _is_cli_command() -> bool:
-    """`python manage.py ytmovie` : la CLI, comme le lanceur `core/ytmovie.py` (qui positionne
-    YTMOVIE_CLI lui-même, car sa ligne de commande est celle de la CLI)."""
+    """`python manage.py ytmovie`: the CLI, like the `core/ytmovie.py` launcher (which sets YTMOVIE_CLI
+    itself, since its command line is the CLI one).
+    """
     command = next((arg for arg in sys.argv[1:] if not arg.startswith("-")), None)
     return command == "ytmovie"
 
 
-# La CLI n'a pas de serveur web : la clé secrète n'y sert qu'à masquer d'éventuels secrets dans les
-# messages d'erreur. Elle n'est donc pas exigée, quel que soit le point d'entrée de la CLI.
+# The CLI has no web server: the secret key only serves to mask possible secrets in error
+# messages. It is therefore not required, whatever the CLI entry point.
 CLI = env.bool("YTMOVIE_CLI", default=_is_cli_command())
 if not SECRET_KEY and CLI:
     SECRET_KEY = "<REDACTED>"
@@ -73,25 +73,25 @@ if not SECRET_KEY:
 
 ALLOWED_HOSTS = _env_list("DJANGO_ALLOWED_HOSTS", ["localhost", "127.0.0.1", "[::1]"])
 
-# Origines autorisées pour les requêtes POST (CSRF) derrière un proxy ou en HTTPS,
+# Origins allowed for POST requests (CSRF) behind a proxy or over HTTPS,
 # par exemple : https://ytmovie.example.org
 CSRF_TRUSTED_ORIGINS = _env_list("DJANGO_CSRF_TRUSTED_ORIGINS", [])
-# Le jeton CSRF est lu dans la page (balise meta), jamais depuis JavaScript via le cookie.
+# The CSRF token is read from the page (meta tag), never by JavaScript from the cookie.
 CSRF_COOKIE_HTTPONLY = True
 CSRF_FAILURE_VIEW = "downloader.views.csrf_failure"
 
 # --- Sessions et cookies ---
-# Cookies nommés pour ce projet : sur « localhost », les cookies sont partagés entre tous les ports, et
-# un autre projet Django (« sessionid », « csrftoken ») se déconnecterait mutuellement avec celui-ci.
+# Project-specific cookie names: on "localhost" cookies are shared between all ports, and another
+# Django project ("sessionid", "csrftoken") and this one would sign each other out.
 SESSION_COOKIE_NAME = "ytmovie_session"
 CSRF_COOKIE_NAME = "ytmovie_csrf"
 SESSION_COOKIE_HTTPONLY = True  # jamais lisible depuis JavaScript
 SESSION_COOKIE_SAMESITE = "Lax"
 CSRF_COOKIE_SAMESITE = "Lax"
-SESSION_COOKIE_AGE = 14 * 24 * 3600  # durée d'une session « rester connecté » (14 jours)
-SESSION_EXPIRE_AT_BROWSER_CLOSE = False  # la case « rester connecté » de la page de connexion décide
-# Derrière HTTPS (proxy inverse), mettre DJANGO_SECURE_COOKIES=True : les cookies ne voyagent plus en clair.
-# Par défaut non, pour que la connexion fonctionne aussi en HTTP sur un réseau local de confiance.
+SESSION_COOKIE_AGE = 14 * 24 * 3600  # lifetime of a "remember me" session (14 days)
+SESSION_EXPIRE_AT_BROWSER_CLOSE = False  # the "remember me" box of the login page decides
+# Behind HTTPS (reverse proxy), set DJANGO_SECURE_COOKIES=True: cookies no longer travel in clear.
+# Off by default so that login also works over HTTP on a trusted local network.
 SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = env.bool("DJANGO_SECURE_COOKIES", default=False)
 SECURE_REFERRER_POLICY = "same-origin"
 
@@ -99,48 +99,48 @@ SECURE_REFERRER_POLICY = "same-origin"
 # --------------------------------------------------------------------------
 # YTMovie
 # --------------------------------------------------------------------------
-# Dossier des vidéos et sous-titres. Même règle que la CLI : YTMOVIE_DIR, sinon
-# le dossier par défaut du système (core.filenames.DestinationDirectory.default).
+# Folder for videos and subtitles. Same rule as the CLI: YTMOVIE_DIR, else the system default
+# (core.filenames.DestinationDirectory.default).
 _download_dir = env.str("YTMOVIE_DIR", default="").strip()
 YTMOVIE_DIR = _absolute(_download_dir) if _download_dir else DestinationDirectory.default().path
 
-# Cookies pour la vérification anti-robot de YouTube et les vidéos Facebook réservées aux comptes
-# connectés (au choix, jamais les deux).
-# Ces valeurs ne sont jamais affichées dans l'interface ni renvoyées par l'API.
+# Cookies for YouTube's anti-bot check and for Facebook videos reserved to signed-in accounts
+# (one or the other, never both).
+# These values are never shown in the UI nor returned by the API.
 _cookies_file = env.str("YTMOVIE_COOKIES_FILE", default="").strip()
 YTMOVIE_COOKIES_FILE = _absolute(_cookies_file) if _cookies_file else None
 YTMOVIE_COOKIES_FROM_BROWSER = env.str("YTMOVIE_COOKIES_FROM_BROWSER", default="").strip()
 
-# --- Gestion des cookies YouTube (page « Cookies » de l'interface) ---
-# `manage.py test` : jamais de lecture des vrais navigateurs ni de fichiers dans data/.
+# --- YouTube cookie management ("Cookies" page of the UI) ---
+# `manage.py test`: never read real browsers or files in data/.
 TESTING = len(sys.argv) > 1 and sys.argv[1] == "test"
-# Dossier privé du serveur : cookies importés (chiffrés) et clé de chiffrement. Jamais dans Git.
+# Private server folder: imported cookies (encrypted) and encryption key. Never in Git.
 _data_dir = env.str("YTMOVIE_DATA_DIR", default="").strip()
 YTMOVIE_DATA_DIR = (
     Path(tempfile.mkdtemp(prefix="ytmovie-test-data-"))
     if TESTING
     else (_absolute(_data_dir) if _data_dir else BASE_DIR / "data")
 )
-# Clé de chiffrement des cookies importés (base64 URL-safe de 32 octets). Sans elle, une clé est
-# créée dans YTMOVIE_DATA_DIR/cookies.key. Générer : python -c "import secrets,base64;print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
+# Encryption key of imported cookies (URL-safe base64 of 32 bytes). Without it, one is created in
+# YTMOVIE_DATA_DIR/cookies.key. Generate: python -c "import secrets,base64;print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
 YTMOVIE_COOKIES_KEY = env.str("YTMOVIE_COOKIES_KEY", default="").strip()
-# Exécution locale ou distante : « auto » (détection), « local » ou « remote ».
-# En local, les navigateurs de la machine sont détectés et utilisables automatiquement.
+# Local or remote execution: "auto" (detection), "local" or "remote".
+# When local, the machine's browsers are detected and usable automatically.
 YTMOVIE_MODE = env.str("YTMOVIE_MODE", default="remote" if TESTING else "auto").strip().lower()
 YTMOVIE_COOKIES_MAX_BYTES = env.int("YTMOVIE_COOKIES_MAX_BYTES", default=512 * 1024)
-# Durée de validité d'un jeton d'import (extension ou agent), en jours.
+# Lifetime of an import token (extension or agent), in days.
 YTMOVIE_AGENT_TOKEN_DAYS = max(1, env.int("YTMOVIE_AGENT_TOKEN_DAYS", default=30))
-# Par défaut, importer des cookies exige HTTPS ou un accès depuis le serveur lui-même :
-# des cookies de session transitent. « True » accepte le HTTP en clair (réseau local de confiance).
+# By default, importing cookies requires HTTPS or access from the server itself, because session
+# cookies are transmitted. "True" accepts plain HTTP (trusted local network).
 YTMOVIE_ALLOW_INSECURE_COOKIES = env.bool("YTMOVIE_ALLOW_INSECURE_COOKIES", default=False)
 
-# Adresse de l'administration (un seul endroit à modifier : DJANGO_ADMIN_URL dans .env).
+# Admin address (a single place to change: DJANGO_ADMIN_URL in .env).
 ADMIN_URL = clean_admin_url(env.str("DJANGO_ADMIN_URL", default=""))
 
-# Authentification de la page Cookies : l'administration Django existante (compte « staff »
-# avec la permission « manage_cookies » ; un superutilisateur l'a d'office).
-# Comptes : inscription ouverte (YTMOVIE_ALLOW_SIGNUP=False la ferme : les comptes se créent alors avec
-# « manage.py createsuperuser » ou dans l'administration), limites contre les essais répétés.
+# Authentication of the Cookies page: the existing Django admin ("staff" account with the
+# "manage_cookies" permission; a superuser has it by default).
+# Accounts: open sign-up (YTMOVIE_ALLOW_SIGNUP=False closes it: accounts are then created with
+# "manage.py createsuperuser" or in the admin), limits against repeated attempts.
 YTMOVIE_ALLOW_SIGNUP = env.bool("YTMOVIE_ALLOW_SIGNUP", default=True)
 YTMOVIE_LOGIN_MAX_ATTEMPTS = max(1, env.int("YTMOVIE_LOGIN_MAX_ATTEMPTS", default=5))  # échecs par identifiant et adresse
 YTMOVIE_LOGIN_LOCK_MINUTES = max(1, env.int("YTMOVIE_LOGIN_LOCK_MINUTES", default=15))
@@ -169,11 +169,11 @@ def _auto_int(name: str, auto, maximum: int = 16):
         raise ImproperlyConfigured(f"{name} doit valoir « auto » ou un nombre entier (reçu : {raw!r}).") from None
 
 
-# Fragments HLS/DASH téléchargés en parallèle, par téléchargement (1 = un seul à la fois).
+# HLS/DASH fragments downloaded in parallel, per download (1 = one at a time).
 YTMOVIE_FRAGMENT_THREADS = _auto_int(
     "YTMOVIE_FRAGMENT_THREADS", hardware.fragment_threads(YTMOVIE_RESOURCES, YTMOVIE_MAX_CONCURRENT_DOWNLOADS)
 )
-# Fils FFmpeg d'une conversion H.264 ; None = calculé à chaque conversion d'après les tâches actives.
+# FFmpeg threads of an H.264 conversion; None = computed at each conversion from the active jobs.
 YTMOVIE_FFMPEG_THREADS = _auto_int("YTMOVIE_FFMPEG_THREADS", None)
 _x264_preset = env.str("YTMOVIE_X264_PRESET", default="auto").strip().lower()
 if _x264_preset in ("", "auto"):
@@ -202,7 +202,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
-    # Fichiers statiques de l'administration, même avec DJANGO_DEBUG=False (sans serveur web dédié).
+    # Admin static files, even with DJANGO_DEBUG=False (without a dedicated web server).
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.middleware.csp.ContentSecurityPolicyMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -211,11 +211,11 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
-    # En dernier : remplace la page 404 technique quand DEBUG=True (voir config/errors.py).
+    # Last: replaces the technical 404 page when DEBUG=True (see config/errors.py).
     "config.errors.DebugNotFoundMiddleware",
 ]
 
-# API (Django REST Framework). Refus par défaut : toute nouvelle vue exige un compte connecté.
+# API (Django REST Framework). Denied by default: any new view requires a signed-in account.
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ["downloader.api.authentication.AppSessionAuthentication"],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
@@ -252,11 +252,10 @@ DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
         "NAME": BASE_DIR / "db.sqlite3",
-        # Les téléchargements écrivent leur progression depuis des threads :
-        # on laisse SQLite patienter plutôt que d'échouer sur un verrou.
+        # Downloads write their progress from threads:
+        # let SQLite wait rather than fail on a lock.
         "OPTIONS": {"timeout": 20, "transaction_mode": "IMMEDIATE"},
-        # Base de test dans un fichier (et non en mémoire partagée) : les tests
-        # lancent de vrais threads de téléchargement.
+        # Test database in a file (not shared memory): the tests start real download threads.
         "TEST": {"NAME": BASE_DIR / "test_db.sqlite3"},
     }
 }
@@ -294,25 +293,25 @@ USE_I18N = True
 USE_TZ = True
 
 
-# Fichiers statiques du backend : administration Django uniquement.
+# Backend static files: Django admin only.
 # Le frontend React (frontend/) a son propre build et ne passe jamais par Django.
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
-try:  # WhiteNoise signale un avertissement si le dossier n'existe pas encore
+try:  # WhiteNoise warns if the folder does not exist yet
     STATIC_ROOT.mkdir(exist_ok=True)
 except OSError:
     pass
-# En production : « python manage.py collectstatic » copie les fichiers dans STATIC_ROOT.
-# Sans cette étape, WhiteNoise sert directement ceux des applications.
+# In production, "python manage.py collectstatic" copies the files into STATIC_ROOT.
+# Without that step, WhiteNoise serves the applications' files directly.
 WHITENOISE_USE_FINDERS = True
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 
-# Content Security Policy des réponses de Django (administration et API). Elle ne couvre pas
-# les pages React, servies par leur propre serveur.
+# Content Security Policy of Django responses (admin and API). It does not cover the React pages,
+# which are served by their own server.
 SECURE_CSP = {
     "default-src": [CSP.SELF],
     "script-src": [CSP.SELF],
@@ -330,8 +329,8 @@ SECURE_CSP = {
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
-# Réinitialisation du mot de passe : sans YTMOVIE_EMAIL_HOST, le message (avec son lien) s'affiche dans la
-# console du serveur ; avec, il part par SMTP (voir .env.example).
+# Password reset: without YTMOVIE_EMAIL_HOST, the message (with its link) is printed in the server
+# console; with it, it is sent over SMTP (see .env.example).
 DEFAULT_FROM_EMAIL = env.str("YTMOVIE_EMAIL_FROM", default="YTMovie <webmaster@localhost>")
 _email_host = env.str("YTMOVIE_EMAIL_HOST", default="").strip()
 if _email_host and not TESTING:

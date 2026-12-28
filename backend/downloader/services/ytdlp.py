@@ -1,8 +1,7 @@
-"""Passerelle vers yt-dlp : options communes, journal silencieux, hooks.
+"""Gateway to yt-dlp: common options, silent logger, hooks.
 
-Les arguments viennent de `core.command` (la même ligne de commande que la CLI) ;
-`yt_dlp.parse_options` les convertit en options pour l'API Python, ce qui permet
-d'y brancher des hooks de progression sans dupliquer la logique de téléchargement.
+Arguments come from `core.command` (the same command line as the CLI); `yt_dlp.parse_options` turns
+them into Python API options, so progress hooks can be attached without duplicating download logic.
 """
 
 from __future__ import annotations
@@ -17,11 +16,11 @@ from ..errors import AppError, clean_message
 
 
 class CollectingLogger:
-    """Logger yt-dlp qui ne parle pas sur la console et garde les derniers messages."""
+    """yt-dlp logger that prints nothing and keeps the latest messages."""
 
     def __init__(self, keep: int = 30) -> None:
-        self.lines: list[str] = []  # avertissements et erreurs, nettoyés, du plus ancien au plus récent
-        self.errors: list[str] = []  # sous-ensemble : ce que yt-dlp a signalé comme erreur
+        self.lines: list[str] = []  # cleaned warnings and errors, oldest first
+        self.errors: list[str] = []  # subset that yt-dlp reported as errors
         self._keep = keep
 
     def _add(self, msg: object, error: bool = False) -> None:
@@ -34,7 +33,7 @@ class CollectingLogger:
             self.errors.append(line)
             del self.errors[: -self._keep]
 
-    def debug(self, msg: object) -> None:  # yt-dlp envoie aussi l'info ici
+    def debug(self, msg: object) -> None:  # yt-dlp also sends information here
         pass
 
     def info(self, msg: object) -> None:
@@ -48,9 +47,10 @@ class CollectingLogger:
 
 
 def build_ydl_opts(args: list[str], source=None) -> tuple[Any, CollectingLogger]:
-    """Options de l'API yt-dlp pour une liste d'arguments de la CLI.
+    """Return yt-dlp API options for a list of CLI arguments.
 
-    `source` : source de cookies choisie par `services.cookies` (aucun cookie si absente)."""
+    `source`: cookie source chosen by `services.cookies` (no cookie when absent).
+    """
     import yt_dlp
 
     try:
@@ -65,12 +65,12 @@ def build_ydl_opts(args: list[str], source=None) -> tuple[Any, CollectingLogger]
             "Le fichier de cookies indiqué dans .env est introuvable.",
             status=500,
         ) from None
-    # --ignore-config : on n'hérite pas d'un yt-dlp.conf personnel (sortie, proxy…),
-    # pour que le comportement soit le même sur toutes les machines.
+    # --ignore-config: do not inherit a personal yt-dlp.conf (output, proxy, etc.),
+    # so that behaviour is the same on every machine.
     argv = ["--ignore-config", *common, *args]
     try:
         parsed = yt_dlp.parse_options(argv)
-    except SystemExit:  # optparse quitte au lieu de lever une exception
+    except SystemExit:  # optparse exits instead of raising
         raise AppError(
             "config_error",
             "Les options yt-dlp sont invalides. Vérifiez la configuration des cookies "
@@ -80,8 +80,8 @@ def build_ydl_opts(args: list[str], source=None) -> tuple[Any, CollectingLogger]
     logger = CollectingLogger()
     opts = dict(parsed.ydl_opts)
     opts.update(
-        # La CLI ignore les erreurs par défaut ; ici on veut les recevoir en exception,
-        # sinon la cause réelle (vidéo privée, réseau, anti-robot) serait perdue.
+        # The CLI ignores errors by default; here they must raise,
+        # or the real cause (private video, network, anti-bot) would be lost.
         ignoreerrors=False,
         quiet=True,
         no_warnings=True,

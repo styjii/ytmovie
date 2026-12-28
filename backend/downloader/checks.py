@@ -1,4 +1,4 @@
-"""Vérifications système affichées par `manage.py check` et au lancement du serveur."""
+"""System checks reported by `manage.py check` and at server start-up."""
 
 from __future__ import annotations
 
@@ -19,8 +19,7 @@ def check_ytmovie(app_configs, **kwargs):
         problems.append(
             Warning(
                 "FFmpeg est introuvable : les téléchargements seront refusés.",
-                hint="Linux : sudo apt install ffmpeg. Windows : winget install Gyan.FFmpeg, "
-                "puis rouvrir le terminal.",
+                hint="Linux : sudo apt install ffmpeg. Windows : winget install Gyan.FFmpeg, puis rouvrir le terminal.",
                 id="downloader.W001",
             )
         )
@@ -71,7 +70,7 @@ def check_ytmovie(app_configs, **kwargs):
             )
         )
 
-    # Les cookies importés sont chiffrés dans YTMOVIE_DATA_DIR : le dossier doit être privé et hors de Git.
+    # Imported cookies are encrypted in YTMOVIE_DATA_DIR: keep it private and out of Git.
     data_dir = Path(settings.YTMOVIE_DATA_DIR)
     if data_dir.exists() and not os.access(data_dir, os.W_OK):
         problems.append(

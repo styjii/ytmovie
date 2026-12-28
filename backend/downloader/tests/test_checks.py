@@ -1,4 +1,4 @@
-"""Vérifications de configuration de `manage.py check`."""
+"""Configuration checks of `manage.py check`."""
 
 import tempfile
 from unittest import mock
@@ -13,9 +13,15 @@ from downloader import checks
 class ConfigurationCheckTests(SimpleTestCase):
     def ids(self, **settings):
         with tempfile.TemporaryDirectory() as folder:
-            values = {"YTMOVIE_DIR": folder, "YTMOVIE_DATA_DIR": folder, "YTMOVIE_COOKIES_FILE": "",
-                      "YTMOVIE_COOKIES_FROM_BROWSER": "", "YTMOVIE_MODE": "auto",
-                      "YTMOVIE_ALLOW_INSECURE_COOKIES": False, **settings}
+            values = {
+                "YTMOVIE_DIR": folder,
+                "YTMOVIE_DATA_DIR": folder,
+                "YTMOVIE_COOKIES_FILE": "",
+                "YTMOVIE_COOKIES_FROM_BROWSER": "",
+                "YTMOVIE_MODE": "auto",
+                "YTMOVIE_ALLOW_INSECURE_COOKIES": False,
+                **settings,
+            }
             with override_settings(**values):
                 return {p.id for p in checks.check_ytmovie(None)}
 

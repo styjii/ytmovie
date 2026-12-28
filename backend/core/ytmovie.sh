@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# ytmovie.sh — lanceur du téléchargeur YouTube et Facebook (Linux, Xubuntu, macOS ; bash ou zsh)
+# ytmovie.sh: YouTube and Facebook downloader launcher (Linux, Xubuntu, macOS; bash or zsh)
 #
-#   ./ytmovie.sh [URL] [options]       télécharge (questions dans le terminal si besoin)
-#   ./ytmovie.sh --update              prépare ou met à jour .venv et yt-dlp
-#   ./ytmovie.sh --reset               supprime .venv (recréé au prochain lancement)
-#   ./ytmovie.sh --help                aide
+#   ./ytmovie.sh [URL] [options]       download (asks questions in the terminal if needed)
+#   ./ytmovie.sh --update              prepare or update .venv and yt-dlp
+#   ./ytmovie.sh --reset               delete .venv (recreated at the next launch)
+#   ./ytmovie.sh --help                help
 #
-# Ce script se contente de retrouver la racine du projet et un Python >= 3.12, puis de passer la
-# main, avec les mêmes arguments, à core/ytmovie.py. C'est lui qui utilise l'environnement virtuel
-# du projet (.venv, À LA RACINE : celui de `python manage.py`), le crée au besoin, y installe
-# requirements.txt et vérifie FFmpeg. Même programme que `python manage.py ytmovie` : mêmes options,
-# même configuration (.env), mêmes cookies, mêmes messages et codes de sortie.
+# This script only finds the project root and a Python >= 3.12, then hands over, with the same
+# arguments, to core/ytmovie.py. The latter uses the project virtual environment (.venv, AT THE
+# ROOT: the one of `python manage.py`), creates it if needed, installs requirements.txt in it and
+# checks FFmpeg. Same program as `python manage.py ytmovie`: same options, same configuration
+# (.env), same cookies, same messages and exit codes.
 
 set -euo pipefail
 
-# Dossier réel du script, même appelé via un lien symbolique ou un alias.
+# Real folder of the script, even when called through a symlink or an alias.
 src="${BASH_SOURCE[0]:-$0}"
 while [ -L "$src" ]; do
     dir="$(cd -P "$(dirname "$src")" >/dev/null 2>&1 && pwd)"
@@ -45,5 +45,5 @@ done
   Xubuntu / Ubuntu : sudo apt install python3 python3-venv
   macOS            : brew install python"
 
-# --- lancement : le dossier courant est conservé (-o relatif, cookies.txt relatif…) ----------
+# --- launch: the current folder is kept (relative -o, relative cookies.txt, etc.) ----------
 exec "$PYTHON" "$MAIN" "$@"

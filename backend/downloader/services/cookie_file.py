@@ -1,12 +1,12 @@
-"""Lecture et validation d'un fichier de cookies au format Netscape (« cookies.txt »).
+"""Reading and validation of a Netscape-format cookie file ("cookies.txt").
 
-Module sans dépendance à Django. Principes :
-- on ne garde que les cookies utiles aux plateformes prises en charge (YouTube/Google, Facebook :
-  voir `core.platforms`), le reste est écarté (minimisation) ;
-- une erreur de format ou un fichier inutilisable est refusé, avec un message qui ne
-  reprend jamais le contenu du fichier (seulement des numéros de lignes) ;
-- un fichier au format correct n'est PAS présenté comme valide auprès du site : l'analyse
-  décrit ce qu'il contient (cookies de session présents, expirés), rien de plus.
+Module without Django dependency. Principles:
+- keep only cookies useful to the supported platforms (YouTube/Google, Facebook: see
+  `core.platforms`), discard the rest (minimisation);
+- reject a format error or unusable file with a message that never repeats file content (only line
+  numbers);
+- a well-formed file is NOT presented as accepted by the site: the analysis only describes what it
+  contains (session cookies present, expired).
 """
 
 from __future__ import annotations
@@ -23,19 +23,20 @@ HEADER = "# Netscape HTTP Cookie File"
 HTTP_ONLY_PREFIX = "#HttpOnly_"
 MAX_LINE_BYTES = 8192
 MAX_COOKIES = 3000
-# Domaines conservés : le reste (autres sites présents dans l'export) est écarté avant stockage.
+# Kept domains: the rest (other sites in the export) is discarded before storage.
 KEPT_DOMAINS = platforms.cookie_domains()
-# Cookies qui prouvent qu'une session est ouverte (leur présence n'est pas une preuve de validité).
+# Cookies showing that a session is open (their presence does not prove validity).
 LOGIN_COOKIES = platforms.login_cookie_names()
 _DOMAIN_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _BAD_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
 def login_platforms(cookies: Iterable[tuple[str, str]]) -> list[str]:
-    """Plateformes pour lesquelles des cookies de session sont présents.
+    """Return the platforms for which session cookies are present.
 
-    `cookies` : couples (domaine, nom). Un cookie de session ne compte que pour la plateforme
-    dont il porte le domaine (un cookie « xs » de facebook.com n'ouvre pas de session YouTube)."""
+    `cookies`: (domain, name) pairs. A session cookie counts only for the platform whose domain it
+    carries.
+    """
     pairs = [(d.lstrip(".").lower(), n) for d, n in cookies]
     return [
         p.key
@@ -45,7 +46,7 @@ def login_platforms(cookies: Iterable[tuple[str, str]]) -> list[str]:
 
 
 class CookieFileError(ValueError):
-    """Fichier refusé. `code` est stable ; `message` est destiné à l'utilisateur."""
+    """Rejected file. `code` is stable; `message` is meant for the user."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -59,7 +60,7 @@ class Cookie:
     subdomains: bool
     path: str
     secure: bool
-    expires: int  # 0 : cookie de session
+    expires: int  # 0: session cookie
     name: str
     value: str
     http_only: bool = False
@@ -67,8 +68,15 @@ class Cookie:
     def line(self) -> str:
         domain = (HTTP_ONLY_PREFIX if self.http_only else "") + self.domain
         return "\t".join(
-            (domain, "TRUE" if self.subdomains else "FALSE", self.path,
-             "TRUE" if self.secure else "FALSE", str(self.expires), self.name, self.value)
+            (
+                domain,
+                "TRUE" if self.subdomains else "FALSE",
+                self.path,
+                "TRUE" if self.secure else "FALSE",
+                str(self.expires),
+                self.name,
+                self.value,
+            )
         )
 
     def is_expired(self, now: float) -> bool:
@@ -81,28 +89,33 @@ class Cookie:
 
 @dataclass
 class Analysis:
-    """Description d'un fichier de cookies, sans aucune valeur de cookie."""
+    """Description of a cookie file, without any cookie value."""
 
     cookies: int = 0
     dropped: int = 0
     expired: int = 0
     domains: list[str] = field(default_factory=list)
-    has_login: bool = False  # session ouverte sur au moins une plateforme
-    logins: list[str] = field(default_factory=list)  # clés des plateformes avec session (« youtube »…)
+    has_login: bool = False  # session open on at least one platform
+    logins: list[str] = field(default_factory=list)  # keys of the platforms with a session ("youtube", etc.)
     login_expires_at: str | None = None
     warnings: list[str] = field(default_factory=list)
 
     def public(self) -> dict:
         return {
-            "cookies": self.cookies, "dropped": self.dropped, "expired": self.expired,
-            "domains": self.domains, "has_login": self.has_login, "logins": self.logins,
-            "login_expires_at": self.login_expires_at, "warnings": self.warnings,
+            "cookies": self.cookies,
+            "dropped": self.dropped,
+            "expired": self.expired,
+            "domains": self.domains,
+            "has_login": self.has_login,
+            "logins": self.logins,
+            "login_expires_at": self.login_expires_at,
+            "warnings": self.warnings,
         }
 
 
 @dataclass(frozen=True)
 class Validated:
-    text: str  # fichier normalisé, à ne jamais journaliser ni renvoyer
+    text: str  # normalised file: never log or return it
     analysis: Analysis
 
 
@@ -120,9 +133,9 @@ def decode(raw: bytes) -> str:
 def _parse_line(line: str) -> Cookie:
     http_only = line.startswith(HTTP_ONLY_PREFIX)
     if http_only:
-        line = line[len(HTTP_ONLY_PREFIX):]
+        line = line[len(HTTP_ONLY_PREFIX) :]
     parts = line.split("\t")
-    if len(parts) == 6:  # certains exports omettent la tabulation finale d'une valeur vide
+    if len(parts) == 6:  # some exports omit the trailing tab of an empty value
         parts.append("")
     if len(parts) != 7:
         raise ValueError("champs")
@@ -143,15 +156,14 @@ def _parse_line(line: str) -> Cookie:
 
 
 def validate(text: str, now: float | None = None) -> Validated:
-    """Vérifie un fichier cookies.txt et renvoie sa version normalisée (cookies utiles seulement)."""
+    """Check a cookies.txt file and return its normalised version (useful cookies only)."""
     now = time.time() if now is None else now
     if not text.strip():
         raise CookieFileError("empty", "Le fichier est vide.")
     if text.lstrip().startswith(("[", "{")):
         raise CookieFileError(
             "format",
-            "Ce fichier semble être au format JSON. Exportez les cookies au format "
-            "Netscape (« cookies.txt »).",
+            "Ce fichier semble être au format JSON. Exportez les cookies au format Netscape (« cookies.txt »).",
         )
     parsed: list[Cookie] = []
     bad: list[int] = []
@@ -180,7 +192,7 @@ def validate(text: str, now: float | None = None) -> Validated:
 
     kept = [c for c in parsed if c.is_kept()]
     if not kept:
-        # Le code « no_youtube » date de l'époque où seul YouTube était pris en charge : conservé.
+        # The "no_youtube" code dates from when only YouTube was supported.
         sites = ", ".join(p.site for p in platforms.PLATFORMS.values())
         raise CookieFileError(
             "no_youtube",
@@ -190,8 +202,9 @@ def validate(text: str, now: float | None = None) -> Validated:
     alive = [c for c in kept if not c.is_expired(now)]
     if not alive:
         raise CookieFileError(
-            "expired", f"Tous les cookies {platforms.names()} de ce fichier ont expiré : reconnectez-vous "
-            "au site puis réexportez-les."
+            "expired",
+            f"Tous les cookies {platforms.names()} de ce fichier ont expiré : reconnectez-vous "
+            "au site puis réexportez-les.",
         )
 
     logins = login_platforms((c.domain, c.name) for c in alive)
@@ -204,9 +217,7 @@ def validate(text: str, now: float | None = None) -> Validated:
         domains=sorted({c.domain.lstrip(".").lower() for c in alive}),
         has_login=bool(logins),
         logins=logins,
-        login_expires_at=(
-            datetime.fromtimestamp(min(expiries), timezone.utc).isoformat() if expiries else None
-        ),
+        login_expires_at=(datetime.fromtimestamp(min(expiries), timezone.utc).isoformat() if expiries else None),
     )
     if not logins:
         analysis.warnings.append(

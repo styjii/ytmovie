@@ -1,4 +1,4 @@
-"""Erreurs applicatives : messages lisibles, codes stables, aucune fuite de secret."""
+"""Application errors: readable messages, stable codes, no secret leak."""
 
 from __future__ import annotations
 
@@ -16,10 +16,10 @@ MAX_DETAIL_LENGTH = 2000
 
 
 class AppError(Exception):
-    """Erreur destinée à l'utilisateur, avec un code stable et un statut HTTP.
+    """Error meant for the user, with a stable code and an HTTP status.
 
-    `message` est la phrase lisible ; `detail` garde le texte technique d'origine
-    (yt-dlp, système de fichiers…), nettoyé des secrets, pour qu'aucune cause ne se perde.
+    `message` is the readable sentence; `detail` keeps the original technical text (yt-dlp, file system),
+    stripped of secrets, so that no cause is lost.
     """
 
     def __init__(
@@ -49,7 +49,7 @@ class AppError(Exception):
 
 
 def clean_message(text: object, limit: int = MAX_MESSAGE_LENGTH) -> str:
-    """Nettoie un message venu de yt-dlp : sans codes ANSI, chemins ni secrets."""
+    """Clean a yt-dlp message: no ANSI codes, paths or secrets."""
     value = LEVEL_RE.sub("", ANSI_RE.sub("", str(text)).strip())
     secrets = [
         str(getattr(settings, "YTMOVIE_COOKIES_FILE", "") or ""),
@@ -66,22 +66,22 @@ def clean_message(text: object, limit: int = MAX_MESSAGE_LENGTH) -> str:
 
 
 def describe_exception(exc: BaseException) -> str:
-    """« TypeDErreur: message » nettoyé : la cause technique complète, pour l'affichage détaillé."""
+    """Cleaned "ErrorType: message": the full technical cause, for detailed display."""
     text = clean_message(exc, MAX_DETAIL_LENGTH)
     return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
 
 
 def _auth_hint(platform: str | None = None) -> str:
-    """Conseil sur les cookies, adapté à la source réellement utilisée (voir services.cookies)."""
+    """Cookie advice matching the source actually used (see services.cookies)."""
     try:
         from .services import cookies
 
         return cookies.auth_failure_hint(platform)
-    except Exception:  # base indisponible, import circulaire au démarrage…
+    except Exception:  # database unavailable, circular import at start-up, etc.
         return "Configurez des cookies (Paramètres > Cookies), puis réessayez."
 
 
-# « {platform} » est remplacé par le nom de la plateforme de la vidéo (YouTube, Facebook…).
+# "{platform}" is replaced by the video platform name (YouTube, Facebook, etc.).
 _AUTH_MESSAGES = {
     "bot_check": "{platform} demande de confirmer que vous n'êtes pas un robot.",
     "age_restricted": "Cette vidéo est réservée aux adultes : une session {platform} connectée est nécessaire.",
@@ -89,7 +89,7 @@ _AUTH_MESSAGES = {
 }
 
 
-# (motif, code, message, réessayable, statut HTTP quand l'erreur survient à l'analyse)
+# (pattern, code, message, retryable, HTTP status when the error occurs during analysis)
 _RULES: list[tuple[re.Pattern[str], str, str, bool, int]] = [
     (
         re.compile(
@@ -115,7 +115,9 @@ _RULES: list[tuple[re.Pattern[str], str, str, bool, int]] = [
         422,
     ),
     (
-        re.compile(r"could not find .{0,40}cookies? database|unable to find .{0,40}profile|no .{0,30}cookies? database", re.I),
+        re.compile(
+            r"could not find .{0,40}cookies? database|unable to find .{0,40}profile|no .{0,30}cookies? database", re.I
+        ),
         "cookies_browser_not_found",
         "Les cookies du navigateur choisi sont introuvables (navigateur ou profil absent). Choisissez un autre "
         "profil dans Paramètres > Cookies, ou importez un fichier cookies.txt.",
@@ -123,7 +125,10 @@ _RULES: list[tuple[re.Pattern[str], str, str, bool, int]] = [
         422,
     ),
     (
-        re.compile(r"could not copy .{0,40}cookie|database is locked|unable to open database file|cookie database .{0,20}locked", re.I),
+        re.compile(
+            r"could not copy .{0,40}cookie|database is locked|unable to open database file|cookie database .{0,20}locked",
+            re.I,
+        ),
         "cookies_browser_locked",
         "La base de cookies du navigateur est verrouillée ou inaccessible. Fermez complètement le navigateur "
         "(sous Windows, Chrome et Edge verrouillent le fichier), vérifiez les droits d'accès, puis réessayez ; "
@@ -147,7 +152,10 @@ _RULES: list[tuple[re.Pattern[str], str, str, bool, int]] = [
         422,
     ),
     (
-        re.compile(r"does not look like a netscape|invalid cookies? file|cookiejar|loaderror|unable to load cookies|failed to load cookies", re.I),
+        re.compile(
+            r"does not look like a netscape|invalid cookies? file|cookiejar|loaderror|unable to load cookies|failed to load cookies",
+            re.I,
+        ),
         "cookies_file_invalid",
         "Le fichier de cookies est illisible ou n'est pas au format Netscape. Réexportez-le (format cookies.txt) "
         "et réimportez-le dans Paramètres > Cookies.",
@@ -157,7 +165,7 @@ _RULES: list[tuple[re.Pattern[str], str, str, bool, int]] = [
     (
         re.compile(r"not a bot|confirm you.re not|captcha", re.I),
         "bot_check",
-        "",  # message construit selon la présence de cookies (voir classify_error)
+        "",  # message built depending on the presence of cookies (see classify_error)
         True,
         403,
     ),
@@ -317,10 +325,10 @@ _RULES: list[tuple[re.Pattern[str], str, str, bool, int]] = [
 
 
 def classify_error(raw: object, platform: str | None = None) -> AppError:
-    """Transforme une erreur brute (yt-dlp, système) en AppError exploitable.
+    """Turn a raw error (yt-dlp, system) into a usable AppError.
 
-    `platform` : plateforme de la vidéo (clé de `core.platforms`) ; elle personnalise les messages
-    (« YouTube exige une connexion », « Facebook limite temporairement les requêtes »…)."""
+    `platform`: video platform (key of `core.platforms`), used to customise messages.
+    """
     label = platforms.get(platform).label
     text = clean_message(raw)
     if isinstance(raw, BaseException):
@@ -345,8 +353,9 @@ def classify_error(raw: object, platform: str | None = None) -> AppError:
 
 
 def classify_exception(exc: BaseException, platform: str | None = None) -> AppError:
-    """Comme `classify_error`, pour une exception : le texte de yt-dlp (`msg`) sert à classer,
-    et le détail garde le type d'erreur et son texte complet."""
+    """Like `classify_error`, for an exception: the yt-dlp text (`msg`) is used to classify, and the detail
+    keeps the error type and full text.
+    """
     error = classify_error(getattr(exc, "msg", None) or exc, platform)
     error.detail = describe_exception(exc)
     return error

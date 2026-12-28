@@ -1,14 +1,11 @@
-"""Mémoire des analyses récentes, pour ne pas interroger deux fois le site.
+"""In-memory cache of recent analyses, to avoid querying the site twice.
 
-Sans cela, chaque téléchargement refait l'extraction complète que l'analyse vient de faire
-(page de la vidéo, appels « player », lecteur JavaScript), avec les pauses entre requêtes qui
-protègent contre le blocage (`--sleep-requests`) : plusieurs secondes d'attente pure avant
-le premier octet, et des requêtes de plus envoyées au site.
+Without it, each download repeats the full extraction the analysis just did, including the pauses
+between requests that protect against blocking (`--sleep-requests`).
 
-La réponse de yt-dlp (`extract_info`) est gardée quelques minutes dans la mémoire du processus,
-jamais sur disque ni en base : elle contient les adresses signées des flux. Quand elle manque
-ou a expiré (redémarrage, autre processus serveur, délai dépassé), le téléchargement fait
-l'extraction habituelle : cette mémoire n'est qu'une accélération, jamais une nécessité.
+The yt-dlp response (`extract_info`) is kept a few minutes in process memory, never on disk or in
+the database: it holds signed stream addresses. When missing or expired (restart, other server
+process, timeout), the download extracts as usual: this cache is only a speed-up.
 """
 
 from __future__ import annotations
@@ -19,10 +16,10 @@ import time
 from collections import OrderedDict
 from typing import Any
 
-# Les adresses de flux de YouTube et Facebook restent valables des heures ; dix minutes couvrent
-# largement le temps de choisir les options et de confirmer, avec une grande marge de sécurité.
+# YouTube and Facebook stream addresses stay valid for hours; ten minutes is far more than
+# the time needed to choose options and confirm.
 TTL_SECONDS = 600
-MAX_ENTRIES = 8  # la taille d'une analyse dépend de la vidéo (formats, langues de sous-titres) : la mémoire est bornée
+MAX_ENTRIES = 8  # an analysis size depends on the video (formats, subtitle languages): the cache is bounded
 
 _lock = threading.Lock()
 _entries: OrderedDict[tuple[str, str], tuple[float, dict[str, Any]]] = OrderedDict()
@@ -33,7 +30,7 @@ def _key(platform: str | None, video_id: object) -> tuple[str, str]:
 
 
 def remember(platform: str | None, video_id: object, info: dict[str, Any]) -> None:
-    """Garde l'analyse d'une vidéo. Les playlists et réponses sans format ne sont pas gardées."""
+    """Keep the analysis of a video. Playlists and responses without formats are not kept."""
     if not video_id or info.get("_type", "video") != "video" or not info.get("formats"):
         return
     with _lock:
@@ -44,10 +41,11 @@ def remember(platform: str | None, video_id: object, info: dict[str, Any]) -> No
 
 
 def recall(platform: str | None, video_id: object) -> dict[str, Any] | None:
-    """L'analyse d'une vidéo si elle est récente, sinon None.
+    """Return the analysis of a video if recent, otherwise None.
 
-    Renvoie une COPIE : yt-dlp modifie le dictionnaire qu'on lui donne (formats choisis,
-    noms de fichiers), et l'original doit rester intact pour une nouvelle tentative."""
+    Returns a COPY: yt-dlp modifies the dictionary it receives (chosen formats, file names), and the
+    original must stay intact for a retry.
+    """
     key = _key(platform, video_id)
     with _lock:
         entry = _entries.get(key)

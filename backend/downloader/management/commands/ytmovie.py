@@ -1,9 +1,7 @@
-"""python manage.py ytmovie [URL] : le téléchargeur en ligne de commande (voir downloader/cli.py).
+"""python manage.py ytmovie [URL]: the command-line downloader (see downloader/cli.py).
 
-Même programme que `core/ytmovie.py` et `core/ytmovie.sh` : les arguments viennent de
-`cli.add_arguments` et l'exécution de `cli.run`, qui valide la configuration, prépare la base de
-données et présente les erreurs. Seuls changent l'environnement (celui dans lequel `manage.py` est
-lancé, normalement `.venv`) et les options que Django ajoute à toute commande (--settings, -v…).
+Same program as `core/ytmovie.py` and `core/ytmovie.sh`: arguments come from `cli.add_arguments` and
+execution from `cli.run`. Only the environment and the options Django adds to every command differ.
 """
 
 from __future__ import annotations
@@ -17,9 +15,9 @@ from downloader import cli
 
 class Command(BaseCommand):
     help = cli.DESCRIPTION
-    # Les vérifications système de Django ne s'appliquent pas à cette commande : `cli.run` applique
-    # celles du téléchargeur (FFmpeg, configuration .env), exactement comme le lanceur.
-    requires_system_checks = []  # pyright: ignore[reportAssignmentType]  (Django accepte une liste ; le stub dit « str »)
+    # Django system checks do not apply to this command: `cli.run` applies the downloader's own
+    # (FFmpeg, .env configuration), exactly like the launcher.
+    requires_system_checks = []  # pyright: ignore[reportAssignmentType]  (Django accepts a list; the stub says "str")
 
     def create_parser(self, prog_name, subcommand, **kwargs):
         kwargs.setdefault("epilog", cli.EPILOG)

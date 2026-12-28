@@ -1,1 +1,1 @@
-"""Couche Django REST Framework : base des vues, authentification, permissions, serializers, erreurs."""
+"""Django REST framework layer: base view, authentication, permissions, serializers, errors."""

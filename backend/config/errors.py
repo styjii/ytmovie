@@ -1,7 +1,7 @@
-"""Réponse 404 JSON, identique avec DJANGO_DEBUG=True ou False.
+"""JSON 404 response, identical whether DJANGO_DEBUG is True or False.
 
-Avec DEBUG=False, Django appelle `handler404`. Avec DEBUG=True, il l'ignore au profit de sa page
-technique (qui liste toutes les routes) : `DebugNotFoundMiddleware` la remplace.
+With DEBUG=False Django calls `handler404`. With DEBUG=True it ignores it in favour of its technical
+page (which lists every route), so `DebugNotFoundMiddleware` replaces that page.
 """
 
 from django.conf import settings
@@ -15,7 +15,7 @@ def page_not_found(request: HttpRequest, exception: Exception | None = None) -> 
 
 
 class DebugNotFoundMiddleware:
-    """En mode DEBUG seulement. Les réponses 404 non HTML (JSON de l'API, texte) restent intactes."""
+    """DEBUG only. Non-HTML 404 responses (API JSON, plain text) are left untouched."""
 
     def __init__(self, get_response):
         if not settings.DEBUG:

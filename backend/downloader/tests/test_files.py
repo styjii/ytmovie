@@ -1,4 +1,4 @@
-"""Fichiers produits : collecte et contrôle d'accès."""
+"""Produced files: collection and access control."""
 
 import os
 import tempfile
@@ -35,8 +35,12 @@ class CollectFilesTests(FileTestCase):
 
     def test_video_comes_before_subtitles_and_partial_files_are_ignored(self):
         video, sub, part = self.make("b.mp4"), self.make("a.fr.srt"), self.make("c.mp4.part")
-        info = {"requested_downloads": [{"filepath": str(video), "requested_subtitles": {"fr": {"filepath": str(sub)}}},
-                                        {"filepath": str(part)}]}
+        info = {
+            "requested_downloads": [
+                {"filepath": str(video), "requested_subtitles": {"fr": {"filepath": str(sub)}}},
+                {"filepath": str(part)},
+            ]
+        }
         self.assertEqual(self.names(info), ["b.mp4", "a.fr.srt"])
 
     def test_fallback_finds_recent_files_with_the_chosen_name(self):

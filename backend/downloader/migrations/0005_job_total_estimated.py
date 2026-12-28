@@ -4,15 +4,17 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('downloader', '0004_platform_and_longer_video_ids'),
+        ("downloader", "0004_platform_and_longer_video_ids"),
     ]
 
     operations = [
         migrations.AddField(
-            model_name='downloadjob',
-            name='total_estimated',
-            field=models.BooleanField(default=False, help_text='La taille totale est une estimation (flux fragmenté, taille annoncée approximative).'),
+            model_name="downloadjob",
+            name="total_estimated",
+            field=models.BooleanField(
+                default=False,
+                help_text="La taille totale est une estimation (flux fragmenté, taille annoncée approximative).",
+            ),
         ),
     ]

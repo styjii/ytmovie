@@ -1,6 +1,7 @@
-"""Optimisations de performance : réutilisation de l'analyse, fragments parallèles, fils FFmpeg.
+"""Performance optimisations: analysis reuse, parallel fragments, FFmpeg threads.
 
-Vrais téléchargements avec yt-dlp et vraie fusion FFmpeg contre des serveurs HTTP locaux."""
+Real yt-dlp downloads and real FFmpeg merge against local HTTP servers.
+"""
 
 import copy
 import shutil
@@ -30,25 +31,57 @@ FFMPEG = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
 
 
 def make_streams(directory: Path) -> tuple[bytes, bytes]:
-    """Un flux vidéo H.264 seul et un flux audio AAC seul, comme YouTube les sert."""
+    """A video-only H.264 stream and an audio-only AAC stream, as YouTube serves them."""
     video, audio = directory / "v.mp4", directory / "a.m4a"
     base = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi"]
-    subprocess.run([*base, "-i", "testsrc=size=320x240:rate=25:duration=2", "-an", "-c:v", "libx264",
-                    "-pix_fmt", "yuv420p", str(video)], check=True)
+    subprocess.run(
+        [
+            *base,
+            "-i",
+            "testsrc=size=320x240:rate=25:duration=2",
+            "-an",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(video),
+        ],
+        check=True,
+    )
     subprocess.run([*base, "-i", "sine=frequency=440:duration=2", "-c:a", "aac", str(audio)], check=True)
     return video.read_bytes(), audio.read_bytes()
 
 
 def analysis_for(video_url: str, audio_url: str) -> dict:
-    """L'extraction d'une vidéo YouTube (deux flux séparés à fusionner), pointant vers nos serveurs."""
+    """The extraction of a YouTube video (two separate streams to merge), pointing to our servers."""
     return {
-        "id": VIDEO_ID, "title": "Essai", "extractor": "youtube", "extractor_key": "Youtube",
-        "webpage_url": f"https://www.youtube.com/watch?v={VIDEO_ID}", "duration": 2,
+        "id": VIDEO_ID,
+        "title": "Essai",
+        "extractor": "youtube",
+        "extractor_key": "Youtube",
+        "webpage_url": f"https://www.youtube.com/watch?v={VIDEO_ID}",
+        "duration": 2,
         "formats": [
-            {"format_id": "134", "url": video_url, "ext": "mp4", "vcodec": "avc1.4d401e", "acodec": "none",
-             "height": 240, "width": 320, "protocol": "https", "fps": 25},
-            {"format_id": "140", "url": audio_url, "ext": "m4a", "vcodec": "none", "acodec": "mp4a.40.2",
-             "protocol": "https", "abr": 128},
+            {
+                "format_id": "134",
+                "url": video_url,
+                "ext": "mp4",
+                "vcodec": "avc1.4d401e",
+                "acodec": "none",
+                "height": 240,
+                "width": 320,
+                "protocol": "https",
+                "fps": 25,
+            },
+            {
+                "format_id": "140",
+                "url": audio_url,
+                "ext": "m4a",
+                "vcodec": "none",
+                "acodec": "mp4a.40.2",
+                "protocol": "https",
+                "abr": 128,
+            },
         ],
     }
 
@@ -79,13 +112,18 @@ class AnalysisReuseTests(RunnerPerformanceCase):
 
     @contextmanager
     def servers(self):
-        with LocalMediaServer(payload=self.video) as video, LocalMediaServer(payload=self.audio, content_type="audio/mp4") as audio:
+        with (
+            LocalMediaServer(payload=self.video) as video,
+            LocalMediaServer(payload=self.audio, content_type="audio/mp4") as audio,
+        ):
             yield video, audio
 
     def fresh_extraction(self, info):
-        """Ce que ferait yt-dlp en interrogeant le site : le même résultat, traité depuis zéro."""
+        """What yt-dlp would do by querying the site: the same result, processed from scratch."""
+
         def extract(ydl, url, download=True, **kwargs):
             return ydl.process_ie_result(copy.deepcopy(info), download=download)
+
         return mock.patch.object(yt_dlp.YoutubeDL, "extract_info", autospec=True, side_effect=extract)
 
     def assert_merged_mp4(self, result):
@@ -93,15 +131,21 @@ class AnalysisReuseTests(RunnerPerformanceCase):
         self.assertEqual(len(result.files), 1)
         path = self.dir / result.files[0]["name"]
         info = mediacheck.probe(path)
-        self.assertEqual((info.video_codec, info.audio_codec), ("h264", "aac"))  # flux vidéo + audio bien fusionnés
+        self.assertEqual(
+            (info.video_codec, info.audio_codec), ("h264", "aac")
+        )  # video and audio streams properly merged
         self.assertTrue(mediacheck.has_faststart(path))
         self.assertFalse(list(self.dir.glob("*.part")))
         return path
 
     def test_download_reuses_the_analysis_without_extracting_again(self):
         with self.servers() as (video_server, audio_server):
-            info_cache.remember("youtube", VIDEO_ID, analysis_for(video_server.url("/sample.mp4"), audio_server.url("/sample.m4a")))
-            with mock.patch.object(yt_dlp.YoutubeDL, "extract_info", side_effect=AssertionError("nouvelle extraction")) as extract:
+            info_cache.remember(
+                "youtube", VIDEO_ID, analysis_for(video_server.url("/sample.mp4"), audio_server.url("/sample.m4a"))
+            )
+            with mock.patch.object(
+                yt_dlp.YoutubeDL, "extract_info", side_effect=AssertionError("nouvelle extraction")
+            ) as extract:
                 result = runner.run_job(self.make_job().id)
         extract.assert_not_called()
         self.assert_merged_mp4(result)
@@ -126,7 +170,7 @@ class AnalysisReuseTests(RunnerPerformanceCase):
         with self.servers() as (video_server, audio_server):
             good = analysis_for(video_server.url("/sample.mp4"), audio_server.url("/sample.m4a"))
             stale = copy.deepcopy(good)
-            stale["formats"][0]["url"] = video_server.url("/boom.mp4")  # adresse expirée : le serveur refuse
+            stale["formats"][0]["url"] = video_server.url("/boom.mp4")  # expired address: the server refuses
             info_cache.remember("youtube", VIDEO_ID, stale)
             with self.fresh_extraction(good) as extract:
                 result = runner.run_job(self.make_job().id)
@@ -149,8 +193,12 @@ class AnalysisReuseTests(RunnerPerformanceCase):
         cancel = threading.Event()
         cancel.set()
         with self.servers() as (video_server, audio_server):
-            info_cache.remember("youtube", VIDEO_ID, analysis_for(video_server.url("/sample.mp4"), audio_server.url("/sample.m4a")))
-            with mock.patch.object(yt_dlp.YoutubeDL, "extract_info", side_effect=AssertionError("nouvelle extraction")) as extract:
+            info_cache.remember(
+                "youtube", VIDEO_ID, analysis_for(video_server.url("/sample.mp4"), audio_server.url("/sample.m4a"))
+            )
+            with mock.patch.object(
+                yt_dlp.YoutubeDL, "extract_info", side_effect=AssertionError("nouvelle extraction")
+            ) as extract:
                 result = runner.run_job(self.make_job().id, cancel)
         extract.assert_not_called()
         self.assertEqual(result.status, "cancelled")
@@ -165,8 +213,11 @@ class CommandSettingsTests(RunnerPerformanceCase):
             seen.append(list(args))
             return original(args, source)
 
-        with override_settings(YTMOVIE_REUSE_ANALYSIS=False, **settings_kwargs), LocalMediaServer() as server, \
-                mock.patch.object(runner, "build_ydl_opts", side_effect=spy):
+        with (
+            override_settings(YTMOVIE_REUSE_ANALYSIS=False, **settings_kwargs),
+            LocalMediaServer() as server,
+            mock.patch.object(runner, "build_ydl_opts", side_effect=spy),
+        ):
             result = runner.run_job(self.make_job(server.url()).id)
         self.assertEqual(result.status, "done", result.error_message)
         return seen[0]
@@ -188,7 +239,7 @@ class ConversionSettingsTests(TestCase):
         with override_settings(YTMOVIE_FFMPEG_THREADS=None, YTMOVIE_RESOURCES=Resources(8, 8192)):
             with mock.patch.dict(runner._active, {"a": object(), "b": object()}, clear=True):
                 self.assertEqual(runner.conversion_threads(), 4)
-            with mock.patch.dict(runner._active, {}, clear=True):  # appel hors tâche (CLI) : toute la machine
+            with mock.patch.dict(runner._active, {}, clear=True):  # call outside a job (CLI): the whole machine
                 self.assertEqual(runner.conversion_threads(), 8)
 
     def test_single_core_machine_uses_one_thread(self):
@@ -197,8 +248,9 @@ class ConversionSettingsTests(TestCase):
                 self.assertEqual(runner.conversion_threads(), 1)
 
     def test_conversion_receives_threads_and_preset(self):
-        with tempfile.TemporaryDirectory() as tmp, override_settings(
-            YTMOVIE_DIR=Path(tmp), YTMOVIE_FFMPEG_THREADS=2, YTMOVIE_X264_PRESET="fast"
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            override_settings(YTMOVIE_DIR=Path(tmp), YTMOVIE_FFMPEG_THREADS=2, YTMOVIE_X264_PRESET="fast"),
         ):
             path = Path(tmp) / "x.mp4"
             path.write_bytes(b"0" * 100)
@@ -226,9 +278,11 @@ class InfoCacheTests(TestCase):
 
     def test_entries_expire(self):
         info_cache.remember("youtube", "a", make_info())
-        with mock.patch.object(info_cache.time, "monotonic", return_value=info_cache.time.monotonic() + info_cache.TTL_SECONDS + 1):
+        with mock.patch.object(
+            info_cache.time, "monotonic", return_value=info_cache.time.monotonic() + info_cache.TTL_SECONDS + 1
+        ):
             self.assertIsNone(info_cache.recall("youtube", "a"))
-        self.assertIsNone(info_cache.recall("youtube", "a"))  # et sont oubliées
+        self.assertIsNone(info_cache.recall("youtube", "a"))  # and are forgotten
 
     def test_memory_is_bounded_and_oldest_goes_first(self):
         for n in range(info_cache.MAX_ENTRIES + 3):
@@ -260,8 +314,10 @@ class AnalysisRemembersTests(TestCase):
 
     def extract(self):
         url = f"https://www.youtube.com/watch?v={VIDEO_ID}"
-        with mock.patch.object(yt_dlp.YoutubeDL, "extract_info", return_value=make_info()), \
-                mock.patch("downloader.services.cookies.run_with_cookies", side_effect=lambda run, *a, **k: run(None)):
+        with (
+            mock.patch.object(yt_dlp.YoutubeDL, "extract_info", return_value=make_info()),
+            mock.patch("downloader.services.cookies.run_with_cookies", side_effect=lambda run, *a, **k: run(None)),
+        ):
             return analysis_service.extract_video_info(url)
 
     @override_settings(YTMOVIE_REUSE_ANALYSIS=True)

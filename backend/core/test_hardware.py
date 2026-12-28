@@ -1,4 +1,4 @@
-"""Réglages de performance déduits des ressources de la machine."""
+"""Performance settings derived from the machine resources."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ def res(cpus: int, memory_mb: int | None = 8192) -> Resources:
 class FragmentThreadsTests(unittest.TestCase):
     def test_connection_budget_is_shared_between_concurrent_jobs(self):
         self.assertEqual(hardware.fragment_threads(res(4), jobs=1), 8)
-        self.assertEqual(hardware.fragment_threads(res(4), jobs=2), 4)  # défaut de l'application
+        self.assertEqual(hardware.fragment_threads(res(4), jobs=2), 4)  # application default
         self.assertEqual(hardware.fragment_threads(res(4), jobs=4), 2)
         self.assertEqual(hardware.fragment_threads(res(4), jobs=8), 1)
 
@@ -56,16 +56,22 @@ class DetectionTests(unittest.TestCase):
         self.assertTrue(found.memory_mb is None or found.memory_mb > 0)
 
     def test_container_cpu_quota_lowers_the_core_count(self):
-        with mock.patch.object(hardware.os, "sched_getaffinity", return_value=set(range(16)), create=True), \
-                mock.patch.object(hardware, "_cgroup_cpu_limit", return_value=1.5):
+        with (
+            mock.patch.object(hardware.os, "sched_getaffinity", return_value=set(range(16)), create=True),
+            mock.patch.object(hardware, "_cgroup_cpu_limit", return_value=1.5),
+        ):
             self.assertEqual(hardware.cpu_count(), 2)
-        with mock.patch.object(hardware.os, "sched_getaffinity", return_value=set(range(16)), create=True), \
-                mock.patch.object(hardware, "_cgroup_cpu_limit", return_value=0.2):
-            self.assertEqual(hardware.cpu_count(), 1)  # jamais zéro
+        with (
+            mock.patch.object(hardware.os, "sched_getaffinity", return_value=set(range(16)), create=True),
+            mock.patch.object(hardware, "_cgroup_cpu_limit", return_value=0.2),
+        ):
+            self.assertEqual(hardware.cpu_count(), 1)  # never zero
 
     def test_without_quota_the_affinity_is_used(self):
-        with mock.patch.object(hardware.os, "sched_getaffinity", return_value={0, 1, 2}, create=True), \
-                mock.patch.object(hardware, "_cgroup_cpu_limit", return_value=None):
+        with (
+            mock.patch.object(hardware.os, "sched_getaffinity", return_value={0, 1, 2}, create=True),
+            mock.patch.object(hardware, "_cgroup_cpu_limit", return_value=None),
+        ):
             self.assertEqual(hardware.cpu_count(), 3)
 
     def test_cgroup_v2_quota_parsing(self):
@@ -78,12 +84,17 @@ class DetectionTests(unittest.TestCase):
         def fake_read(path):
             return str(512 * 1024 * 1024) if path.endswith("memory.max") else None
 
-        with mock.patch.object(hardware, "_read", side_effect=fake_read), mock.patch.object(hardware.sys, "platform", "linux"):
+        with (
+            mock.patch.object(hardware, "_read", side_effect=fake_read),
+            mock.patch.object(hardware.sys, "platform", "linux"),
+        ):
             self.assertEqual(hardware.memory_mb(), 512)
 
     def test_unknown_memory_never_raises(self):
-        with mock.patch.object(hardware.os, "sysconf", side_effect=ValueError, create=True), \
-                mock.patch.object(hardware.sys, "platform", "linux"):
+        with (
+            mock.patch.object(hardware.os, "sysconf", side_effect=ValueError, create=True),
+            mock.patch.object(hardware.sys, "platform", "linux"),
+        ):
             self.assertIsNone(hardware.memory_mb())
 
 

@@ -1,4 +1,4 @@
-"""Agent local de cookies (script autonome) : sécurité du transport, filtrage et erreurs."""
+"""Local cookie agent (standalone script): transport security, filtering and errors."""
 
 import contextlib
 import io
@@ -13,24 +13,46 @@ from agent import ytmovie_cookie_agent as agent
 
 
 def cookie(domain, name, secure=True):
-    return Cookie(0, name, "valeur", None, False, domain, True, domain.startswith("."), "/", True,
-                  secure, 2_000_000_000, False, None, None, {})
+    return Cookie(
+        0,
+        name,
+        "valeur",
+        None,
+        False,
+        domain,
+        True,
+        domain.startswith("."),
+        "/",
+        True,
+        secure,
+        2_000_000_000,
+        False,
+        None,
+        None,
+        {},
+    )
 
 
 class AgentTests(SimpleTestCase):
     def run_agent(self, server, *extra, **urlopen):
         out, err = io.StringIO(), io.StringIO()
         argv = ["agent", "--server", server, "--browser", "firefox", "--token", "jeton", *extra]
-        with mock.patch("sys.argv", argv), \
-             mock.patch("yt_dlp.cookies.extract_cookies_from_browser", return_value=[cookie(".youtube.com", "SID")]) as read, \
-             mock.patch("urllib.request.urlopen", **urlopen) as send, \
-             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        with (
+            mock.patch("sys.argv", argv),
+            mock.patch(
+                "yt_dlp.cookies.extract_cookies_from_browser", return_value=[cookie(".youtube.com", "SID")]
+            ) as read,
+            mock.patch("urllib.request.urlopen", **urlopen) as send,
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
             code = agent.main()
         return code, out.getvalue(), err.getvalue(), read, send
 
     def test_only_youtube_and_facebook_related_cookies_are_exported(self):
-        text = agent.netscape([cookie(".youtube.com", "a"), cookie("banque.example", "b"),
-                               cookie("evil-youtube.com", "c")])
+        text = agent.netscape(
+            [cookie(".youtube.com", "a"), cookie("banque.example", "b"), cookie("evil-youtube.com", "c")]
+        )
         self.assertIn("\ta\t", text)
         self.assertNotIn("banque.example", text)
         self.assertNotIn("evil-youtube.com", text)

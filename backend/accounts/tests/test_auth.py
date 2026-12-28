@@ -1,4 +1,5 @@
-"""API des comptes : session, connexion, inscription, limites et réinitialisation."""
+"""Account API: session, login, sign-up, limits and password reset."""
+
 import re
 
 from django.contrib.auth import get_user_model
@@ -51,5 +52,5 @@ class AuthApiTests(AuthCase):
         new = "autre-mot-de-passe-57"
         data = {"uid": uid, "token": token, "password1": new, "password2": new}
         self.assertEqual(self.post("password-reset/confirm/", data).status_code, 200)
-        self.assertEqual(self.post("password-reset/confirm/", data).status_code, 400)  # lien à usage unique
+        self.assertEqual(self.post("password-reset/confirm/", data).status_code, 400)  # single-use link
         self.assertEqual(self.post("login/", {"username": "alice", "password": new}).status_code, 200)

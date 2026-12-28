@@ -1,12 +1,12 @@
-"""Vues : la page, l'API JSON (analyse, téléchargements) et l'accès aux fichiers.
+"""Views: the JSON API (analysis, downloads) and file access.
 
-Toutes les pages et routes de l'API exigent un compte connecté (sauf l'import des cookies par jeton) et
-ne montrent que les données de ce compte : une analyse, un téléchargement, un fichier d'un autre compte
-est « introuvable » (404), jamais « interdit », pour ne pas révéler qu'il existe.
+Every API route requires a signed-in account (except the token cookie import) and shows only that
+account's data: another account's analysis, download or file is "not found" (404), never
+"forbidden", so that its existence is not revealed.
 
-L'API repose sur Django REST Framework (voir `api/`). Les vues ne contiennent pas de logique de
-téléchargement : elles valident (serializers), appellent les services (`services/`) et sérialisent. Analyse (`/api/analyze/`) et téléchargement
-(`/api/downloads/`) sont deux étapes distinctes ; rien ne démarre sans confirmation.
+The API is built on Django REST Framework (see `api/`). Views hold no download logic: they validate
+(serializers), call the services (`services/`) and serialize. Analysis (`/api/analyze/`) and download
+(`/api/downloads/`) are separate steps; nothing starts without confirmation.
 """
 
 from __future__ import annotations
@@ -42,7 +42,11 @@ RECENT_JOBS = 12
 
 
 def csrf_failure(request: HttpRequest, reason: str = "") -> HttpResponse:
-    error = {"code": "csrf_failed", "message": "Session expirée ou requête refusée. Rechargez la page.", "retryable": False}
+    error = {
+        "code": "csrf_failed",
+        "message": "Session expirée ou requête refusée. Rechargez la page.",
+        "retryable": False,
+    }
     return JsonResponse({"error": error}, status=403)
 
 
@@ -55,7 +59,7 @@ def require_ffmpeg() -> None:
 
 class JobAPIView(BaseAPIView):
     def get_job(self) -> DownloadJob:
-        """La tâche, si elle appartient au compte connecté ; 404 sinon (comme une tâche inconnue)."""
+        """Return the job if it belongs to the signed-in account; 404 otherwise (like an unknown job)."""
         return get_object_or_404(DownloadJob, pk=self.kwargs["job_id"], owner=self.request.user)
 
     def job_response(self, job: DownloadJob, **extra) -> Response:
@@ -63,7 +67,7 @@ class JobAPIView(BaseAPIView):
 
 
 class StatusView(BaseAPIView):
-    """Prérequis du serveur (FFmpeg, moteur JS, dossier) : aucune donnée sensible."""
+    """Server prerequisites (FFmpeg, JS runtime, folder): no sensitive data."""
 
     def get(self, request):
         folder = destination_for(request.user.pk)
@@ -73,14 +77,14 @@ class StatusView(BaseAPIView):
 
 
 class PlatformsView(BaseAPIView):
-    """Plateformes prises en charge : l'interface n'en garde aucune copie."""
+    """Supported platforms: the web UI keeps no copy of them."""
 
     def get(self, request):
         return Response({"platforms": platforms.public_list()})
 
 
 class AnalyzeView(BaseAPIView):
-    """Étape 1 : valider l'URL puis lire les métadonnées, sans rien télécharger."""
+    """Step 1: validate the URL, then read the metadata without downloading anything."""
 
     def post(self, request):
         url = self.validated(UrlSerializer)["url"]
@@ -91,7 +95,7 @@ class AnalyzeView(BaseAPIView):
 
 
 class FilenameCheckView(BaseAPIView):
-    """Renvoie le nom qui sera réellement utilisé (nettoyé, raccourci) et refuse un nom déjà pris."""
+    """Return the name that will actually be used (cleaned, shortened) and reject a taken name."""
 
     def post(self, request):
         data = self.validated(FilenameCheckSerializer)
@@ -108,8 +112,8 @@ class DownloadListView(JobAPIView):
         return Response({"jobs": DownloadJobSerializer(jobs, many=True).data})
 
     def post(self, request):
-        """Étape 2 : après confirmation, valider les options puis lancer le téléchargement."""
-        self.body()  # erreurs de lecture (JSON, taille) avant le contrôle de FFmpeg
+        """Step 2: after confirmation, validate the options and start the download."""
+        self.body()  # read errors (JSON, size) before the FFmpeg check
         require_ffmpeg()
         data = self.validated(DownloadRequestSerializer)
         options = data["options"]
@@ -128,7 +132,7 @@ class DownloadDetailView(JobAPIView):
 
 
 class DownloadEditView(JobAPIView):
-    """GET : analyse fraîche et choix actuels ; PATCH : enregistre de nouveaux choix, sans relancer."""
+    """GET: fresh analysis and current choices; PATCH: save new choices without restarting."""
 
     def get(self, request, job_id):
         job = self.get_job()
@@ -164,7 +168,7 @@ class DownloadRetryView(JobAPIView):
         require_ffmpeg()
         raw = self.validated(RetrySerializer)["filename"]
         filename, notes = None, []
-        if raw is not None:  # l'échec venait du nom : on en propose un autre
+        if raw is not None:  # the failure came from the name: suggest another one
             stem, notes = naming.normalize(raw, job.owner_id)
             if stem != (job.options or {}).get("filename"):
                 naming.ensure_free(stem, job.video_id, job.owner_id)
@@ -173,7 +177,7 @@ class DownloadRetryView(JobAPIView):
 
 
 class DownloadFileCheckView(JobAPIView):
-    """Vérifie, avant le transfert, que le fichier est lisible (sinon l'échec serait muet)."""
+    """Check before the transfer that the file is readable (otherwise the failure would be silent)."""
 
     def get(self, request, job_id, index: int):
         job = self.get_job()
@@ -188,8 +192,7 @@ class DownloadFileCheckView(JobAPIView):
         if path is None:
             raise AppError(
                 "file_missing",
-                f"Le fichier « {shown} » n'est plus dans le dossier de destination du serveur "
-                "(supprimé ou déplacé).",
+                f"Le fichier « {shown} » n'est plus dans le dossier de destination du serveur (supprimé ou déplacé).",
                 404,
             )
         try:
@@ -207,7 +210,7 @@ class DownloadFileCheckView(JobAPIView):
 
 
 class DownloadFileView(JobAPIView):
-    """Transfert binaire. Le chemin vient de la base, et la tâche appartient au compte connecté."""
+    """Binary transfer. The path comes from the database and the job belongs to the signed-in account."""
 
     def get(self, request, job_id, index: int):
         job = self.get_job()

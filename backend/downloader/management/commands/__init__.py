@@ -1,1 +1,1 @@
-"""Commandes `manage.py` : ytmovie (téléchargeur en ligne de commande)."""
+"""`manage.py` commands: ytmovie (command-line downloader)."""

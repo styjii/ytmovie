@@ -1,4 +1,4 @@
-"""Pourcentage estimé pendant la fusion."""
+"""Estimated percentage during the merge."""
 
 import subprocess
 import tempfile
@@ -24,7 +24,9 @@ class MergeProgressTests(SimpleTestCase):
             video.write_bytes(b"x" * 800)
             audio.write_bytes(b"x" * 200)
             tracker = runner.ProgressTracker(None, None, sent.append)
-            tracker.hook({"status": "finished", "downloaded_bytes": 800, "info_dict": {"format_id": "1", "vcodec": "h264"}})
+            tracker.hook(
+                {"status": "finished", "downloaded_bytes": 800, "info_dict": {"format_id": "1", "vcodec": "h264"}}
+            )
             info = {"filepath": str(Path(folder, "out.mp4")), "__files_to_merge": [str(video), str(audio)]}
             tracker.postprocessor_hook({"status": "started", "postprocessor": "Merger", "info_dict": info})
             Path(folder, "out.temp.mp4").write_bytes(b"x" * 500)
@@ -41,13 +43,18 @@ class MergeProgressTests(SimpleTestCase):
             source.write_bytes(b"x")
             tracker = runner.ProgressTracker(None, None, lambda state: None)
             before = threading.active_count()
-            tracker.postprocessor_hook({"status": "started", "postprocessor": "Merger", "info_dict": {
-                "filepath": str(Path(folder, "out.mp4")), "__files_to_merge": [str(source)]}})
+            tracker.postprocessor_hook(
+                {
+                    "status": "started",
+                    "postprocessor": "Merger",
+                    "info_dict": {"filepath": str(Path(folder, "out.mp4")), "__files_to_merge": [str(source)]},
+                }
+            )
             tracker.close()
         self.assertEqual(threading.active_count(), before)
 
     def test_real_yt_dlp_merger_hands_the_tracker_what_it_needs(self):
-        """Contrat avec yt-dlp : une mise à jour qui renommerait ces clés ferait disparaître le pourcentage."""
+        """Contract with yt-dlp: an update renaming these keys would make the percentage disappear."""
         if not ffmpeg_available():
             self.skipTest("FFmpeg introuvable")
         seen = []
@@ -56,10 +63,18 @@ class MergeProgressTests(SimpleTestCase):
             for target, source in ((video, "color=s=64x64:d=1"), (audio, "sine=d=1")):
                 subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", source, target], check=True)
             with YoutubeDL({"quiet": True, "postprocessor_hooks": [seen.append]}) as ydl:
-                ydl.run_pp(FFmpegMergerPP(ydl), {
-                    "filepath": output, "ext": "mp4", "__files_to_merge": [video, audio],
-                    "requested_formats": [{"vcodec": "h264", "acodec": "none", "protocol": "https", "filepath": video},
-                                          {"vcodec": "none", "acodec": "aac", "protocol": "https", "filepath": audio}]})
+                ydl.run_pp(
+                    FFmpegMergerPP(ydl),
+                    {
+                        "filepath": output,
+                        "ext": "mp4",
+                        "__files_to_merge": [video, audio],
+                        "requested_formats": [
+                            {"vcodec": "h264", "acodec": "none", "protocol": "https", "filepath": video},
+                            {"vcodec": "none", "acodec": "aac", "protocol": "https", "filepath": audio},
+                        ],
+                    },
+                )
             self.assertTrue(Path(output).is_file())
         started = next(d for d in seen if d["status"] == "started")
         self.assertEqual(started["info_dict"]["filepath"], output)

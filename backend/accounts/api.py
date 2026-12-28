@@ -1,4 +1,5 @@
-"""API des comptes. CSRF contrôlé par le middleware, y compris pour les anonymes."""
+"""Account API. CSRF is enforced by the middleware, including for anonymous users."""
+
 from django.conf import settings
 from django.contrib.auth import login, logout
 from django.contrib.auth.forms import PasswordResetForm
@@ -26,12 +27,15 @@ class PublicView(BaseAPIView):
 
     def session(self):
         request, user = self.request, self.request.user
-        return Response({
-            "user": {"username": user.get_username(), "cookie_admin": is_cookie_admin(user)}
-            if user.is_authenticated else None,
-            "signup_open": settings.YTMOVIE_ALLOW_SIGNUP,
-            "csrf": get_token(request._request),
-        })
+        return Response(
+            {
+                "user": {"username": user.get_username(), "cookie_admin": is_cookie_admin(user)}
+                if user.is_authenticated
+                else None,
+                "signup_open": settings.YTMOVIE_ALLOW_SIGNUP,
+                "csrf": get_token(request._request),
+            }
+        )
 
     def sign_in(self, user):
         login(self.request._request, user, backend="django.contrib.auth.backends.ModelBackend")
@@ -87,10 +91,13 @@ class PasswordResetView(PublicView):
         keys[0][0].hit(*keys[0][1])
         form = PasswordResetForm(self.valid(ResetRequestSerializer).validated_data)
         if form.is_valid():
-            form.save(request=request._request, use_https=request.is_secure(),
-                      email_template_name="accounts/password_reset_email.txt",
-                      subject_template_name="accounts/password_reset_subject.txt")
-        # Même réponse que le compte existe ou non.
+            form.save(
+                request=request._request,
+                use_https=request.is_secure(),
+                email_template_name="accounts/password_reset_email.txt",
+                subject_template_name="accounts/password_reset_subject.txt",
+            )
+        # Same response whether or not the account exists.
         return Response({"message": "Si un compte utilise cette adresse, un e-mail vient d’être envoyé."})
 
 

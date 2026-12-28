@@ -1,4 +1,4 @@
-"""Limitation de débit des opérations coûteuses (une analyse interroge un site externe)."""
+"""Rate limiting of costly operations (an analysis queries an external site)."""
 
 from django.conf import settings
 from rest_framework.throttling import UserRateThrottle

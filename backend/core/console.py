@@ -1,4 +1,4 @@
-"""Questions posées dans le terminal : texte libre, choix unique, choix de langues."""
+"""Terminal questions: free text, single choice, language choice."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ def choose(prompt: str, options: list[str], default: str | None = None) -> str:
 
 
 def languages(prompt: str, available: list[str], default: list[str] | None = None) -> list[str]:
-    """Choix de langues. Entrée : `default` (la sélection préparée par l'analyse), sinon aucune."""
+    """Choose languages. Enter keeps `default` (the selection prepared by the analysis), else none."""
     if not available:
         print(f"\n{prompt} : aucune langue disponible.")
         return []

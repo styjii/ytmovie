@@ -1,4 +1,4 @@
-"""Déplace les anciens dossiers « u<id> » vers les dossiers nommés d'après les comptes."""
+"""Move the former "u<id>" folders to the folders named after the accounts."""
 
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
@@ -34,7 +34,7 @@ class Command(BaseCommand):
             if not sources and not referenced:
                 continue
             if not apply:
-                # Aucune écriture, pas même l'attribution du nom de dossier.
+                # No write at all, not even assigning the folder name.
                 name = getattr(getattr(user, "download_folder", None), "name", None)
                 name = name or files.safe_dir_name(user.get_username())
                 self.stdout.write(f"{legacy} -> {name} : {len(sources)} élément(s)")
@@ -58,7 +58,7 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def _update_jobs(self, jobs, legacy, new):
-        """Réécrit les chemins d'après ce qui est sur le disque : relancer la commande répare un arrêt brutal."""
+        """Rewrite paths from what is on disk: running the command again repairs an abrupt stop."""
         for job in jobs:
             entries, changed = job.files or [], False
             for entry in entries:

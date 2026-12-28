@@ -1,4 +1,4 @@
-"""Dossiers par nom d'utilisateur : attribution, isolation, anciens dossiers « u<id> »."""
+"""Folders by username: assignment, isolation, former "u<id>" folders."""
 
 import io
 import tempfile
@@ -68,7 +68,11 @@ class UserFolderTests(TestCase):
         legacy = files.legacy_dir_name(self.alice.pk)
         self.make(f"{legacy}/a.mp4")
         job = DownloadJob.objects.create(
-            owner=self.alice, video_id="abc", url="https://youtu.be/abc", options={}, status="done",
+            owner=self.alice,
+            video_id="abc",
+            url="https://youtu.be/abc",
+            options={},
+            status="done",
             files=[{"name": f"{legacy}/a.mp4", "size": 1, "kind": "video"}],
         )
         call_command("migrate_user_folders", verbosity=0, stdout=io.StringIO())

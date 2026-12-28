@@ -1,4 +1,4 @@
-"""Vrais téléchargements avec yt-dlp, contre un serveur HTTP local (YouTube n'est pas requis)."""
+"""Real yt-dlp downloads against a local HTTP server (YouTube is not required)."""
 
 import json
 import shutil
@@ -66,7 +66,7 @@ class RunJobTests(RunnerTestCase):
         self.assertEqual((self.dir / entry["name"]).read_bytes(), PAYLOAD)
         self.assertEqual(entry["name"], f"{job.title}.mp4")  # nom original, sans identifiant
         self.assertEqual(result.total_bytes, len(PAYLOAD))
-        # progression réelle : valeurs intermédiaires, jamais décroissantes
+        # real progress: intermediate values, never decreasing
         self.assertTrue(any(0 < v < 100 for v in seen), seen)
         self.assertEqual(seen, sorted(seen))
         self.assertFalse(list(self.dir.glob("*.part")))
@@ -83,7 +83,7 @@ class RunJobTests(RunnerTestCase):
     def test_unreachable_server_is_reported_as_network_error(self):
         with LocalMediaServer() as server:
             url = server.url()
-        result = runner.run_job(self.make_job(url).id)  # le serveur est arrêté
+        result = runner.run_job(self.make_job(url).id)  # the server is stopped
         self.assertEqual(result.status, "failed")
         self.assertEqual(result.error_code, "network")
         self.assertTrue(result.retryable)
@@ -150,16 +150,16 @@ class ManagerTests(RunnerTestCase):
 
 @override_settings(YTMOVIE_MAX_CONCURRENT_DOWNLOADS=2)
 class FullJourneyTests(RunnerTestCase):
-    """URL -> analyse -> choix -> confirmation -> téléchargement -> accès au fichier."""
+    """URL -> analysis -> choices -> confirmation -> download -> file access."""
 
     def test_journey_through_the_http_api(self):
         client = Client(enforce_csrf_checks=True)
-        # Connexion par la vraie page (formulaire + protection CSRF), comme un navigateur.
+        # Sign in through the real page (form + CSRF protection), like a browser.
         get_user_model().objects.create_user("alice", "alice@example.org", "un-mot-de-passe-solide")
         token = client.get("/api/auth/session/").json()["csrf"]
         login = client.post("/api/auth/login/", {"username": "alice", "password": "un-mot-de-passe-solide"}, content_type="application/json", headers={"X-CSRFToken": token})
         self.assertEqual(login.status_code, 200)
-        token = client.get("/api/auth/session/").json()["csrf"]  # le jeton change à la connexion
+        token = client.get("/api/auth/session/").json()["csrf"]  # the token changes at login
         headers = {"X-CSRFToken": token}
 
         def call(method, path, payload=None):
@@ -170,11 +170,11 @@ class FullJourneyTests(RunnerTestCase):
         with LocalMediaServer(delay=0.03) as server, \
                 mock.patch.object(analysis_service, "extract_video_info", side_effect=lambda url: make_info()), \
                 mock.patch("downloader.views.system_status", return_value=STATUS_OK):
-            # 1. analyse : rien n'est téléchargé
+            # 1. analysis: nothing is downloaded
             analysis = call("post", "/api/analyze/", {"url": "https://youtu.be/dQw4w9WgXcQ"}).json()
             self.assertEqual(DownloadJob.objects.count(), 0)
             self.assertEqual(list(self.dir.iterdir()), [])
-            # (le canal vidéo local remplace YouTube pour l'étape de téléchargement)
+            # (the local video channel replaces YouTube for the download step)
             VideoAnalysis.objects.filter(pk=analysis["analysis_id"]).update(url=server.url())
             # 2. choix + confirmation
             started = call("post", "/api/downloads/", {
@@ -182,7 +182,7 @@ class FullJourneyTests(RunnerTestCase):
                 "audio_language": "fr-FR", "subtitles": {"manual": [], "automatic": []}})
             self.assertEqual(started.status_code, 201, started.content)
             job_id = started.json()["job"]["id"]
-            # 3. suivi de la progression
+            # 3. progress tracking
             states = []
             job: dict[str, Any] = {}
             for _ in range(300):
@@ -194,7 +194,7 @@ class FullJourneyTests(RunnerTestCase):
             self.assertEqual(job["status"], "done", job.get("error"))
             self.assertTrue(any(s == "running" for s, _ in states))
             self.assertEqual(job["progress"], 100)
-            # 4. accès au fichier
+            # 4. file access
             link = job["files"][0]["url"]
             response = client.get(link)
             self.assertEqual(response.status_code, 200)
@@ -208,7 +208,7 @@ FFMPEG = shutil.which("ffmpeg") and shutil.which("ffprobe")
 
 
 def make_video(directory: Path, name: str, *video_args: str) -> bytes:
-    """Vraie petite vidéo de 2 s (image + son) produite par FFmpeg ; renvoie son contenu."""
+    """Real 2 s video (picture + sound) produced by FFmpeg; return its content."""
     target = directory / name
     subprocess.run(
         ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=2",
@@ -228,7 +228,7 @@ def probe_streams(path: Path) -> tuple[str, str, str]:
 
 
 class FacebookRunJobTests(RunnerTestCase):
-    """Téléchargements Facebook : nom original sans identifiant, MP4 H.264 + AAC garanti."""
+    """Facebook downloads: original name without identifier, MP4 H.264 + AAC guaranteed."""
 
     FB_ID = "1234567890123456"
 
@@ -247,7 +247,7 @@ class FacebookRunJobTests(RunnerTestCase):
             result = runner.run_job(self.make_fb_job(server.url()).id)
         self.assertEqual(result.status, "done", result.error_message)
         self.assertEqual([f["name"] for f in result.files], ["Ma vidéo Facebook.mp4"])  # pas d'identifiant
-        self.assertEqual((self.dir / "Ma vidéo Facebook.mp4").read_bytes(), data)  # octets inchangés
+        self.assertEqual((self.dir / "Ma vidéo Facebook.mp4").read_bytes(), data)  # bytes unchanged
         self.assertEqual(result.warnings, [])
 
     @unittest.skipUnless(FFMPEG, "FFmpeg requis")
@@ -259,7 +259,7 @@ class FacebookRunJobTests(RunnerTestCase):
         self.assertEqual([f["name"] for f in result.files], ["Ma vidéo Facebook.mp4"])
         self.assertEqual(probe_streams(self.dir / "Ma vidéo Facebook.mp4"), ("h264", "yuv420p", "aac"))
         self.assertTrue(any("Converti en MP4" in w for w in result.warnings), result.warnings)
-        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["Ma vidéo Facebook.mp4"])  # aucun résidu
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["Ma vidéo Facebook.mp4"])  # no leftover
 
     @unittest.skipUnless(FFMPEG, "FFmpeg requis")
     def test_vp9_webm_becomes_an_mp4_with_the_same_name(self):
@@ -278,12 +278,12 @@ class FacebookRunJobTests(RunnerTestCase):
         with LocalMediaServer(payload=data, content_type="video/webm") as server:
             result = runner.run_job(self.make_fb_job(server.url("/sample.webm"), options=webm).id)
         self.assertEqual(result.status, "done", result.error_message)
-        self.assertEqual([f["name"] for f in result.files], ["Cours partie 1.webm"])  # choix de l'utilisateur respecté
+        self.assertEqual([f["name"] for f in result.files], ["Cours partie 1.webm"])  # user's choice respected
         self.assertEqual(probe_streams(self.dir / "Cours partie 1.webm")[0], "vp9")  # profil WebM : pas de conversion
 
     @unittest.skipUnless(FFMPEG, "FFmpeg requis")
     def test_unreadable_file_fails_clearly_and_is_left_in_place(self):
-        with LocalMediaServer() as server:  # octets aléatoires, pas une vidéo
+        with LocalMediaServer() as server:  # random bytes, not a video
             result = runner.run_job(self.make_fb_job(server.url()).id)
         self.assertEqual((result.status, result.error_code), ("failed", "conversion_failed"))
         self.assertIn("illisible", result.error_message)
@@ -293,7 +293,7 @@ class FacebookRunJobTests(RunnerTestCase):
     def test_conversion_can_be_cancelled_and_leaves_no_partial_file(self):
         data = self.source("src.webm", "-c:v", "libvpx-vp9", "-c:a", "libopus")
         cancel = threading.Event()
-        cancel.set()  # annulée dès le début de la conversion
+        cancel.set()  # cancelled as soon as the conversion starts
         with LocalMediaServer(payload=data, content_type="video/webm") as server:
             job = self.make_fb_job(server.url("/sample.webm"))
             with mock.patch.object(runner.ProgressTracker, "hook", lambda tracker, d: None):
@@ -318,7 +318,7 @@ class FacebookRunJobTests(RunnerTestCase):
             first = runner.run_job(self.make_job(server.url()).id)
             second = runner.run_job(self.make_job(server.url(), video_id="bbbbbbbbbbb").id)
         self.assertEqual(first.files[0]["name"], "Essai.mp4")
-        self.assertEqual(second.files[0]["name"], "Essai (2).mp4")  # autre vidéo, même titre : jamais écrasée
+        self.assertEqual(second.files[0]["name"], "Essai (2).mp4")  # other video, same title: never overwritten
 
     def test_facebook_failure_is_reported_with_facebook_wording(self):
         with LocalMediaServer() as server:
@@ -338,10 +338,10 @@ class FakeClock:
 
 
 def make_tracker(clock=None):
-    """Suivi branché sur une liste : chaque `flush` enregistre les champs envoyés."""
+    """Tracker plugged into a list: each `flush` records the fields sent."""
     sent = []
     tracker = runner.ProgressTracker(None, None, sent.append, clock=clock or FakeClock())
-    tracker.flush = lambda force=False, _real=tracker.flush: _real(force=True)  # sans limitation de débit
+    tracker.flush = lambda force=False, _real=tracker.flush: _real(force=True)  # no rate limiting
     return tracker, sent
 
 
@@ -363,7 +363,7 @@ class ProgressTrackerTests(unittest.TestCase):
             {"format_id": "a1", "vcodec": "none", "acodec": "mp4a", key: audio}]})
 
     def test_total_covers_every_planned_file_so_downloaded_never_exceeds_it(self):
-        # Régression : le total restait figé à la taille de la vidéo (« 295 Mo sur 233 Mo »).
+        # Regression: the total stayed frozen at the video size ("295 MB of 233 MB").
         tracker, sent = make_tracker()
         self.plan(tracker)
         tracker.hook(event("v1", done=233 * MB, total=233 * MB))
@@ -391,15 +391,15 @@ class ProgressTrackerTests(unittest.TestCase):
         tracker.hook(event("v1", done=MB))
         self.assertTrue(sent[-1]["total_estimated"])
         self.assertEqual(sent[-1]["total_bytes"], 260 * MB)
-        tracker.hook(event("v1", done=2 * MB, total=233 * MB))  # le serveur donne la vraie taille
+        tracker.hook(event("v1", done=2 * MB, total=233 * MB))  # the server gives the real size
         self.assertEqual(sent[-1]["total_bytes"], 233 * MB + 60 * MB)
 
     def test_stale_estimate_below_received_bytes_is_not_used(self):
         tracker, sent = make_tracker()
-        # flux sans taille exacte, estimation de yt-dlp dépassée par les octets reçus
+        # stream without exact size, yt-dlp estimate exceeded by the bytes received
         tracker.hook(event("v1", done=300 * MB, total_bytes_estimate=233 * MB))
         self.assertIsNone(sent[-1]["total_bytes"])
-        self.assertEqual(sent[-1]["progress"], 0)  # barre indéterminée, pas « 100 % »
+        self.assertEqual(sent[-1]["progress"], 0)  # indeterminate bar, not "100%"
 
     def test_lying_content_length_is_not_trusted(self):
         tracker, sent = make_tracker()
@@ -415,7 +415,7 @@ class ProgressTrackerTests(unittest.TestCase):
         tracker.hook(event("v1", done=100 * MB, total=233 * MB))
         self.assertIsNone(sent[-1]["total_bytes"])
         self.assertEqual(sent[-1]["progress"], 0)
-        self.assertEqual(sent[-1]["downloaded_bytes"], 100 * MB)  # les octets reçus restent affichés
+        self.assertEqual(sent[-1]["downloaded_bytes"], 100 * MB)  # received bytes stay displayed
 
     def test_fragmented_stream_uses_fragment_count_not_a_moving_byte_estimate(self):
         tracker, sent = make_tracker()
@@ -438,7 +438,7 @@ class ProgressTrackerTests(unittest.TestCase):
         clock.now += 2
         tracker.hook(event("v1", done=11 * MB, total=40 * MB))  # 10 Mo en 2 s
         self.assertAlmostEqual(sent[-1]["speed"], 5 * MB, delta=1)
-        # reste = 60 - 11 Mo, y compris l'audio à venir (yt-dlp ne donnerait que la vidéo)
+        # remaining = 60 - 11 MB, including the audio to come (yt-dlp would only give the video)
         self.assertEqual(sent[-1]["eta"], int(49 * MB / (5 * MB)))
 
     def test_stalled_transfer_has_no_eta(self):
@@ -460,7 +460,7 @@ class ProgressTrackerTests(unittest.TestCase):
         self.assertAlmostEqual(sent[-1]["speed"], MB, delta=1)
 
     def test_prior_postprocessor_does_not_end_the_download(self):
-        # Régression : la conversion des sous-titres (avant téléchargement) forçait « 100 % ».
+        # Regression: subtitle conversion (before download) forced "100%".
         tracker, sent = make_tracker()
         self.plan(tracker)
         tracker.postprocessor_hook({"status": "started", "postprocessor": "FFmpegSubtitlesConvertor"})
@@ -481,7 +481,7 @@ class ProgressTrackerTests(unittest.TestCase):
         tracker.postprocessor_hook({"status": "started", "postprocessor": "ExtractAudio"})
         self.assertEqual(sent[-1]["phase"], "extracting_audio")
         tracker.postprocessor_hook({"status": "started", "postprocessor": "FormatPlanner"})
-        self.assertEqual(sent[-1]["phase"], "extracting_audio")  # notre propre PP est ignoré
+        self.assertEqual(sent[-1]["phase"], "extracting_audio")  # our own PP is ignored
 
     def test_subtitles_are_not_part_of_the_media_total(self):
         tracker, sent = make_tracker()

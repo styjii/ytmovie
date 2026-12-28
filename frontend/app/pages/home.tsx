@@ -21,39 +21,69 @@ export default function Home() {
 
   return (
     <>
-      <UrlForm url={url} onChange={setUrl} busy={busy || adding} 
-      placeholder="Lien YouTube ou Facebook" label="Analyser" onSubmit={() => {
-        setAnalysis(undefined); setNotice("");
-        run(async () => setAnalysis(await downloadsService.analyze(url)));
-      }}>
-        {busy ? <span className="loading loading-spinner" /> : <><Search size={18} aria-hidden />Analyser</>}
+      <UrlForm
+        url={url}
+        onChange={setUrl}
+        busy={busy || adding}
+        placeholder="Lien YouTube ou Facebook"
+        label="Analyser"
+        onSubmit={() => {
+          setAnalysis(undefined);
+          setNotice("");
+          run(async () => setAnalysis(await downloadsService.analyze(url)));
+        }}
+      >
+        {busy ? (
+          <span className="loading loading-spinner" />
+        ) : (
+          <>
+            <Search size={18} aria-hidden />
+            Analyser
+          </>
+        )}
       </UrlForm>
-      
+
       <Alert text={error} />
       <Alert text={notice} kind="alert-success" />
       {busy && <AnalysisSkeleton />}
-      
+
       {analysis && (
         <section key={analysis.analysis_id} className="card bg-base-100 card-body appear">
-          {analysis.video.thumbnail && <img 
-            className="rounded-box w-full max-w-sm aspect-video object-contain bg-base-200" 
-            src={analysis.video.thumbnail} alt="" referrerPolicy="no-referrer" 
-          />}
-          
+          {analysis.video.thumbnail && (
+            <img
+              className="rounded-box w-full max-w-sm aspect-video object-contain bg-base-200"
+              src={analysis.video.thumbnail}
+              alt=""
+              referrerPolicy="no-referrer"
+            />
+          )}
+
           <h2 className="card-title break-words">{analysis.video.title}</h2>
-          
-          <OptionsForm analysis={analysis} label="Télécharger" onSubmit={async (choice) => {
-            await downloadsService.start({ analysis_id: analysis.analysis_id, ...choice });
-            setAnalysis(undefined); setUrl(""); jobs.load();
-          }} secondary={{ 
-            label: "Ajouter à la liste d’attente", onClick: async (choice) => {
-              setAdding(true);
-              try {
-                await waitlistService.add({ analysis_id: analysis.analysis_id, ...choice });
-                setAnalysis(undefined); setUrl(""); setNotice("Ajouté à la liste d’attente.");
-              } finally { setAdding(false); }
-            } 
-          }} />
+
+          <OptionsForm
+            analysis={analysis}
+            label="Télécharger"
+            onSubmit={async (choice) => {
+              await downloadsService.start({ analysis_id: analysis.analysis_id, ...choice });
+              setAnalysis(undefined);
+              setUrl("");
+              jobs.load();
+            }}
+            secondary={{
+              label: "Ajouter à la liste d’attente",
+              onClick: async (choice) => {
+                setAdding(true);
+                try {
+                  await waitlistService.add({ analysis_id: analysis.analysis_id, ...choice });
+                  setAnalysis(undefined);
+                  setUrl("");
+                  setNotice("Ajouté à la liste d’attente.");
+                } finally {
+                  setAdding(false);
+                }
+              },
+            }}
+          />
         </section>
       )}
 
@@ -62,9 +92,11 @@ export default function Home() {
       <Alert text={jobs.error} />
       {!jobs.data && !jobs.error && <JobSkeleton />}
       {jobs.data?.jobs.length === 0 && <p>Aucun téléchargement. Collez un lien ci-dessus.</p>}
-      {jobs.data?.jobs.map((j) => 
-        <div key={j.id} className="card bg-base-100 p-4 appear"><JobCard job={j} reload={jobs.load} /></div>
-      )}
+      {jobs.data?.jobs.map((j) => (
+        <div key={j.id} className="card bg-base-100 p-4 appear">
+          <JobCard job={j} reload={jobs.load} />
+        </div>
+      ))}
     </>
   );
 }

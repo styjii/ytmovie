@@ -1,7 +1,7 @@
-"""Outils externes dont dépend le téléchargement : FFmpeg et un moteur JavaScript.
+"""External tools needed by downloads: FFmpeg and a JavaScript runtime.
 
-Ni l'un ni l'autre ne s'installe avec pip : on vérifie seulement qu'ils sont dans le PATH.
-Sans dépendance à Django ni à yt-dlp.
+Neither is installed by pip: only their presence in PATH is checked. No dependency on Django or
+yt-dlp.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from .errors import YTMovieError
 
 JS_RUNTIMES = ("deno", "node", "bun", "quickjs")
-# Un seul texte pour tous les points d'entrée (lanceur, `manage.py ytmovie`, interface web).
+# A single text for all entry points (launcher, `manage.py ytmovie`, web UI).
 FFMPEG_MISSING = (
     "FFmpeg est requis, mais il est introuvable dans le PATH.\n"
     "  Windows            : winget install Gyan.FFmpeg, puis rouvrir le terminal\n"
@@ -24,7 +24,7 @@ FFMPEG_MISSING = (
 
 @dataclass(frozen=True)
 class JavaScriptRuntime:
-    """Moteur JavaScript trouvé dans le PATH."""
+    """JavaScript runtime found in PATH."""
 
     name: str
     path: str
@@ -44,13 +44,13 @@ def ffmpeg_available() -> bool:
 
 
 def require_ffmpeg() -> None:
-    """Lève YTMovieError (avec les commandes d'installation) si FFmpeg est absent."""
+    """Raise YTMovieError (with install commands) if FFmpeg is missing."""
     if not ffmpeg_available():
         raise YTMovieError(FFMPEG_MISSING)
 
 
 def find_js_runtime() -> JavaScriptRuntime | None:
-    """Premier moteur JavaScript trouvé dans le PATH, sinon None."""
+    """First JavaScript runtime found in PATH, else None."""
     for name in JS_RUNTIMES:
         path = shutil.which(name)
         if path:
@@ -59,10 +59,9 @@ def find_js_runtime() -> JavaScriptRuntime | None:
 
 
 def js_runtime_args(warn: bool = True) -> list[str]:
-    """Active le premier moteur JavaScript trouvé (deno, node, bun, quickjs).
+    """Enable the first JavaScript runtime found (deno, node, bun, quickjs).
 
-    YouTube en a besoin pour déchiffrer certains formats ; sans lui, yt-dlp
-    peut ne voir que des formats de qualité réduite.
+    YouTube needs it to decipher some formats; without it yt-dlp may only see lower quality ones.
     """
     runtime = find_js_runtime()
     if runtime:

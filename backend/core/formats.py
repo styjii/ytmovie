@@ -1,8 +1,8 @@
-"""Formats proposés à l'utilisateur : profils (conteneur + codecs), langues et sous-titres.
+"""Formats offered to the user: profiles (container + codecs), languages and subtitles.
 
-Seul le sélecteur de format varie d'un profil à l'autre, d'où une classe abstraite `Profile` et
-deux spécialisations : `CodecProfile` impose conteneur et codecs, `AutoProfile` laisse yt-dlp choisir.
-Sans dépendance à Django ni à yt-dlp.
+Only the format selector varies between profiles, hence an abstract `Profile` class and two
+specialisations: `CodecProfile` imposes container and codecs, `AutoProfile` lets yt-dlp choose.
+No dependency on Django or yt-dlp.
 """
 
 from __future__ import annotations
@@ -12,19 +12,19 @@ from typing import Any
 
 
 class Profile(ABC):
-    """Famille de formats proposée à l'utilisateur (conteneur + codecs)."""
+    """Format family offered to the user (container + codecs)."""
 
     def __init__(self, key: str, label: str, container: str | None) -> None:
         self.key = key
         self.label = label
-        self.container = container  # None : yt-dlp choisit le conteneur de fusion
+        self.container = container  # None: yt-dlp chooses the merge container
 
     @abstractmethod
     def format_selector(self, height: str | int, audio_lang: str | None) -> str:
-        """Sélecteur yt-dlp : format préféré d'abord, puis replis successifs."""
+        """yt-dlp selector: preferred format first, then successive fallbacks."""
 
     def merge_args(self) -> list[str]:
-        """Conteneur de fusion imposé à yt-dlp (rien pour « auto »)."""
+        """Merge container imposed on yt-dlp (none for "auto")."""
         return ["--merge-output-format", self.container] if self.container else []
 
     def __repr__(self) -> str:
@@ -32,16 +32,16 @@ class Profile(ABC):
 
 
 class CodecProfile(Profile):
-    """Profil qui impose un conteneur et des codecs vidéo et audio."""
+    """Profile that imposes a container and video and audio codecs."""
 
     def __init__(
         self,
         key: str,
         label: str,
         container: str,
-        video_codec: str,  # préfixe du vcodec, ex. « avc1 »
+        video_codec: str,  # vcodec prefix, e.g. "avc1"
         video_ext: str,
-        audio_codec: str,  # préfixe de l'acodec, ex. « mp4a »
+        audio_codec: str,  # acodec prefix, e.g. "mp4a"
         audio_ext: str,
     ) -> None:
         super().__init__(key, label, container)
@@ -51,7 +51,7 @@ class CodecProfile(Profile):
         self.audio_ext = audio_ext
 
     def format_selector(self, height: str | int, audio_lang: str | None) -> str:
-        # Le préfixe de codec est une expression régulière pour VP9 (« vp9 » ou « vp09 »).
+        # The codec prefix is a regular expression for VP9 ("vp9" or "vp09").
         if self.video_codec == "avc1":
             vcodec = "[vcodec^=avc1]"
         else:
@@ -70,7 +70,7 @@ class CodecProfile(Profile):
             f"{media_video}+ba",
             f"{codec_video}+ba",
             f"b[height<={height}]{video_ext}{vcodec}",
-            # Replis : tout codec, hauteur inconnue acceptée (« <=? »)
+            # Fallbacks: any codec, unknown height accepted ("<=?")
             f"bv*[height<=?{height}]+ba",
             f"b[height<=?{height}]",
         ]
@@ -78,7 +78,7 @@ class CodecProfile(Profile):
 
 
 class AutoProfile(Profile):
-    """Le meilleur format disponible, sans contrainte de codec ni de conteneur."""
+    """Best available format, without codec or container constraint."""
 
     def __init__(self) -> None:
         super().__init__("auto", "Automatique (meilleure qualité)", None)
@@ -103,17 +103,17 @@ DEFAULT_PROFILE = "mp4"
 
 
 def lang_key(code: str) -> tuple[bool, str]:
-    """Clé de tri des langues : le français d'abord, puis l'ordre alphabétique."""
+    """Language sort key: French first, then alphabetical order."""
     return (not code.lower().startswith("fr"), code.lower())
 
 
 def ordered_languages(items: dict[str, Any]) -> list[str]:
-    # « live_chat » n'est pas un sous-titre exploitable
+    # "live_chat" is not a usable subtitle
     return sorted((k for k in items if k != "live_chat"), key=lang_key)
 
 
 def audio_languages(info: dict[str, Any]) -> list[str]:
-    """Langues audio réellement présentes dans les formats, français en premier."""
+    """Audio languages actually present in the formats, French first."""
     found = {
         str(f["language"])
         for f in info.get("formats", [])
@@ -123,7 +123,7 @@ def audio_languages(info: dict[str, Any]) -> list[str]:
 
 
 def subtitle_languages(info: dict[str, Any]) -> tuple[list[str], list[str]]:
-    """(sous-titres manuels, sous-titres automatiques) disponibles, français en premier."""
+    """Available (manual subtitles, automatic subtitles), French first."""
     return (
         ordered_languages(info.get("subtitles") or {}),
         ordered_languages(info.get("automatic_captions") or {}),
@@ -131,8 +131,8 @@ def subtitle_languages(info: dict[str, Any]) -> tuple[list[str], list[str]]:
 
 
 def build_subtitle_args(manual: list[str], automatic: list[str]) -> list[str]:
-    """Options yt-dlp pour les langues choisies (conversion en SRT)."""
-    langs = list(dict.fromkeys([*manual, *automatic]))  # dédoublonne, garde l'ordre
+    """yt-dlp options for the chosen languages (converted to SRT)."""
+    langs = list(dict.fromkeys([*manual, *automatic]))  # deduplicate, keep order
     if not langs:
         return []
     args = ["--sub-langs", ",".join(langs), "--convert-subs", "srt"]

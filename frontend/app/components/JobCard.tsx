@@ -8,27 +8,27 @@ import { AnalysisSkeleton } from "./Skeletons";
 import { Alert } from "./Alert";
 import type { Job, JobEditData, JobFile, JobOptions, JobStatus } from "../types/api";
 
-const STATUS: Record<JobStatus, string> = { 
-  pending: "En attente", 
-  running: "En cours", 
-  done: "Terminé", 
-  failed: "Échec", 
-  cancelled: "Annulé" 
+const STATUS: Record<JobStatus, string> = {
+  pending: "En attente",
+  running: "En cours",
+  done: "Terminé",
+  failed: "Échec",
+  cancelled: "Annulé",
 };
-const PHASES: Record<string, string> = { 
-  starting: "Démarrage", 
-  video: "Vidéo", 
-  audio: "Audio", 
-  subtitles: "Sous-titres", 
-  media: "Téléchargement", 
-  processing: "Traitement", 
-  cancelling: "Annulation" 
+const PHASES: Record<string, string> = {
+  starting: "Démarrage",
+  video: "Vidéo",
+  audio: "Audio",
+  subtitles: "Sous-titres",
+  media: "Téléchargement",
+  processing: "Traitement",
+  cancelling: "Annulation",
 };
-const BADGE: Partial<Record<JobStatus, string>> = { 
-  running: "badge-info", 
-  done: "badge-success", 
-  failed: "badge-error", 
-  cancelled: "badge-warning" 
+const BADGE: Partial<Record<JobStatus, string>> = {
+  running: "badge-info",
+  done: "badge-success",
+  failed: "badge-error",
+  cancelled: "badge-warning",
 };
 
 function Settings({ options }: { options: JobOptions }) {
@@ -39,12 +39,15 @@ function Settings({ options }: { options: JobOptions }) {
     ["Sous-titres", options.manual_subtitles?.join(", ") || "Aucun"],
     ["Sous-titres automatiques", options.auto_subtitles?.join(", ") || "Aucun"],
   ];
-  
+
   return (
     <dl aria-label="Paramètres de la relance" className="grid grid-cols-[auto_1fr] gap-x-3 text-sm">
-      {rows.map(([label, value]) => <div key={label} className="contents">
-        <dt className="opacity-70">{label}</dt><dd className="break-words min-w-0">{value}</dd>
-      </div>)}
+      {rows.map(([label, value]) => (
+        <div key={label} className="contents">
+          <dt className="opacity-70">{label}</dt>
+          <dd className="break-words min-w-0">{value}</dd>
+        </div>
+      ))}
     </dl>
   );
 }
@@ -59,28 +62,37 @@ export function JobCard({ job, reload }: JobCardProps) {
   const { busy, error, run } = useAction();
   const [edit, setEdit] = useState<JobEditData>();
   const [saved, setSaved] = useState(false);
-  const [loading, setLoading] = useState(false); // distinct de `busy` : le squelette ne concerne que « Modifier »
-  
+  const [loading, setLoading] = useState(false); // distinct from `busy`: the skeleton only concerns "Modifier"
+
   const retryable = job.status === "failed" || job.status === "cancelled";
-  
+
   useEffect(() => setName(job.filename.stem ?? ""), [job.filename.stem]);
-  
+
   const toggleEdit = () => {
     setSaved(false);
     if (edit) setEdit(undefined);
-    else run(async () => {
-      setLoading(true);
-      try { setEdit(await downloads.editData(job.id)); }
-      finally { setLoading(false); }
-    });
+    else
+      run(async () => {
+        setLoading(true);
+        try {
+          setEdit(await downloads.editData(job.id));
+        } finally {
+          setLoading(false);
+        }
+      });
   };
-  
-  const act = (...request: downloads.ActRequest) => run(async () => { await downloads.act(job.id, ...request); reload(); });
-  const save = (file: JobFile) => run(async () => {
-    await downloads.checkFile(job.id, file.index);
-    location.assign(file.url);
-  });
-  
+
+  const act = (...request: downloads.ActRequest) =>
+    run(async () => {
+      await downloads.act(job.id, ...request);
+      reload();
+    });
+  const save = (file: JobFile) =>
+    run(async () => {
+      await downloads.checkFile(job.id, file.index);
+      location.assign(file.url);
+    });
+
   return (
     <div className="grid gap-2 min-w-0">
       <div className="flex justify-between gap-2">
@@ -89,65 +101,102 @@ export function JobCard({ job, reload }: JobCardProps) {
           {(job.active && PHASES[job.phase]) || STATUS[job.status] || job.status}
         </span>
       </div>
-      
-      {job.active && <>
-        <progress className="progress progress-primary" value={job.progress ?? 0} max={100} aria-label="Progression" />
-        
-        <p className="text-sm">
-          {Math.round(job.progress ?? 0)} % 
-          {mo(job.speed) && `à ${mo(job.speed)}/s`} 
-          {job.eta ? `, reste ${duration(job.eta)}` : ""}
-        </p>
-        
-        <button className="btn btn-sm w-fit" disabled={busy} onClick={() => act("cancel")}>
-          <X size={16} aria-hidden />Annuler
-        </button>
-      </>}
-      
-      {job.status === "done" && job.files.map((f) => (
-        <button key={f.index} className="btn btn-sm btn-success h-auto py-1 break-all" onClick={() => save(f)}>
-          <Save size={16} className="shrink-0" aria-hidden />Enregistrer {f.name} {mo(f.size)}
-        </button>
-      ))}
-      
-      <Alert text={job.error && [job.error.message, job.error.detail].filter(Boolean).join(" ")} />
-      
-      {job.warnings.map((warning, i) => <Alert key={i} kind="alert-warning" text={warning} />)}
-      
-      {retryable && (
-        <button className="btn btn-sm w-fit" disabled={busy} aria-expanded={!!edit} onClick={toggleEdit}>
-          <Pencil size={16} aria-hidden />{edit ? "Fermer" : "Modifier"}
-        </button>
-      )}
-      
-      {retryable && loading && <AnalysisSkeleton />}
-      
-      {retryable && edit && (
-        <OptionsForm analysis={edit.analysis} values={edit.values} label="Enregistrer" 
-        icon={Save} onSubmit={async (choice) => {
-          await downloads.update(job.id, { analysis_id: edit.analysis.analysis_id, ...choice });
-          setEdit(undefined); setSaved(true); await reload();
-        }} />
+
+      {job.active && (
+        <>
+          <progress
+            className="progress progress-primary"
+            value={job.progress ?? 0}
+            max={100}
+            aria-label="Progression"
+          />
+
+          <p className="text-sm">
+            {Math.round(job.progress ?? 0)} %{mo(job.speed) && `à ${mo(job.speed)}/s`}
+            {job.eta ? `, reste ${duration(job.eta)}` : ""}
+          </p>
+
+          <button className="btn btn-sm w-fit" disabled={busy} onClick={() => act("cancel")}>
+            <X size={16} aria-hidden />
+            Annuler
+          </button>
+        </>
       )}
 
-      {retryable && saved && <Alert kind="alert-success" 
-        text="Modifications enregistrées. Vérifiez-les, puis cliquez sur « Valider et relancer »." 
-      />}
-      
+      {job.status === "done" &&
+        job.files.map((f) => (
+          <button
+            key={f.index}
+            className="btn btn-sm btn-success h-auto py-1 break-all"
+            onClick={() => save(f)}
+          >
+            <Save size={16} className="shrink-0" aria-hidden />
+            Enregistrer {f.name} {mo(f.size)}
+          </button>
+        ))}
+
+      <Alert text={job.error && [job.error.message, job.error.detail].filter(Boolean).join(" ")} />
+
+      {job.warnings.map((warning, i) => (
+        <Alert key={i} kind="alert-warning" text={warning} />
+      ))}
+
+      {retryable && (
+        <button className="btn btn-sm w-fit" disabled={busy} aria-expanded={!!edit} onClick={toggleEdit}>
+          <Pencil size={16} aria-hidden />
+          {edit ? "Fermer" : "Modifier"}
+        </button>
+      )}
+
+      {retryable && loading && <AnalysisSkeleton />}
+
+      {retryable && edit && (
+        <OptionsForm
+          analysis={edit.analysis}
+          values={edit.values}
+          label="Enregistrer"
+          icon={Save}
+          onSubmit={async (choice) => {
+            await downloads.update(job.id, { analysis_id: edit.analysis.analysis_id, ...choice });
+            setEdit(undefined);
+            setSaved(true);
+            await reload();
+          }}
+        />
+      )}
+
+      {retryable && saved && (
+        <Alert
+          kind="alert-success"
+          text="Modifications enregistrées. Vérifiez-les, puis cliquez sur « Valider et relancer »."
+        />
+      )}
+
       {retryable && !edit && !loading && <Settings options={job.options} />}
-      
+
       {retryable && !edit && !loading && (
         <div className="join">
-          <input aria-label="Nom du fichier" className="input input-sm join-item w-full" value={name} onChange={
-            (e) => setName(e.target.value)
-          } />
-          
-          <button className="btn btn-sm join-item" disabled={busy} onClick={
-            () => { setSaved(false); act("retry", { filename: name || null }); }
-          }><RotateCcw size={16} aria-hidden />Valider et relancer</button>
+          <input
+            aria-label="Nom du fichier"
+            className="input input-sm join-item w-full"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+
+          <button
+            className="btn btn-sm join-item"
+            disabled={busy}
+            onClick={() => {
+              setSaved(false);
+              act("retry", { filename: name || null });
+            }}
+          >
+            <RotateCcw size={16} aria-hidden />
+            Valider et relancer
+          </button>
         </div>
       )}
-      
+
       <Alert text={error} />
     </div>
   );

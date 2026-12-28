@@ -1,4 +1,4 @@
-"""Environnement de la CLI : un seul .venv, à la racine, avec les dépendances de requirements.txt."""
+"""CLI environment: a single .venv, at the root, with the dependencies of requirements.txt."""
 
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ class RequirementsTests(unittest.TestCase):
 
 
 class EnsureEnvironmentTests(unittest.TestCase):
-    """Table de décision : quel interpréteur utilise-t-on, que fait-on installer ?"""
+    """Decision table: which interpreter is used, and what gets installed?"""
 
     VENV_PY = Path("/projet/.venv/bin/python")
 
@@ -102,7 +102,9 @@ class EnsureEnvironmentTests(unittest.TestCase):
         calls.execv.assert_not_called()
 
     def test_an_existing_venv_wins_over_the_current_interpreter(self):
-        calls = self.run_case(inside_venv=False, venv_exists=True)  # l'interpréteur courant a tout, mais .venv existe
+        calls = self.run_case(
+            inside_venv=False, venv_exists=True
+        )  # the current interpreter has everything, but .venv exists
         calls.create.assert_not_called()
         calls.pip.assert_not_called()
         exe, argv = calls.execv.call_args.args
@@ -116,10 +118,15 @@ class EnsureEnvironmentTests(unittest.TestCase):
 
     def test_without_venv_a_complete_interpreter_is_used_as_is(self):
         calls = self.run_case(inside_venv=False, venv_exists=False)
-        self.assertEqual(calls.mock_calls, [])  # rien créé, rien relancé
+        self.assertEqual(calls.mock_calls, [])  # nothing created, nothing relaunched
 
     def test_without_venv_and_without_packages_the_venv_is_created_and_used(self):
-        calls = self.run_case(inside_venv=False, venv_exists=False, missing_current=["Django", "yt-dlp"], missing_venv=["Django", "yt-dlp"])
+        calls = self.run_case(
+            inside_venv=False,
+            venv_exists=False,
+            missing_current=["Django", "yt-dlp"],
+            missing_venv=["Django", "yt-dlp"],
+        )
         calls.create.assert_called_once()
         calls.pip.assert_called_once_with(str(self.VENV_PY))
         self.assertEqual(calls.execv.call_args.args[0], str(self.VENV_PY))
@@ -135,7 +142,7 @@ class CreateEnvironmentTests(unittest.TestCase):
         self.addCleanup(patch.stop)
 
     def test_a_foreign_venv_is_never_erased(self):
-        (self.venv / "Scripts").mkdir(parents=True)  # créé sous Windows, lu depuis Linux
+        (self.venv / "Scripts").mkdir(parents=True)  # created on Windows, read from Linux
         (self.venv / "Scripts" / "python.exe").write_text("x")
         with mock.patch.object(environment.os, "name", "posix"), self.assertRaises(YTMovieError) as ctx:
             environment.create_environment()
@@ -150,11 +157,14 @@ class CreateEnvironmentTests(unittest.TestCase):
             environment.create_environment()
         self.assertIn("--reset", str(ctx.exception))
         with redirect_stdout(io.StringIO()):
-            environment.reset_environment()  # et --reset sait bien le supprimer
+            environment.reset_environment()  # and --reset can delete it
         self.assertFalse(self.venv.exists())
 
     def test_missing_ensurepip_is_explained_and_creates_nothing(self):
-        with mock.patch.object(environment.importlib.util, "find_spec", return_value=None), self.assertRaises(YTMovieError) as ctx:
+        with (
+            mock.patch.object(environment.importlib.util, "find_spec", return_value=None),
+            self.assertRaises(YTMovieError) as ctx,
+        ):
             environment.create_environment()
         self.assertIn("python3-venv", str(ctx.exception))
         self.assertFalse(self.venv.exists())
@@ -211,7 +221,10 @@ class ResetEnvironmentTests(unittest.TestCase):
     def test_it_cannot_delete_the_venv_it_runs_in(self):
         self.venv.mkdir()
         (self.venv / "pyvenv.cfg").write_text("home = /usr/bin")
-        with mock.patch.object(environment, "in_project_venv", return_value=True), self.assertRaises(YTMovieError) as ctx:
+        with (
+            mock.patch.object(environment, "in_project_venv", return_value=True),
+            self.assertRaises(YTMovieError) as ctx,
+        ):
             self.reset()
         self.assertIn("deactivate", str(ctx.exception))
         self.assertTrue(self.venv.exists())

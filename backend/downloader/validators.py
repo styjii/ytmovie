@@ -1,13 +1,12 @@
-"""Validation côté serveur des URL de vidéos (YouTube et Facebook).
+"""Server-side validation of video URLs (YouTube and Facebook).
 
-Seules les vidéos des plateformes déclarées dans `core.platforms` sont acceptées. L'URL
-fournie n'est jamais transmise à yt-dlp telle quelle : on en extrait l'identifiant de la
-vidéo (ou le jeton d'un lien court) puis on reconstruit une URL canonique. Cela écarte les
-schémas exotiques (file://), les hôtes internes (SSRF), les identifiants dans l'URL et les
-paramètres de playlist.
+Only videos from the platforms declared in `core.platforms` are accepted. The given URL is never
+passed to yt-dlp as is: the video identifier (or short-link token) is extracted and a canonical URL
+is rebuilt. This rules out exotic schemes (file://), internal hosts (SSRF), credentials in the URL
+and playlist parameters.
 
-Les vérifications communes (type, longueur, schéma, identifiants, port, hôte) sont faites
-une seule fois ; ensuite chaque plateforme a son analyseur, qui connaît ses formes d'adresses.
+Common checks (type, length, scheme, credentials, port, host) are done once; then each platform has
+its own parser, which knows its address formats.
 """
 
 from __future__ import annotations
@@ -26,12 +25,12 @@ MAX_URL_LENGTH = 2048
 
 @dataclass(frozen=True)
 class ParsedMediaUrl:
-    video_id: str  # identifiant de la vidéo, ou jeton d'un lien court (précisé après l'analyse)
+    video_id: str  # video identifier, or short-link token (resolved after analysis)
     canonical_url: str
     platform: str = platforms.DEFAULT
 
 
-# Nom historique, conservé : l'analyse et les tests l'importent.
+# Former name, still imported by the analysis service and the tests.
 ParsedVideoUrl = ParsedMediaUrl
 
 
@@ -48,7 +47,7 @@ def _playlist_error(label: str = "") -> AppError:
 # YouTube
 # --------------------------------------------------------------------------
 YOUTUBE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
-VIDEO_ID_RE = YOUTUBE_ID_RE  # nom historique
+VIDEO_ID_RE = YOUTUBE_ID_RE  # former name
 YOUTUBE_SHORT_HOSTS = frozenset({"youtu.be", "www.youtu.be"})
 VIDEO_PATH_PREFIXES = frozenset({"shorts", "live", "embed", "v", "e"})
 CHANNEL_PATH_PREFIXES = frozenset({"channel", "c", "user"})
@@ -58,7 +57,7 @@ def youtube_canonical_url(video_id: str) -> str:
     return f"https://www.youtube.com/watch?v={video_id}"
 
 
-canonical_url = youtube_canonical_url  # nom historique
+canonical_url = youtube_canonical_url  # former name
 
 
 def _parse_youtube(host: str, parts: SplitResult) -> ParsedMediaUrl:
@@ -95,9 +94,9 @@ def _parse_youtube(host: str, parts: SplitResult) -> ParsedMediaUrl:
 FACEBOOK_SHORT_HOSTS = frozenset({"fb.watch", "www.fb.watch"})
 FB_VIDEO_ID_RE = re.compile(r"^\d{6,25}$")
 FB_POST_ID_RE = re.compile(r"^(?:pfbid[A-Za-z0-9]{10,}|\d{6,25})$")
-FB_NAME_RE = re.compile(r"^(?!\.+$)[A-Za-z0-9._-]{1,100}$")  # page, profil ou groupe (jamais « .. »)
-FB_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")  # lien court (fb.watch, /share/...)
-FB_SHARE_KINDS = frozenset({"v", "r", "p"})  # vidéo, reel, publication
+FB_NAME_RE = re.compile(r"^(?!\.+$)[A-Za-z0-9._-]{1,100}$")  # page, profile or group (never "..")
+FB_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")  # short link (fb.watch, /share/...)
+FB_SHARE_KINDS = frozenset({"v", "r", "p"})  # video, reel, post
 FB_STORY_PAGES = frozenset({"permalink.php", "story.php"})
 FB_VIDEO_PAGES = frozenset({"video.php"})
 FB_BASE = "https://www.facebook.com"
@@ -139,7 +138,7 @@ def _parse_facebook(host: str, parts: SplitResult) -> ParsedMediaUrl:
         raise _invalid(FB_NOT_A_VIDEO, "not_a_video")
     first = segments[0].lower()
 
-    # facebook.com/watch/?v=ID  et  facebook.com/watch/live/?v=ID
+    # facebook.com/watch/?v=ID  and  facebook.com/watch/live/?v=ID
     if first == "watch" and (len(segments) == 1 or segments[1:] == ["live"]):
         video_id = _first(query, "v")
         if FB_VIDEO_ID_RE.match(video_id):
@@ -152,7 +151,7 @@ def _parse_facebook(host: str, parts: SplitResult) -> ParsedMediaUrl:
             return ParsedMediaUrl(segments[1], f"{FB_BASE}/reel/{segments[1]}", "facebook")
         raise _invalid(FB_NOT_A_VIDEO, "not_a_video")
 
-    # facebook.com/share/v/TOKEN, /share/r/TOKEN, /share/p/TOKEN, /share/TOKEN (liens « Partager »)
+    # facebook.com/share/v/TOKEN, /share/r/TOKEN, /share/p/TOKEN, /share/TOKEN ("Share" links)
     if first == "share":
         rest = segments[1:]
         if len(rest) == 2 and rest[0] in FB_SHARE_KINDS and FB_TOKEN_RE.match(rest[1]):
@@ -161,14 +160,14 @@ def _parse_facebook(host: str, parts: SplitResult) -> ParsedMediaUrl:
             return ParsedMediaUrl(rest[0], f"{FB_BASE}/share/{rest[0]}/", "facebook")
         raise _invalid(FB_NOT_A_VIDEO, "not_a_video")
 
-    # facebook.com/video.php?v=ID  et  facebook.com/video/video.php?v=ID
+    # facebook.com/video.php?v=ID  and  facebook.com/video/video.php?v=ID
     if first in FB_VIDEO_PAGES or (first == "video" and segments[1:] == ["video.php"]):
         video_id = _first(query, "v", "video_id")
         if FB_VIDEO_ID_RE.match(video_id):
             return _fb_watch_url(video_id)
         raise _invalid(FB_NOT_A_VIDEO, "not_a_video")
 
-    # facebook.com/permalink.php?story_fbid=ID&id=PAGE  et  story.php
+    # facebook.com/permalink.php?story_fbid=ID&id=PAGE  and  story.php
     if first in FB_STORY_PAGES:
         story = _first(query, "story_fbid")
         page = _first(query, "id")
@@ -177,14 +176,12 @@ def _parse_facebook(host: str, parts: SplitResult) -> ParsedMediaUrl:
         extra = f"&id={page}" if FB_VIDEO_ID_RE.match(page) else ""
         return ParsedMediaUrl(story, f"{FB_BASE}/{first}?story_fbid={story}{extra}", "facebook")
 
-    # facebook.com/groups/GROUPE/permalink/ID  et  /groups/GROUPE/posts/ID
+    # facebook.com/groups/GROUP/permalink/ID  and  /groups/GROUP/posts/ID
     if first == "groups":
         if len(segments) >= 4 and segments[2] in ("permalink", "posts") and FB_NAME_RE.match(segments[1]):
             post_id = segments[-1]
             if FB_POST_ID_RE.match(post_id):
-                return ParsedMediaUrl(
-                    post_id, f"{FB_BASE}/groups/{segments[1]}/{segments[2]}/{post_id}/", "facebook"
-                )
+                return ParsedMediaUrl(post_id, f"{FB_BASE}/groups/{segments[1]}/{segments[2]}/{post_id}/", "facebook")
         raise _invalid(FB_NOT_A_VIDEO, "not_a_video")
 
     if first == "media":  # facebook.com/media/set/?set=... : album
@@ -195,24 +192,22 @@ def _parse_facebook(host: str, parts: SplitResult) -> ParsedMediaUrl:
             "photo_unsupported",
         )
 
-    # facebook.com/PAGE/videos/ID  et  facebook.com/PAGE/videos/TITRE/ID
+    # facebook.com/PAGE/videos/ID  and  facebook.com/PAGE/videos/TITLE/ID
     if len(segments) >= 2 and segments[1].lower() == "videos":
         if len(segments) in (3, 4) and FB_NAME_RE.match(segments[0]) and FB_VIDEO_ID_RE.match(segments[-1]):
             return _fb_watch_url(segments[-1])
         raise _invalid(FB_NOT_A_VIDEO, "not_a_video")
 
-    # facebook.com/PAGE/posts/ID  (publication susceptible de contenir une vidéo)
+    # facebook.com/PAGE/posts/ID  (post that may contain a video)
     if len(segments) == 3 and segments[1].lower() == "posts":
         if FB_NAME_RE.match(segments[0]) and FB_POST_ID_RE.match(segments[2]):
-            return ParsedMediaUrl(
-                segments[2], f"{FB_BASE}/{segments[0]}/posts/{segments[2]}", "facebook"
-            )
+            return ParsedMediaUrl(segments[2], f"{FB_BASE}/{segments[0]}/posts/{segments[2]}", "facebook")
 
     raise _invalid(FB_NOT_A_VIDEO, "not_a_video")
 
 
 # --------------------------------------------------------------------------
-# Point d'entrée
+# Entry point
 # --------------------------------------------------------------------------
 _PARSERS: dict[str, Callable[[str, SplitResult], ParsedMediaUrl]] = {
     "youtube": _parse_youtube,
@@ -222,19 +217,17 @@ _PARSERS: dict[str, Callable[[str, SplitResult], ParsedMediaUrl]] = {
 
 def _unsupported_host(host: str) -> AppError:
     family = platforms.family_of(host)
-    if family is not None:  # bien une adresse de la plateforme, mais pas d'une forme acceptée
+    if family is not None:  # a platform address, but not an accepted format
         return _invalid(
             f"Cette adresse {family.label} n'est pas prise en charge ({host}). Utilisez le lien "
             f"direct de la vidéo ({', '.join(family.display_hosts)}).",
             "unsupported_host",
         )
-    return _invalid(
-        f"Seules les URL {platforms.accepted_text()} sont acceptées.", "unsupported_host"
-    )
+    return _invalid(f"Seules les URL {platforms.accepted_text()} sont acceptées.", "unsupported_host")
 
 
 def parse_media_url(raw: object) -> ParsedMediaUrl:
-    """Valide une URL YouTube ou Facebook ; renvoie la plateforme, l'identifiant et l'URL canonique."""
+    """Validate a YouTube or Facebook URL; return the platform, identifier and canonical URL."""
     names = platforms.names()
     if not isinstance(raw, str):
         raise _invalid(f"Indiquez l'URL d'une vidéo {names}.")
@@ -246,7 +239,7 @@ def parse_media_url(raw: object) -> ParsedMediaUrl:
     if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value):
         raise _invalid("L'URL contient des caractères non valides.")
 
-    if "://" not in value:  # tolère « youtu.be/xxxx » ou « fb.watch/xxxx » collé sans schéma
+    if "://" not in value:  # tolerate "youtu.be/xxxx" or "fb.watch/xxxx" pasted without a scheme
         value = "https://" + value
     try:
         parts = urlsplit(value)
@@ -269,7 +262,7 @@ def parse_media_url(raw: object) -> ParsedMediaUrl:
 
 
 def parse_youtube_url(raw: object) -> ParsedMediaUrl:
-    """Comme `parse_media_url`, mais n'accepte que YouTube (nom historique, conservé)."""
+    """Like `parse_media_url`, but accept YouTube only."""
     parsed = parse_media_url(raw)
     if parsed.platform != "youtube":
         raise _invalid("Seules les URL YouTube sont acceptées (youtube.com ou youtu.be).", "unsupported_host")

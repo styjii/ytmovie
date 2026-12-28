@@ -1,4 +1,5 @@
-"""Connexion de l'administration Django, avec les mêmes limites d'essais que l'API."""
+"""Django admin login, with the same attempt limits as the API."""
+
 from django.contrib import admin
 from django.contrib.auth.decorators import login_not_required
 from django.http import HttpResponse

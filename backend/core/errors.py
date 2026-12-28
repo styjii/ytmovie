@@ -1,12 +1,13 @@
-"""Exceptions communes de `core/` : une hiérarchie courte, sans dépendance externe."""
+"""Common exceptions of `core/`: a short hierarchy without external dependency."""
 
 from __future__ import annotations
 
 
 class YTMovieError(RuntimeError):
-    """Erreur d'usage (prérequis, destination…) : la CLI l'affiche et quitte,
-    l'application Django la transforme en message pour l'utilisateur."""
+    """Usage error (prerequisites, destination, etc.): the CLI shows it and exits, the Django application
+    turns it into a user message.
+    """
 
 
 class FilenameError(YTMovieError):
-    """Nom de fichier ou longueur de destination inutilisable (message destiné à l'utilisateur)."""
+    """Unusable file name or destination length (message meant for the user)."""

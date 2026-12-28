@@ -6,10 +6,10 @@ from django.db import migrations, models
 
 
 def attach_existing_data(apps, schema_editor):
-    """Avant l'authentification, tout appartenait à l'unique utilisateur de la machine : s'il n'y a
-    qu'un seul compte, les téléchargements et la liste d'attente existants lui sont rattachés (les
-    listes survivent à la mise à jour). Avec zéro ou plusieurs comptes, on ne devine pas : voir
-    `manage.py claim_legacy_data`."""
+    """Before authentication, everything belonged to the single user of the machine: if there is exactly
+    one account, existing downloads and waiting list are attached to it (lists survive the update). With
+    zero or several accounts, do not guess: see `manage.py claim_legacy_data`.
+    """
     User = apps.get_model(*settings.AUTH_USER_MODEL.split("."))
     users = list(User.objects.order_by("pk")[:2])
     if len(users) != 1:
@@ -20,32 +20,51 @@ def attach_existing_data(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('downloader', '0006_waiting_list'),
+        ("downloader", "0006_waiting_list"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
     operations = [
         migrations.AddField(
-            model_name='downloadjob',
-            name='owner',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='download_jobs', to=settings.AUTH_USER_MODEL),
+            model_name="downloadjob",
+            name="owner",
+            field=models.ForeignKey(
+                blank=True,
+                null=True,
+                on_delete=django.db.models.deletion.CASCADE,
+                related_name="download_jobs",
+                to=settings.AUTH_USER_MODEL,
+            ),
         ),
         migrations.AddField(
-            model_name='videoanalysis',
-            name='owner',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='video_analyses', to=settings.AUTH_USER_MODEL),
+            model_name="videoanalysis",
+            name="owner",
+            field=models.ForeignKey(
+                blank=True,
+                null=True,
+                on_delete=django.db.models.deletion.CASCADE,
+                related_name="video_analyses",
+                to=settings.AUTH_USER_MODEL,
+            ),
         ),
         migrations.AddField(
-            model_name='waitingitem',
-            name='owner',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='waiting_items', to=settings.AUTH_USER_MODEL),
+            model_name="waitingitem",
+            name="owner",
+            field=models.ForeignKey(
+                blank=True,
+                null=True,
+                on_delete=django.db.models.deletion.CASCADE,
+                related_name="waiting_items",
+                to=settings.AUTH_USER_MODEL,
+            ),
         ),
         migrations.AlterField(
-            model_name='waitingitem',
-            name='position',
-            field=models.PositiveIntegerField(db_index=True, help_text='Rang dans la liste de ce compte (0 = premier).'),
+            model_name="waitingitem",
+            name="position",
+            field=models.PositiveIntegerField(
+                db_index=True, help_text="Rang dans la liste de ce compte (0 = premier)."
+            ),
         ),
         migrations.RunPython(attach_existing_data, migrations.RunPython.noop),
     ]

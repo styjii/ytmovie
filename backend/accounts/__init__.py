@@ -1,1 +1,1 @@
-"""Comptes : inscription, connexion, déconnexion et réinitialisation du mot de passe."""
+"""Accounts: sign-up, login, logout and password reset."""

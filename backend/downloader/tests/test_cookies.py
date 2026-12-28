@@ -1,4 +1,4 @@
-"""Gestion des cookies : validation, chiffrement, détection, sélection de source, API protégée."""
+"""Cookie management: validation, encryption, detection, source selection, protected API."""
 
 import io
 import json
@@ -39,7 +39,7 @@ def raw(text=VALID):
 
 
 class IsolatedMixin(TestCase):
-    """Dossier de données, cache et base propres à chaque test."""
+    """Data folder, cache and database specific to each test."""
 
     def setUp(self):
         super().setUp()
@@ -88,7 +88,7 @@ class CookieFileTests(TestCase):
         self.assertTrue(any("non connecté" in w for w in result.analysis.warnings))
 
 
-# ----------------------------------------------------------------------------- stockage chiffré
+# ----------------------------------------------------------------------------- encrypted storage
 class CookieStoreTests(IsolatedMixin, TestCase):
     def test_round_trip_and_nothing_in_clear_on_disk(self):
         cookie_store.save(VALID)
@@ -189,7 +189,7 @@ class DetectionTests(IsolatedMixin, TestCase):
         self.assertTrue(found["firefox"].profiles[0].default)
         self.assertEqual(found["chrome"].profiles[0].name, "Travail")
         self.assertEqual([k for k, _ in browsers.auto_candidates()], ["firefox", "chrome"])
-        self.assertNotIn(str(self.home), json.dumps([b.public() for b in found.values()]))  # pas de chemin exposé
+        self.assertNotIn(str(self.home), json.dumps([b.public() for b in found.values()]))  # no path exposed
 
     @skipUnless(os.name == "posix" and os.geteuid() != 0, "droits de fichiers POSIX")
     def test_unreadable_database_is_reported_not_assumed(self):
@@ -205,7 +205,7 @@ class DetectionTests(IsolatedMixin, TestCase):
         self.assertIn("Détection impossible", firefox.error)
 
 
-# ----------------------------------------------------------------------------- choix de la source
+# ----------------------------------------------------------------------------- source selection
 class SourceSelectionTests(IsolatedMixin, TestCase):
     def setUp(self):
         super().setUp()
@@ -236,7 +236,7 @@ class SourceSelectionTests(IsolatedMixin, TestCase):
         self.assertEqual((first.kind, first.browser_spec), ("env_browser", "firefox:perso"))
 
     def test_explicit_choices_override_env_and_detection(self):
-        cookies.import_cookies(raw(), "test")  # passe en mode « file »
+        cookies.import_cookies(raw(), "test")  # switches to "file" mode
         with override_settings(YTMOVIE_MODE="local", YTMOVIE_COOKIES_FILE=Path("/tmp/c.txt")):
             self.assertEqual([c.kind for c in cookies.resolve_candidates()], ["imported"])
         cookies.configure("none")
@@ -253,7 +253,7 @@ class SourceSelectionTests(IsolatedMixin, TestCase):
         for args in (("nimporte",), ("browser", "netscape"), ("browser", "firefox", "../../etc"), ("file",)):
             with self.assertRaises(AppError, msg=args):
                 cookies.configure(*args)
-        with mock.patch.object(browsers, "find", return_value=(None, None)):  # indépendant des profils de la machine
+        with mock.patch.object(browsers, "find", return_value=(None, None)):  # independent of the machine's profiles
             cookies.configure("browser", "firefox", "perso")
         self.assertEqual((CookieSettings.load().browser, CookieSettings.load().profile), ("firefox", "perso"))
 
@@ -279,8 +279,8 @@ class RunWithCookiesTests(IsolatedMixin, TestCase):
             return "ok"
 
         self.assertEqual(cookies.run_with_cookies(action, notes), "ok")
-        self.assertEqual(tried, ["auto_browser", "auto_browser", "none"])  # borné : jamais de boucle
-        self.assertEqual(len(notes), 2)  # et rien n'est passé sous silence
+        self.assertEqual(tried, ["auto_browser", "auto_browser", "none"])  # bounded: never a loop
+        self.assertEqual(len(notes), 2)  # and nothing is silently ignored
         self.assertTrue(all("verrouillée" in n for n in notes))
 
     def test_non_cookie_errors_are_not_retried_with_other_sources(self):
@@ -526,7 +526,7 @@ class AgentTokenTests(IsolatedMixin, TestCase):
         token = self.make_token()
         for _ in range(10):
             self.push("ytm_faux")
-        r = self.push(token)  # même le bon jeton est bloqué pendant la fenêtre
+        r = self.push(token)  # even the right token is blocked during the window
         self.assertEqual((r.status_code, r.json()["error"]["code"]), (429, "too_many_attempts"))
 
     def test_invalid_content_and_plain_http_are_refused(self):
@@ -575,12 +575,12 @@ class ExtensionScriptTests(TestCase):
         lines = data["text"].splitlines()
         self.assertEqual(lines[1], "#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t4102444800\tSID\tv")
         self.assertEqual(lines[2], "youtube.com\tFALSE\t/\tFALSE\t0\tA\tb")
-        self.assertEqual(len(lines), 3)  # la ligne corrompue est écartée
+        self.assertEqual(len(lines), 3)  # the corrupted line is discarded
         self.assertEqual((data["https://srv:8100"], data["http://localhost:8100"], data["http://192.168.1.2:8100"]), (True, True, False))
-        cookie_file.validate(data["text"])  # le serveur accepte ce que l'extension produit
+        cookie_file.validate(data["text"])  # the server accepts what the extension produces
 
 
-# ----------------------------------------------------------------------------- intégration yt-dlp
+# ----------------------------------------------------------------------------- yt-dlp integration
 class ImportedCookiesDownloadTests(IsolatedMixin, TransactionTestCase):
     def setUp(self):
         super().setUp()
@@ -608,8 +608,8 @@ class ImportedCookiesDownloadTests(IsolatedMixin, TransactionTestCase):
         self.assertEqual(result.status, "done", result.error_message)
         kind, path, content = seen[0]
         self.assertEqual(kind, "imported")
-        self.assertIn(SECRET, content)  # yt-dlp a bien lu les cookies
-        self.assertFalse(Path(path).exists())  # et la copie en clair a disparu
+        self.assertIn(SECRET, content)  # yt-dlp did read the cookies
+        self.assertFalse(Path(path).exists())  # and the clear-text copy is gone
         self.assertEqual(list((Path(self.data.name) / "tmp").iterdir()), [])
         self.assertNotIn(SECRET, json.dumps([result.error_message, result.error_detail, result.warnings]))
 
@@ -622,7 +622,7 @@ class ImportedCookiesDownloadTests(IsolatedMixin, TransactionTestCase):
         with cookie_store.plaintext_copy() as (path, original), self.assertLogs("ytmovie", "WARNING"):
             path.write_text("fichier corrompu par une panne")
             cookies._write_back(path, original)
-        self.assertIn("VISITOR_INFO1_LIVE", cookie_store.load() or "")  # jamais écrasé par un fichier invalide
+        self.assertIn("VISITOR_INFO1_LIVE", cookie_store.load() or "")  # never overwritten by an invalid file
 
     def test_missing_env_file_still_reports_the_historical_config_error(self):
         with override_settings(YTMOVIE_COOKIES_FILE=Path("/nonexistent/cookies.txt"), YTMOVIE_COOKIES_FROM_BROWSER=""):
@@ -633,7 +633,7 @@ class ImportedCookiesDownloadTests(IsolatedMixin, TransactionTestCase):
 
 class YtDlpIntegrationTests(TestCase):
     def test_yt_dlp_internals_used_for_detection_still_exist(self):
-        """Si une mise à jour de yt-dlp change ces fonctions internes, ce test le signale."""
+        """If a yt-dlp update changes these internal functions, this test reports it."""
         from yt_dlp.cookies import SUPPORTED_BROWSERS
         from yt_dlp.cookies import _firefox_browser_dirs  # pyright: ignore[reportAttributeAccessIssue]
         from yt_dlp.cookies import _get_chromium_based_browser_settings  # pyright: ignore[reportAttributeAccessIssue]
@@ -646,7 +646,7 @@ class YtDlpIntegrationTests(TestCase):
 
 
 class BrowserInspectionTests(TestCase):
-    """La vérification d'un navigateur appelle yt-dlp avec une signature qui lui convient."""
+    """Browser verification calls yt-dlp with a signature that suits it."""
 
     def inspect(self, spec):
         import inspect as pyinspect
@@ -655,7 +655,7 @@ class BrowserInspectionTests(TestCase):
         calls = []
 
         def fake(*args, **kwargs):
-            pyinspect.signature(extract_cookies_from_browser).bind(*args, **kwargs)  # signature réelle de yt-dlp
+            pyinspect.signature(extract_cookies_from_browser).bind(*args, **kwargs)  # actual yt-dlp signature
             calls.append((args, kwargs))
             jar = YoutubeDLCookieJar()
             return jar
@@ -665,7 +665,7 @@ class BrowserInspectionTests(TestCase):
         return result, calls
 
     def test_four_field_specification_does_not_break_the_call(self):
-        # « navigateur+trousseau:profil::conteneur » : yt-dlp en tire un n-uplet à 4 éléments
+        # "browser+keyring:profile::container": yt-dlp turns it into a 4-tuple
         result, calls = self.inspect("firefox+gnomekeyring:default::mon-conteneur")
         self.assertEqual(calls[0][0], ("firefox", "default"))
         self.assertEqual(calls[0][1], {"keyring": "GNOMEKEYRING", "container": "mon-conteneur"})

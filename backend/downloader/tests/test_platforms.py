@@ -116,7 +116,7 @@ class FacebookUrlTests(SimpleTestCase):
         parsed = parse_media_url(f"https://youtu.be/{YT_ID}")
         self.assertEqual((parsed.platform, parsed.video_id), ("youtube", YT_ID))
         self.assertEqual(parse_youtube_url(f"https://youtu.be/{YT_ID}"), parsed)
-        with self.assertRaises(AppError):  # l'ancienne fonction reste réservée à YouTube
+        with self.assertRaises(AppError):  # the former function stays YouTube only
             parse_youtube_url(FB_CANON)
 
 
@@ -166,8 +166,8 @@ class FacebookAnalysisTests(SimpleTestCase):
     def test_offered_options_come_from_the_dash_formats(self):
         data = self.build()
         by_key = {p["key"]: p for p in data["profiles"]}
-        self.assertEqual(list(by_key), ["mp4", "auto"])  # pas de VP9/AV1 : jamais proposés
-        self.assertFalse(any("convertie en MP4" in n for n in data["notes"]))  # H.264 natif : rien à convertir
+        self.assertEqual(list(by_key), ["mp4", "auto"])  # no VP9/AV1: never offered
+        self.assertFalse(any("convertie en MP4" in n for n in data["notes"]))  # native H.264: nothing to convert
         self.assertEqual([r["value"] for r in by_key["mp4"]["resolutions"]], ["360", "540", "720", "1080"])
         self.assertEqual(data["default_profile"], "mp4")
         self.assertEqual(data["audio_languages"], [])
@@ -184,7 +184,7 @@ class FacebookAnalysisTests(SimpleTestCase):
     def test_share_links_use_the_real_id_read_by_yt_dlp(self):
         parsed = parse_media_url("https://www.facebook.com/share/r/1AbCdEfGhI/")
         data = build_analysis(make_facebook_info(share_link=True), parsed)
-        self.assertEqual(data["video"]["id"], FB_ID)  # nomme les fichiers « Titre [ID] »
+        self.assertEqual(data["video"]["id"], FB_ID)  # files are named "Title [ID]"
         self.assertEqual(data["video"]["url"], parsed.canonical_url)
 
     def test_unsafe_id_from_the_extractor_is_ignored(self):
@@ -195,10 +195,10 @@ class FacebookAnalysisTests(SimpleTestCase):
     def test_progressive_files_without_codec_are_still_offered(self):
         data = self.build(progressive_only=True)
         by_key = {p["key"]: p for p in data["profiles"]}
-        self.assertEqual(list(by_key), ["mp4", "auto"])  # MP4 toujours proposé sur Facebook (converti au besoin)
+        self.assertEqual(list(by_key), ["mp4", "auto"])  # MP4 always offered on Facebook (converted if needed)
         self.assertEqual(data["default_profile"], "mp4")
         for profile in by_key.values():
-            self.assertEqual([r["value"] for r in profile["resolutions"]], ["720"])  # « sd » sans hauteur : écarté
+            self.assertEqual([r["value"] for r in profile["resolutions"]], ["720"])  # "sd" without height: discarded
         self.assertTrue(any("convertie en MP4" in n for n in data["notes"]))
 
     def test_unknown_codec_is_not_accepted_for_youtube(self):
@@ -212,7 +212,7 @@ class FacebookAnalysisTests(SimpleTestCase):
         for bad in ("https://evil.example/x.jpg", "http://scontent.fbcdn.net/x.jpg", "https://fbcdn.net.evil.example/x.jpg"):
             data = build_analysis(make_facebook_info(thumbnail=bad), parse_media_url(FB_CANON))
             self.assertEqual(data["video"]["thumbnail"], "", bad)
-        # un domaine YouTube n'est pas accepté pour une vidéo Facebook, et inversement
+        # a YouTube domain is not accepted for a Facebook video, and vice versa
         data = build_analysis(make_facebook_info(thumbnail="https://i.ytimg.com/vi/x/hq.jpg"), parse_media_url(FB_CANON))
         self.assertEqual(data["video"]["thumbnail"], "")
         info = make_info()
@@ -360,7 +360,7 @@ class FacebookApiTests(TestCase):
         self.assertEqual(started.json()["job"]["platform"], {"key": "facebook", "label": "Facebook"})
         again = self.post("/api/downloads/", {"analysis_id": data["analysis_id"], "profile": "mp4", "resolution": "720"})
         self.assertTrue(again.json()["already_running"])
-        # même identifiant, autre plateforme : ce n'est pas la même vidéo
+        # same identifier, other platform: not the same video
         other = VideoAnalysis.objects.create(platform="youtube", video_id=FB_ID, url="https://www.youtube.com/watch?v=aaaaaaaaaaa",
                                              title="x", data={"video": {"title": "x", "channel": "", "thumbnail": "", "duration": 1}})
         _job, created = runner.create_job(other, DownloadOptions(profile="mp4", resolution="480", cap=480, audio_language=None))

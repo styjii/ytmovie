@@ -1,6 +1,6 @@
-"""Arguments yt-dlp : options communes et commande de téléchargement.
+"""yt-dlp arguments: common options and download command.
 
-Partagé par la CLI et l'application Django. Sans dépendance à Django ni à yt-dlp.
+Shared by the CLI and the Django application. No dependency on Django or yt-dlp.
 """
 
 from __future__ import annotations
@@ -14,8 +14,8 @@ from .formats import DEFAULT_PROFILE, PROFILES
 from .tools import js_runtime_args
 
 QUALITIES = ["360", "480", "720", "1080", "1440", "2160"]
-# Nom original de la vidéo, sans identifiant. Le web et la CLI passent presque toujours un nom
-# précis (voir `suggest_stem` et `DestinationDirectory.free_stem`) ; ce modèle ne sert qu'en dernier recours.
+# Original video name, without identifier. Web and CLI almost always pass a precise name (see
+# `suggest_stem` and `DestinationDirectory.free_stem`); this template is a last resort.
 OUTPUT_TEMPLATE = "%(title)s.%(ext)s"
 
 
@@ -24,7 +24,7 @@ def common_args(
     cookies: Path | str | None = None,
     warn_no_js: bool = True,
 ) -> list[str]:
-    """Options communes à tous les appels de yt-dlp : moteur JS et cookies."""
+    """Options common to every yt-dlp call: JavaScript runtime and cookies."""
     args = js_runtime_args(warn_no_js)
     if cookies_from_browser:
         args += ["--cookies-from-browser", cookies_from_browser]
@@ -37,15 +37,15 @@ def common_args(
 
 @dataclass(frozen=True)
 class DownloadCommand:
-    """Arguments yt-dlp d'un téléchargement, partagés par la CLI et l'application Django.
+    """yt-dlp arguments of a download, shared by the CLI and the Django application.
 
-    `filename` : nom choisi, sans extension (déjà validé par `normalize_stem`). Sans lui,
-    le modèle « Titre.ext » est conservé tel quel.
-    `platform_key` : plateforme de l'URL (voir `platforms`) ; elle règle les pauses entre
-    requêtes. Sans elle, ce sont les valeurs historiques (YouTube).
-    `subtitle_args` : voir `formats.build_subtitle_args`.
-    `concurrent_fragments` : fragments HLS/DASH téléchargés en parallèle (`hardware.fragment_threads`) ;
-    1 = comportement historique, sans option. Sans effet sur un fichier non fragmenté.
+    `filename`: chosen name without extension (already validated by `normalize_stem`); without it the
+    "Title.ext" template is kept.
+    `platform_key`: platform of the URL (see `platforms`), which sets the pauses between requests;
+    without it, the historical (YouTube) values apply.
+    `subtitle_args`: see `formats.build_subtitle_args`.
+    `concurrent_fragments`: HLS/DASH fragments downloaded in parallel (`hardware.fragment_threads`);
+    1 = historical behaviour, no option. No effect on a non-fragmented file.
     """
 
     url: str
@@ -60,12 +60,12 @@ class DownloadCommand:
     concurrent_fragments: int = 1
 
     def output(self) -> str:
-        """Modèle de sortie yt-dlp : dossier, nom et extension du format."""
+        """yt-dlp output template: folder, name and format extension."""
         template = OUTPUT_TEMPLATE
         if self.filename is not None:
-            # « % » est spécial dans un modèle yt-dlp : on le double ; l'extension reste celle du format.
+            # "%" is special in a yt-dlp template, so it is doubled; the extension stays the format one.
             template = self.filename.replace("%", "%%") + ".%(ext)s"
-        # Le dossier aussi peut contenir un « % » (ex. « Vidéos 100% »).
+        # The folder may contain "%" too (e.g. "Videos 100%").
         return str(Path(str(self.download_dir).replace("%", "%%")) / template)
 
     def arguments(self) -> list[str]:

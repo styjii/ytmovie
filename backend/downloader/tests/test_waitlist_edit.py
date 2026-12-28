@@ -1,4 +1,4 @@
-"""Liste d'attente : ajouter une vidéo avec ses options, puis modifier ses réglages avant le téléchargement."""
+"""Waiting list: add a video with its options, then change its settings before the download."""
 
 import re
 from unittest import mock
@@ -13,8 +13,11 @@ from .test_isolation import A, B, TwoUsersCase
 from .test_waitlist import info_for, post, watch
 
 CHOICE = {
-    "profile": "webm", "resolution": "720", "audio_language": "en-US",
-    "subtitles": {"manual": ["fr", "en"], "automatic": ["de"]}, "filename": "Mon choix",
+    "profile": "webm",
+    "resolution": "720",
+    "audio_language": "en-US",
+    "subtitles": {"manual": ["fr", "en"], "automatic": ["de"]},
+    "filename": "Mon choix",
 }
 
 
@@ -26,7 +29,7 @@ def patch(client, path, payload=None):
 
 class EditCase(TwoUsersCase):
     def add_configured(self, client=None, video_id=A, **choice):
-        """Ajout « avec options » : analyse, puis enregistrement des choix (comme la fenêtre de la page)."""
+        """Add "with options": analyse, then save the choices (like the page dialog)."""
         client = client or self.client
         analysis = post(client, "/api/analyze/", {"url": watch(video_id)}).json()
         response = post(client, "/api/waitlist/", {"analysis_id": analysis["analysis_id"], **(choice or CHOICE)})
@@ -82,8 +85,13 @@ class ReadForEditTests(EditCase):
 class UpdateTests(EditCase):
     def test_patch_saves_the_new_choices_in_the_database(self):
         item = self.add_configured()
-        change = {"profile": "mkv", "resolution": "1080", "audio_language": None,
-                  "subtitles": {"manual": [], "automatic": ["de", "fr"]}, "filename": "Autre nom"}
+        change = {
+            "profile": "mkv",
+            "resolution": "1080",
+            "audio_language": None,
+            "subtitles": {"manual": [], "automatic": ["de", "fr"]},
+            "filename": "Autre nom",
+        }
         response = patch(self.client, self.item_url(item["id"]), change)
         self.assertEqual(response.status_code, 200, response.content)
         body = response.json()
@@ -95,8 +103,10 @@ class UpdateTests(EditCase):
             (row.options["profile"], row.options["resolution"], row.options["cap"], row.options["audio_language"]),
             ("mkv", "1080", 1080, None),
         )
-        self.assertEqual((row.options["manual_subtitles"], row.options["auto_subtitles"], row.options["filename"]),
-                         ([], ["de", "fr"], "Autre nom"))
+        self.assertEqual(
+            (row.options["manual_subtitles"], row.options["auto_subtitles"], row.options["filename"]),
+            ([], ["de", "fr"], "Autre nom"),
+        )
         self.assertEqual(row.summary["container"], "mkv")
         self.assertEqual(self.client.get(self.item_url(item["id"])).json()["values"]["profile"], "mkv")
 
@@ -118,12 +128,18 @@ class UpdateTests(EditCase):
 
     def test_the_new_choices_apply_to_the_future_download(self):
         item = self.add_configured()
-        patch(self.client, self.item_url(item["id"]), {**CHOICE, "profile": "mkv", "resolution": "1080", "filename": "Final"})
+        patch(
+            self.client,
+            self.item_url(item["id"]),
+            {**CHOICE, "profile": "mkv", "resolution": "1080", "filename": "Final"},
+        )
         self.assertEqual(post(self.client, f"/api/waitlist/{item['id']}/start/").status_code, 200)
         job = DownloadJob.objects.get()
         self.assertEqual((job.options["profile"], job.options["cap"], job.options["filename"]), ("mkv", 1080, "Final"))
-        self.assertEqual((job.options["audio_language"], job.options["manual_subtitles"], job.options["auto_subtitles"]),
-                         ("en-US", ["fr", "en"], ["de"]))
+        self.assertEqual(
+            (job.options["audio_language"], job.options["manual_subtitles"], job.options["auto_subtitles"]),
+            ("en-US", ["fr", "en"], ["de"]),
+        )
 
     def test_a_scheduled_item_uses_the_choices_saved_before_it_starts(self):
         item = self.add_configured()
@@ -174,7 +190,9 @@ class ValidationTests(EditCase):
         self.refused({**CHOICE, "filename": ""}, code="invalid_filename")
 
     def test_malformed_requests_are_refused(self):
-        response = self.client.patch(self.item_url(self.item["id"]), data="pas du json", content_type="application/json")
+        response = self.client.patch(
+            self.item_url(self.item["id"]), data="pas du json", content_type="application/json"
+        )
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["error"]["code"], "invalid_json")
 
@@ -184,14 +202,17 @@ class StartedItemTests(EditCase):
         item = self.add_configured()
         post(self.client, f"/api/waitlist/{item['id']}/start/")
         before = dict(WaitingItem.objects.get(pk=item["id"]).options)
-        for response in (self.client.get(self.item_url(item["id"])), patch(self.client, self.item_url(item["id"]), CHOICE)):
+        for response in (
+            self.client.get(self.item_url(item["id"])),
+            patch(self.client, self.item_url(item["id"]), CHOICE),
+        ):
             self.assertEqual(response.status_code, 409, response.content)
             self.assertEqual(response.json()["error"]["code"], "item_started")
         self.assertEqual(WaitingItem.objects.get(pk=item["id"]).options, before)
 
 
 class LegacyItemTests(EditCase):
-    """Éléments ajoutés avant que l'analyse soit conservée : elle est relue sur le site, une seule fois."""
+    """Items added before analyses were kept: the video is read from the site again, only once."""
 
     def legacy_item(self):
         item = self.add_as(self.client, A)
@@ -233,7 +254,10 @@ class IsolationTests(EditCase):
     def test_another_account_can_neither_read_nor_modify_an_item(self):
         item = self.add_configured()
         before = WaitingItem.objects.values().get(pk=item["id"])
-        for response in (self.bob_client.get(self.item_url(item["id"])), patch(self.bob_client, self.item_url(item["id"]), CHOICE)):
+        for response in (
+            self.bob_client.get(self.item_url(item["id"])),
+            patch(self.bob_client, self.item_url(item["id"]), CHOICE),
+        ):
             self.assertEqual(response.status_code, 404, response.content)
             self.assertEqual(response.json()["error"]["code"], "not_found")
         self.assertEqual(WaitingItem.objects.values().get(pk=item["id"]), before)
@@ -258,7 +282,7 @@ class IsolationTests(EditCase):
         self.assertEqual(WaitingItem.objects.get(pk=his["id"]).options["filename"], "Mon choix")
 
     def test_the_name_check_ignores_other_accounts_items_and_files(self):
-        """Pas de conflit de nom avec la liste ou les fichiers d'un autre compte (et rien n'en est révélé)."""
+        """No name conflict with another account's list or files (and nothing about them is revealed)."""
         self.add_configured(self.bob_client, video_id=B, **{**CHOICE, "filename": "Nom de Bob"})
         folder = self.dir / files.user_dir_name(self.bob.pk)
         folder.mkdir(exist_ok=True)
@@ -267,4 +291,3 @@ class IsolationTests(EditCase):
         for name in ("Nom de Bob", "Fichier de Bob"):
             response = patch(self.client, self.item_url(mine["id"]), {**CHOICE, "filename": name})
             self.assertEqual(response.status_code, 200, (name, response.content))
-
