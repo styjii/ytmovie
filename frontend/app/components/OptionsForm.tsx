@@ -16,6 +16,7 @@ function unavailable(analysis: Analysis, values?: DownloadChoice): string[] {
   if (!values) return [];
   const profile = analysis.profiles.find((p) => p.key === values.profile);
   const { manual, automatic: auto } = values.subtitles;
+  
   return [
     !profile && "format",
     profile && !profile.resolutions.some((r) => r.value === values.resolution) && "qualité",
@@ -42,16 +43,23 @@ export function OptionsForm({ analysis, values, label, icon: Icon = Download, on
   const saved = values?.audio_language;
   const [audio, setAudio] = useState<string>(
     saved && analysis.audio_languages.includes(saved) ? saved
-      : values && !saved ? "" : analysis.default_audio_language ?? "");
+      : values && !saved ? "" : analysis.default_audio_language ?? ""
+  );
   const lost = unavailable(analysis, values);
-  const [manual, setManual] = useState<string[]>(offered(analysis.subtitles.manual, values?.subtitles.manual ?? analysis.subtitles.default_manual));
+  const [manual, setManual] = useState<string[]>(
+    offered(analysis.subtitles.manual, values?.subtitles.manual ?? analysis.subtitles.default_manual)
+  );
   const [auto, setAuto] = useState<string[]>(offered(analysis.subtitles.automatic, values?.subtitles.automatic ?? []));
   const [filename, setFilename] = useState<string>(values?.filename ?? analysis.filename.suggested);
   const { busy, error, run } = useAction();
+  
   const chosen = current.resolutions.some((r) => r.value === resolution) ? resolution : current.resolutions[0].value;
-
-  const choice = (): DownloadChoice => ({ profile: current.key, resolution: chosen, audio_language: audio || null,
-    subtitles: { manual, automatic: auto }, filename: filename || null });
+  const choice = (): DownloadChoice => ({ 
+    profile: current.key, 
+    resolution: chosen, 
+    audio_language: audio || null,
+    subtitles: { manual, automatic: auto }, filename: filename || null 
+  });
 
   return (
     <form className="grid gap-3 sm:grid-cols-2" onSubmit={(e) => {
@@ -63,11 +71,13 @@ export function OptionsForm({ analysis, values, label, icon: Icon = Download, on
           {analysis.profiles.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
         </select>
       </label>
+
       <label className="fieldset">Qualité
         <select className="select w-full" value={chosen} onChange={(e) => setResolution(e.target.value)}>
           {current.resolutions.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
         </select>
       </label>
+
       {analysis.audio_languages.length > 1 && (
         <label className="fieldset">Langue audio
           <select className="select w-full" value={audio} onChange={(e) => setAudio(e.target.value)}>
@@ -76,16 +86,30 @@ export function OptionsForm({ analysis, values, label, icon: Icon = Download, on
           </select>
         </label>
       )}
+
       <label className="fieldset">Nom du fichier
         <input className="input w-full" value={filename} onChange={(e) => setFilename(e.target.value)} />
       </label>
+
       <div className="sm:col-span-2 grid gap-2">
         <SubtitlePicker title="Sous-titres" list={analysis.subtitles.manual} selected={manual} onChange={setManual} />
-        <SubtitlePicker title="Sous-titres automatiques" list={analysis.subtitles.automatic} selected={auto} onChange={setAuto} />
-        {lost.length > 0 && <Alert kind="alert-warning" text={`Plus disponible pour cette vidéo, à vérifier : ${lost.join(", ")}.`} />}
+        
+        <SubtitlePicker title="Sous-titres automatiques" 
+          list={analysis.subtitles.automatic} selected={auto} onChange={setAuto} 
+        />
+        
+        {lost.length > 0 && 
+          <Alert kind="alert-warning" text={`Plus disponible pour cette vidéo, à vérifier : ${lost.join(", ")}.`} />
+        }
+        
         <Alert text={error} />
-        <button className="btn btn-primary" disabled={busy}>{busy && <span className="loading loading-spinner" />}<Icon size={18} aria-hidden />{label}</button>
-        {secondary && <button type="button" className="btn" disabled={busy} onClick={() => run(() => secondary.onClick(choice()))}>
+        
+        <button className="btn btn-primary" disabled={busy}>
+          {busy && <span className="loading loading-spinner" />}<Icon size={18} aria-hidden />{label}
+        </button>
+        
+        {secondary && <button type="button" className="btn" disabled={busy} onClick={() => run(
+          () => secondary.onClick(choice()))}>
           <ListPlus size={18} aria-hidden />{secondary.label}</button>}
       </div>
     </form>

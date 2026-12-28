@@ -5,7 +5,8 @@ type Method = "GET" | "POST" | "PATCH" | "DELETE";
 /** Ajout depuis une adresse seule, ou depuis une analyse avec les choix de l'utilisateur. */
 type AddRequest = { url: string } | (DownloadChoice & { analysis_id: string });
 
-const send = <T = unknown>(path: string, method: Method = "POST", body?: object) => api<T>(`waitlist/${path}`, method, body);
+const send = <T = unknown>(path: string, method: Method = "POST", body?: object) => 
+  api<T>(`waitlist/${path}`, method, body);
 export const add = (body: AddRequest) => send("", "POST", body);
 export const get = (id: string) => send<WaitingItemEditData>(`${id}/`, "GET");
 export const update = (id: string, body: DownloadChoice) => send(`${id}/`, "PATCH", body);

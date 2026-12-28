@@ -4,7 +4,9 @@ import type { ReactNode } from "react";
 const Bone = ({ className }: { className: string }) => <div className={`skeleton ${className}`} aria-hidden />;
 
 const Card = ({ label, className, children }: { label: string; className: string; children: ReactNode }) => (
-  <div role="status" className={`card bg-base-100 appear ${className}`}><span className="sr-only">{label}</span>{children}</div>
+  <div role="status" className={`card bg-base-100 appear ${className}`}>
+    <span className="sr-only">{label}</span>{children}
+  </div>
 );
 
 export const AnalysisSkeleton = () => (
@@ -21,7 +23,9 @@ export const AnalysisSkeleton = () => (
 export const WaitlistSkeleton = ({ label = "Ajout à la liste d’attente" }) => (
   <Card label={label} className="p-4 gap-2">
     <Bone className="h-6 w-2/3" />
-    <div className="flex flex-wrap gap-1">{["w-10", "w-10", "w-24", "w-24", "w-24"].map((w, i) => <Bone key={i} className={`h-8 ${w}`} />)}</div>
+    <div className="flex flex-wrap gap-1">
+      {["w-10", "w-10", "w-24", "w-24", "w-24"].map((w, i) => <Bone key={i} className={`h-8 ${w}`} />)}
+    </div>
   </Card>
 );
 

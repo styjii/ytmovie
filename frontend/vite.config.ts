@@ -9,9 +9,9 @@ export default defineConfig(({ mode }) => {
   const target = loadEnv(mode, process.cwd(), "").DJANGO_URL || "http://127.0.0.1:8000";
   const proxy = { "^/(api|static)/": { target, changeOrigin: false } };
   return {
-  plugins: [tailwindcss(), reactRouter()],
-  resolve: { tsconfigPaths: true },
-  server: { proxy },
-  preview: { proxy },
-};
+    plugins: [tailwindcss(), reactRouter()],
+    resolve: { tsconfigPaths: true },
+    server: { proxy },
+    preview: { proxy },
+  };
 });

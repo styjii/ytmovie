@@ -19,15 +19,19 @@ _SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
 def clean_admin_url(raw: str) -> str:
     """Forme « chemin/ » (sans « / » initial). Vide : valeur par défaut."""
     path = raw.strip().strip("/")
+
     if not path:
         return DEFAULT_ADMIN_URL
     segments = path.split("/")
+    
     if not all(_SEGMENT.fullmatch(segment) for segment in segments):
         raise ImproperlyConfigured(
             "DJANGO_ADMIN_URL n'accepte que des lettres, chiffres, « - », « _ » et « / » entre deux segments."
         )
+    
     if segments[0].lower() in _RESERVED or any(s.lower() in _FORBIDDEN for s in segments):
         raise ImproperlyConfigured(
             f"DJANGO_ADMIN_URL={raw!r} est trop prévisible ou déjà utilisé par l'application."
         )
+    
     return f"{path}/"

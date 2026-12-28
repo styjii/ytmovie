@@ -15,8 +15,9 @@ export function SubtitlePicker({ title, list, selected, onChange }: SubtitlePick
         <div className="collapse-content max-h-48 overflow-auto grid sm:grid-cols-2 gap-1">
           {list.map((s) => (
             <label key={s.code} className="flex gap-2 text-sm">
-              <input type="checkbox" className="checkbox checkbox-sm" checked={selected.includes(s.code)}
-                onChange={(e) => onChange(e.target.checked ? [...selected, s.code] : selected.filter((c) => c !== s.code))} />
+              <input type="checkbox" className="checkbox checkbox-sm" checked={selected.includes(s.code)} onChange={
+                (e) => onChange(e.target.checked ? [...selected, s.code] : selected.filter((c) => c !== s.code))
+              } />
               {s.name ?? s.code}
             </label>
           ))}
