@@ -83,6 +83,8 @@ export interface Job {
   status: JobStatus;
   phase: string;
   active: boolean;
+  /** Kinds of the streams being fetched ("video", "audio", "media"...); empty until known. */
+  streams: string[];
   progress: number;
   speed: number | null;
   eta: number | null;

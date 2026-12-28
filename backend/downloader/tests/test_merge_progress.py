@@ -79,3 +79,21 @@ class MergeProgressTests(SimpleTestCase):
         started = next(d for d in seen if d["status"] == "started")
         self.assertEqual(started["info_dict"]["filepath"], output)
         self.assertEqual(started["info_dict"]["__files_to_merge"], [video, audio])
+
+
+class StreamKindsTests(SimpleTestCase):
+    """Stream kinds published for the step list of the web UI."""
+
+    def test_plan_publishes_the_chosen_stream_kinds(self):
+        tracker = runner.ProgressTracker("steps-job", sink=lambda fields: None)
+        self.addCleanup(runner._stream_kinds.pop, "steps-job", None)
+        self.assertEqual(runner.stream_kinds("steps-job"), [])
+        tracker.plan(
+            {
+                "requested_formats": [
+                    {"format_id": "137", "vcodec": "avc1", "acodec": "none"},
+                    {"format_id": "140", "vcodec": "none", "acodec": "mp4a"},
+                ]
+            }
+        )
+        self.assertEqual(runner.stream_kinds("steps-job"), ["audio", "video"])

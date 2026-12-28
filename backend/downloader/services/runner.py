@@ -40,6 +40,7 @@ log = logging.getLogger("ytmovie")
 
 _lock = threading.RLock()
 _active: dict[str, threading.Event] = {}  # job id -> cancellation request
+_stream_kinds: dict[str, list[str]] = {}  # job id -> kinds of the streams yt-dlp chose
 
 MAX_WARNINGS = 20
 PROGRESS_THROTTLE_SECONDS = 0.5
@@ -191,6 +192,7 @@ class ProgressTracker:
             exact, approx = fmt.get("filesize"), fmt.get("filesize_approx")
             stream.planned = int(exact or approx or 0) or None
             stream.planned_exact = bool(exact)
+        _stream_kinds[str(self.job_id)] = sorted({s.kind for s in self._streams.values()})
 
     # -- yt-dlp hooks ---------------------------------------------------
     def hook(self, d: dict[str, Any]) -> None:
@@ -703,6 +705,7 @@ def _worker(job_id: Any, cancel: threading.Event) -> None:
     finally:
         with _lock:
             _active.pop(str(job_id), None)
+            _stream_kinds.pop(str(job_id), None)
         connections.close_all()  # each thread closes its own connections
 
 
@@ -717,6 +720,11 @@ def _launch(job: DownloadJob) -> None:
 # --------------------------------------------------------------------------
 def is_alive(job_id: Any) -> bool:
     return str(job_id) in _active
+
+
+def stream_kinds(job_id: Any) -> list[str]:
+    """Return the stream kinds of a live job; empty while yt-dlp has not chosen the formats."""
+    return _stream_kinds.get(str(job_id), [])
 
 
 def reconcile_stale(jobs: list[DownloadJob]) -> None:

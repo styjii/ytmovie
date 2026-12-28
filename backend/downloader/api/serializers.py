@@ -18,7 +18,7 @@ from core.filenames import name_unit, suggest_stem
 
 from ..errors import AppError
 from ..models import DownloadJob, WaitingItem
-from ..services import naming
+from ..services import naming, runner
 from ..services.analysis_records import get_analysis_record
 from ..services.options import parse_download_request
 from ..validators import parse_media_url
@@ -152,6 +152,7 @@ class DownloadJobSerializer(serializers.ModelSerializer):
     status = serializers.ReadOnlyField()
     phase = serializers.ReadOnlyField()
     active = serializers.ReadOnlyField(source="is_active")
+    streams = serializers.SerializerMethodField()
     progress = serializers.ReadOnlyField()
     downloaded_bytes = serializers.ReadOnlyField()
     total_bytes = serializers.ReadOnlyField()
@@ -176,6 +177,7 @@ class DownloadJobSerializer(serializers.ModelSerializer):
             "status",
             "phase",
             "active",
+            "streams",
             "progress",
             "downloaded_bytes",
             "total_bytes",
@@ -192,6 +194,9 @@ class DownloadJobSerializer(serializers.ModelSerializer):
             "created_at",
             "finished_at",
         ]
+
+    def get_streams(self, job):
+        return runner.stream_kinds(job.id)
 
     def get_video(self, job):
         return {

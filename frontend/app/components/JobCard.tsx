@@ -6,6 +6,7 @@ import { duration, mo } from "../utils/format";
 import { OptionsForm } from "./OptionsForm";
 import { AnalysisSkeleton } from "./Skeletons";
 import { Alert } from "./Alert";
+import { DownloadSteps } from "./DownloadSteps";
 import type { Job, JobEditData, JobFile, JobOptions, JobStatus } from "../types/api";
 
 const STATUS: Record<JobStatus, string> = {
@@ -21,6 +22,10 @@ const PHASES: Record<string, string> = {
   audio: "Audio",
   subtitles: "Sous-titres",
   media: "Téléchargement",
+  merging: "Fusion",
+  converting: "Conversion",
+  extracting_audio: "Extraction audio",
+  recoding: "Conversion",
   processing: "Traitement",
   cancelling: "Annulation",
 };
@@ -104,6 +109,8 @@ export function JobCard({ job, reload }: JobCardProps) {
 
       {job.active && (
         <>
+          <DownloadSteps phase={job.phase} streams={job.streams} />
+
           <progress
             className="progress progress-primary"
             value={job.progress ?? 0}
