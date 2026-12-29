@@ -112,15 +112,18 @@ export function JobCard({ job, reload }: JobCardProps) {
           <DownloadSteps phase={job.phase} streams={job.streams} />
 
           <progress
-            className="progress progress-primary"
+            className="progress progress-primary w-full h-2"
             value={job.progress ?? 0}
             max={100}
             aria-label="Progression"
           />
 
-          <p className="text-sm">
-            {Math.round(job.progress ?? 0)} %{mo(job.speed) && `à ${mo(job.speed)}/s`}
-            {job.eta ? `, reste ${duration(job.eta)}` : ""}
+          <p className="flex flex-wrap items-baseline gap-x-2 text-sm tabular-nums">
+            <span className="font-display text-3xl">{Math.round(job.progress ?? 0)} %</span>
+            <span>
+              {mo(job.speed) && `à ${mo(job.speed)}/s`}
+              {job.eta ? `, reste ${duration(job.eta)}` : ""}
+            </span>
           </p>
 
           <button className="btn btn-sm w-fit" disabled={busy} onClick={() => act("cancel")}>

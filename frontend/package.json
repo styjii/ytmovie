@@ -11,6 +11,8 @@
     "format:check": "prettier --check ."
   },
   "dependencies": {
+    "@fontsource/barlow": "^5.3.1",
+    "@fontsource/barlow-condensed": "^5.3.1",
     "@react-router/node": "^7",
     "isbot": "^5.1.36",
     "lucide-react": "^1.96.0",

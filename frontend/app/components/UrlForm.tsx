@@ -1,3 +1,4 @@
+import { Link2, X } from "lucide-react";
 import type { ReactNode } from "react";
 
 interface UrlFormProps {
@@ -13,22 +14,35 @@ interface UrlFormProps {
 export function UrlForm({ url, onChange, onSubmit, busy, placeholder, label, children }: UrlFormProps) {
   return (
     <form
-      className="join w-full"
+      className="flex flex-col sm:flex-row gap-2 w-full"
       onSubmit={(e) => {
         e.preventDefault();
         onSubmit();
       }}
     >
-      <input
-        className="input join-item w-full"
-        type="url"
-        required
-        value={url}
-        onChange={(e) => onChange(e.target.value)}
-        aria-label="Adresse de la vidéo"
-        placeholder={placeholder}
-      />
-      <button className="btn btn-primary join-item" disabled={busy} aria-label={label}>
+      <div className="input input-lg w-full sm:flex-1 pr-1">
+        <Link2 size={18} className="shrink-0 opacity-60" aria-hidden />
+        <input
+          className="min-w-0 grow text-base"
+          type="url"
+          required
+          value={url}
+          onChange={(e) => onChange(e.target.value)}
+          aria-label="Adresse de la vidéo"
+          placeholder={placeholder}
+        />
+        {url && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm btn-square"
+            onClick={() => onChange("")}
+            aria-label="Effacer le lien"
+          >
+            <X size={16} aria-hidden />
+          </button>
+        )}
+      </div>
+      <button className="btn btn-primary btn-lg text-base" disabled={busy} aria-label={label}>
         {children}
       </button>
     </form>

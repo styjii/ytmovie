@@ -51,24 +51,30 @@ export function DownloadSteps({ phase, streams }: { phase: string; streams: stri
   if (current < 0) return null;
 
   return (
-    <ol aria-label="Étapes du téléchargement" className="grid gap-2 text-sm">
+    <ol aria-label="Étapes du téléchargement" className="grid sm:grid-flow-col sm:auto-cols-fr gap-2 text-sm">
       {steps.map((step, i) => {
-        const Icon = i < current ? Check : i === current ? LoaderCircle : Circle;
-        const color =
-          i < current ? "text-success" : i === current ? "text-primary animate-spin" : "opacity-40";
+        const done = i < current;
+        const active = i === current;
+        const Icon = done ? Check : active ? LoaderCircle : Circle;
 
         return (
-          <li key={step.label} aria-current={i === current ? "step" : undefined} className="flex gap-2">
-            <Icon size={18} className={`shrink-0 ${color}`} aria-hidden />
-            <div className={i > current ? "opacity-50" : ""}>
-              <p className={i === current ? "font-medium" : ""}>
-                {step.label}
-                <span className="sr-only">
-                  {i < current ? " (terminée)" : i === current ? " (en cours)" : " (à venir)"}
-                </span>
-              </p>
-              {i === current && <p className="opacity-70">{step.detail}</p>}
-            </div>
+          <li
+            key={step.label}
+            aria-current={active ? "step" : undefined}
+            className={`border-l-4 pl-3 sm:border-l-0 sm:border-t-4 sm:pl-0 sm:pt-2 ${
+              done ? "border-success" : active ? "border-primary" : "border-base-300"
+            }`}
+          >
+            <p className={`flex items-center gap-1.5 ${active ? "font-semibold" : done ? "" : "opacity-60"}`}>
+              <Icon
+                size={15}
+                className={`shrink-0 ${active ? "text-primary motion-safe:animate-spin" : ""}`}
+                aria-hidden
+              />
+              {step.label}
+              <span className="sr-only">{done ? " (terminée)" : active ? " (en cours)" : " (à venir)"}</span>
+            </p>
+            {active && <p className="opacity-70">{step.detail}</p>}
           </li>
         );
       })}

@@ -21,6 +21,7 @@ export default function Home() {
 
   return (
     <>
+      <h1 className="text-4xl">Télécharger une vidéo</h1>
       <UrlForm
         url={url}
         onChange={setUrl}
@@ -48,55 +49,64 @@ export default function Home() {
       {busy && <AnalysisSkeleton />}
 
       {analysis && (
-        <section key={analysis.analysis_id} className="card bg-base-100 card-body appear">
+        <section
+          key={analysis.analysis_id}
+          className="grid gap-5 md:grid-cols-[2fr_3fr] items-start rounded-box border border-base-300 bg-base-100 p-4 sm:p-5 appear"
+        >
           {analysis.video.thumbnail && (
             <img
-              className="rounded-box w-full max-w-sm aspect-video object-contain bg-base-200"
+              className="rounded-field w-full aspect-video object-contain bg-base-200"
               src={analysis.video.thumbnail}
               alt=""
               referrerPolicy="no-referrer"
             />
           )}
 
-          <h2 className="card-title break-words">{analysis.video.title}</h2>
+          <div className="grid gap-3 min-w-0 md:col-start-2">
+            <h2 className="text-2xl leading-tight break-words">{analysis.video.title}</h2>
 
-          <OptionsForm
-            analysis={analysis}
-            label="Télécharger"
-            onSubmit={async (choice) => {
-              await downloadsService.start({ analysis_id: analysis.analysis_id, ...choice });
-              setAnalysis(undefined);
-              setUrl("");
-              jobs.load();
-            }}
-            secondary={{
-              label: "Ajouter à la liste d’attente",
-              onClick: async (choice) => {
-                setAdding(true);
-                try {
-                  await waitlistService.add({ analysis_id: analysis.analysis_id, ...choice });
-                  setAnalysis(undefined);
-                  setUrl("");
-                  setNotice("Ajouté à la liste d’attente.");
-                } finally {
-                  setAdding(false);
-                }
-              },
-            }}
-          />
+            <OptionsForm
+              analysis={analysis}
+              label="Télécharger"
+              onSubmit={async (choice) => {
+                await downloadsService.start({ analysis_id: analysis.analysis_id, ...choice });
+                setAnalysis(undefined);
+                setUrl("");
+                jobs.load();
+              }}
+              secondary={{
+                label: "Ajouter à la liste d’attente",
+                onClick: async (choice) => {
+                  setAdding(true);
+                  try {
+                    await waitlistService.add({ analysis_id: analysis.analysis_id, ...choice });
+                    setAnalysis(undefined);
+                    setUrl("");
+                    setNotice("Ajouté à la liste d’attente.");
+                  } finally {
+                    setAdding(false);
+                  }
+                },
+              }}
+            />
+          </div>
         </section>
       )}
 
       {adding && <WaitlistSkeleton />}
-      <h2 className="text-lg font-bold">Téléchargements récents</h2>
+      <h2 className="text-2xl mt-4">Téléchargements récents</h2>
       <Alert text={jobs.error} />
       {!jobs.data && !jobs.error && <JobSkeleton />}
       {jobs.data?.jobs.length === 0 && <p>Aucun téléchargement. Collez un lien ci-dessus.</p>}
-      {jobs.data?.jobs.map((j) => (
-        <div key={j.id} className="card bg-base-100 p-4 appear">
-          <JobCard job={j} reload={jobs.load} />
-        </div>
-      ))}
+      {!!jobs.data?.jobs.length && (
+        <ul className="rounded-box border border-base-300 bg-base-100 divide-y divide-base-300">
+          {jobs.data.jobs.map((j) => (
+            <li key={j.id} className="p-4 sm:p-5">
+              <JobCard job={j} reload={jobs.load} />
+            </li>
+          ))}
+        </ul>
+      )}
     </>
   );
 }

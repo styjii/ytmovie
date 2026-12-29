@@ -12,10 +12,10 @@ import type { Route } from "./+types/login";
 type LoginData = Pick<Session, "user" | "signup_open"> & { error?: string };
 
 export async function clientLoader(): Promise<LoginData> {
-  const s: LoginData = await authService.session().catch((e: unknown) => (
-    { error: errorMessage(e), user: null, signup_open: false }
-  ));
-  
+  const s: LoginData = await authService
+    .session()
+    .catch((e: unknown) => ({ error: errorMessage(e), user: null, signup_open: false }));
+
   if (s.user) throw redirect("/");
   return s;
 }

@@ -33,46 +33,54 @@ export default function AppLayout() {
         Aller au contenu
       </a>
 
-      <header className="navbar sticky top-0 z-10 bg-base-100 border-b border-base-300 flex-wrap gap-2 px-4">
-        <strong className="mr-auto flex items-center gap-2 text-lg">
-          <Clapperboard className="text-primary" aria-hidden />
-          YTMovie
-        </strong>
-        <button
-          className="btn btn-ghost btn-sm"
-          onClick={() =>
-            authService
-              .logout()
-              .then(() => navigate("/login"))
-              .catch(fail)
-          }
-        >
-          <LogOut size={16} aria-hidden />
-          Déconnexion<span className="hidden sm:inline">({user.username})</span>
-        </button>
-
-        <nav className="tabs tabs-border w-full">
-          {(
-            [
-              ["/", "Télécharger", Download],
-              ["/waitlist", "Liste d’attente", ListVideo],
-              ["/settings", "Paramètres", SettingsIcon],
-            ] as const
-          ).map(([to, label, Icon]) => (
-            <NavLink
-              key={to}
-              to={to}
-              end
-              className={({ isActive }) => `tab flex-1 sm:flex-none gap-2 ${isActive ? "tab-active" : ""}`}
-            >
-              <Icon size={16} className="hidden sm:block" aria-hidden />
-              {label}
-            </NavLink>
-          ))}
-        </nav>
+      <header className="sticky top-0 z-10 bg-base-100 border-b border-base-300">
+        <div className="max-w-4xl mx-auto px-4 flex flex-wrap items-center gap-x-8">
+          <strong className="flex items-center gap-2 py-3 mr-auto sm:mr-0 font-display text-2xl">
+            <Clapperboard className="text-primary" aria-hidden />
+            YTMovie
+          </strong>
+          <button
+            className="btn btn-ghost btn-sm sm:order-last sm:ml-auto"
+            onClick={() =>
+              authService
+                .logout()
+                .then(() => navigate("/login"))
+                .catch(fail)
+            }
+          >
+            <LogOut size={16} aria-hidden />
+            Déconnexion<span className="hidden md:inline">({user.username})</span>
+          </button>
+          <nav className="flex w-full sm:w-auto" aria-label="Navigation principale">
+            {(
+              [
+                ["/", "Télécharger", Download],
+                ["/waitlist", "Liste d’attente", ListVideo],
+                ["/settings", "Paramètres", SettingsIcon],
+              ] as const
+            ).map(([to, label, Icon]) => (
+              <NavLink
+                key={to}
+                to={to}
+                end
+                className={({ isActive }) =>
+                  `flex flex-1 sm:flex-none items-center justify-center gap-2 border-b-2 px-3 py-3 font-medium ${
+                    isActive ? "border-primary" : "border-transparent opacity-70 hover:opacity-100"
+                  }`
+                }
+              >
+                <Icon size={16} className="hidden sm:block" aria-hidden />
+                {label}
+              </NavLink>
+            ))}
+          </nav>
+        </div>
       </header>
 
-      <main id="contenu" className="w-full max-w-3xl mx-auto p-4 grid grid-cols-[minmax(0,1fr)] gap-4">
+      <main
+        id="contenu"
+        className="w-full max-w-4xl mx-auto px-4 py-6 sm:py-8 content-start grid grid-cols-[minmax(0,1fr)] gap-5"
+      >
         <Alert text={error} />
         <Outlet context={user} />
       </main>

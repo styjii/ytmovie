@@ -6,6 +6,47 @@
     synthwave;
 }
 
+@plugin "daisyui/theme" {
+  name: "light";
+  color-scheme: light;
+  --color-base-100: #ffffff;
+  --color-base-200: #edf1f2;
+  --color-base-300: #d3dde0;
+  --color-base-content: #14252e;
+  --color-primary: #865800;
+  --color-primary-content: #ffffff;
+  --radius-box: 0.75rem;
+  --radius-field: 0.375rem;
+  --radius-selector: 0.25rem;
+}
+@plugin "daisyui/theme" {
+  name: "dracula";
+  color-scheme: dark;
+  --color-base-100: #1a2c37;
+  --color-base-200: #11212a;
+  --color-base-300: #324a57;
+  --color-base-content: #e8f0f1;
+  --color-primary: #f2b63d;
+  --color-primary-content: #1d1503;
+  --radius-box: 0.75rem;
+  --radius-field: 0.375rem;
+  --radius-selector: 0.25rem;
+}
+
+@theme {
+  --font-sans: "Barlow", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Barlow Condensed", "Barlow", sans-serif;
+}
+h1,
+h2 {
+  font-family: var(--font-display);
+  letter-spacing: 0.005em;
+}
+:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .appear {
     animation: appear 0.25s ease-out;
