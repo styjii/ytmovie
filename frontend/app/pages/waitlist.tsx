@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, Pencil, Play, Save, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Alert } from "../components/Alert";
-import { JobCard } from "../components/JobCard";
+import { jobFrame, JobCard } from "../components/JobCard";
 import { OptionsForm } from "../components/OptionsForm";
 import { WaitlistSkeleton } from "../components/Skeletons";
 import { UrlForm } from "../components/UrlForm";
@@ -33,6 +33,7 @@ export default function Waitlist() {
 
   return (
     <>
+      <h1 className="text-4xl">Liste d’attente</h1>
       <UrlForm
         url={url}
         onChange={setUrl}
@@ -71,7 +72,7 @@ export default function Waitlist() {
       {!adding && list.data && items.length === 0 && <p>La liste est vide. Ajoutez un lien ci-dessus.</p>}
 
       {items.map((item, i) => (
-        <article key={item.id} className="card bg-base-100 p-4 gap-2 appear">
+        <article key={item.id} className={`${jobFrame(item.job?.status)} grid gap-2 p-4 appear`}>
           {item.job ? (
             <JobCard job={item.job} reload={list.load} />
           ) : (

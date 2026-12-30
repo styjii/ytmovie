@@ -30,5 +30,8 @@ export async function api<T = unknown>(path: string, method = "GET", body?: unkn
 
   if (isObject(data) && typeof data.csrf === "string" && data.csrf) csrf = data.csrf; // the token changes at login
 
+  // Something was changed: let the status bar refresh without waiting for its next poll.
+  if (method !== "GET") window.dispatchEvent(new Event("ytmovie:changed"));
+
   return data as T; // only unchecked boundary: the shape is that of the contract (types/api.ts)
 }

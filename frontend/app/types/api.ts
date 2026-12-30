@@ -123,7 +123,8 @@ export interface Job {
   total_estimated: boolean;
   speed: number | null;
   eta: number | null;
-  video: { title: string };
+  platform: { key: string; label: string };
+  video: { title: string; thumbnail: string };
   options: JobOptions;
   filename: { stem: string | null };
   error: ApiError | null;

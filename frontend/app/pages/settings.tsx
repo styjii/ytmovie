@@ -4,31 +4,26 @@ import { Alert } from "../components/Alert";
 import { useAction } from "../hooks/useAction";
 import { Cookies } from "../components/Cookies";
 import * as settingsService from "../services/settings";
-import { saveTheme } from "../utils/theme";
+import { saveTheme, useTheme } from "../utils/theme";
 import type { ServerStatus, User } from "../types/api";
 
 export default function Settings() {
   const user = useOutletContext<User>();
   const [status, setStatus] = useState<ServerStatus>();
-  const [theme, setTheme] = useState("");
+  const theme = useTheme();
   const { error, run } = useAction();
 
   useEffect(() => {
-    setTheme(localStorage.getItem("theme") ?? "");
     if (user.can.download) run(async () => setStatus(await settingsService.status()));
   }, []);
 
-  const choose = (value: string) => {
-    setTheme(value);
-    saveTheme(value);
-  };
-
   return (
     <>
+      <h1 className="text-4xl">Paramètres</h1>
       <section className="card bg-base-100 card-body">
         <label className="fieldset">
           Thème
-          <select className="select w-full" value={theme} onChange={(e) => choose(e.target.value)}>
+          <select className="select w-full" value={theme} onChange={(e) => saveTheme(e.target.value)}>
             <option value="">Système</option>
             <option value="light">Clair</option>
             <option value="dracula">Sombre</option>

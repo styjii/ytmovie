@@ -1,4 +1,4 @@
-import { Pencil, RotateCcw, Save, X } from "lucide-react";
+import { Pencil, Play, RotateCcw, Save, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAction } from "../hooks/useAction";
 import * as downloads from "../services/downloads";
@@ -37,6 +37,18 @@ const BADGE: Partial<Record<JobStatus, string>> = {
   cancelled: "badge-warning",
 };
 
+const STRIPE: Record<JobStatus, string> = {
+  pending: "border-l-base-300",
+  running: "border-l-primary",
+  done: "border-l-success",
+  failed: "border-l-error",
+  cancelled: "border-l-warning",
+};
+
+/** Card around a download, with a stripe telling its state at a glance. */
+export const jobFrame = (status?: JobStatus) =>
+  `min-w-0 rounded-box border border-l-4 border-base-300 bg-base-100 ${STRIPE[status ?? "pending"]}`;
+
 function Settings({ options }: { options: JobOptions }) {
   const rows = [
     ["Format", options.profile?.toUpperCase()],
@@ -71,6 +83,18 @@ export function JobCard({ job, reload }: JobCardProps) {
   const [loading, setLoading] = useState(false); // distinct from `busy`: the skeleton only concerns "Modifier"
 
   const retryable = job.status === "failed" || job.status === "cancelled";
+  const step = job.steps.find((s) => s.status === "active");
+  // Download total while fetching the streams, else the measure of the running step (unknown: none).
+  const percent =
+    DOWNLOADING.includes(job.phase) && job.total_bytes ? job.progress : (step?.progress ?? null);
+  const size = job.files.reduce((sum, f) => sum + f.size, 0);
+  const meta = [
+    job.platform.label,
+    job.options.profile?.toUpperCase(),
+    job.options.resolution && `${job.options.resolution}p`,
+    job.options.audio_language,
+    job.status === "done" && mo(size),
+  ].filter(Boolean);
 
   useEffect(() => setName(job.filename.stem ?? ""), [job.filename.stem]);
 
@@ -100,61 +124,102 @@ export function JobCard({ job, reload }: JobCardProps) {
     });
 
   return (
-    <div className="grid gap-2 min-w-0">
-      <div className="flex justify-between gap-2">
-        <p className="font-medium break-words min-w-0">{job.video.title}</p>
-        <span role="status" className={`badge shrink-0 ${BADGE[job.status] ?? "badge-ghost"}`}>
-          {(job.active && PHASES[job.phase]) || STATUS[job.status] || job.status}
-        </span>
-      </div>
+    <div className="grid gap-3 min-w-0">
+      <div className="flex flex-wrap gap-x-4 gap-y-3">
+        <div
+          className={`grid aspect-video shrink-0 place-items-center overflow-hidden rounded-field bg-base-200 ${
+            job.active ? "w-full sm:w-40" : "w-24 sm:w-40"
+          } self-start`}
+        >
+          {job.video.thumbnail ? (
+            <img
+              className="size-full object-cover"
+              src={job.video.thumbnail}
+              alt=""
+              referrerPolicy="no-referrer"
+              loading="lazy"
+            />
+          ) : (
+            <Play size={22} className="opacity-50" aria-hidden />
+          )}
+        </div>
 
-      {job.active && (
-        <>
-          <DownloadSteps steps={job.steps} />
-
-          {DOWNLOADING.includes(job.phase) && job.downloaded_bytes > 0 && (
-            <p className="flex flex-wrap gap-x-3 text-sm tabular-nums">
-              {!!job.total_bytes && (
-                <span className="font-semibold">Total : {Math.floor(job.progress)} %</span>
-              )}
-              <span>
-                {mo(job.downloaded_bytes)}
-                {!!job.total_bytes && ` / ${job.total_estimated ? "~" : ""}${mo(job.total_bytes)}`}
-              </span>
-              {!!job.speed && <span>{mo(job.speed)}/s</span>}
-              {!!job.eta && <span>reste {duration(job.eta)}</span>}
+        <div className="flex min-w-0 flex-1 basis-40 flex-col gap-1">
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-base sm:text-lg font-semibold leading-tight break-words min-w-0">
+              {job.video.title}
             </p>
+            <span role="status" className={`badge badge-soft shrink-0 ${BADGE[job.status] ?? "badge-ghost"}`}>
+              <span className="size-2 rounded-full bg-current" aria-hidden />
+              {(job.active && PHASES[job.phase]) || STATUS[job.status] || job.status}
+            </span>
+          </div>
+          <p className="text-sm opacity-70">{meta.join(" · ")}</p>
+
+          {job.active && (
+            <div className="mt-auto grid gap-1">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm tabular-nums">
+                {percent !== null && (
+                  <span className="font-display text-3xl leading-none text-primary">
+                    {Math.floor(percent)} %
+                  </span>
+                )}
+                {DOWNLOADING.includes(job.phase) && job.downloaded_bytes > 0 && (
+                  <span className="flex flex-wrap gap-x-3 opacity-70">
+                    <span>
+                      {mo(job.downloaded_bytes)}
+                      {!!job.total_bytes && ` / ${job.total_estimated ? "~" : ""}${mo(job.total_bytes)}`}
+                    </span>
+                    {!!job.speed && <span>{mo(job.speed)}/s</span>}
+                    {!!job.eta && <span>reste {duration(job.eta)}</span>}
+                  </span>
+                )}
+                <button className="btn btn-sm ml-auto" disabled={busy} onClick={() => act("cancel")}>
+                  <X size={16} aria-hidden />
+                  Annuler
+                </button>
+              </div>
+              {/* Without a value, the bar is indeterminate: no percentage is invented. */}
+              <progress
+                className="progress progress-primary w-full"
+                value={percent ?? undefined}
+                max={100}
+                aria-label={`Progression de ${job.video.title}`}
+              />
+            </div>
           )}
 
-          <button className="btn btn-sm w-fit" disabled={busy} onClick={() => act("cancel")}>
-            <X size={16} aria-hidden />
-            Annuler
-          </button>
-        </>
-      )}
+          {job.status === "done" && (
+            <div className="mt-auto flex flex-wrap justify-end gap-2">
+              {job.files.map((f) => (
+                <button
+                  key={f.index}
+                  className="btn btn-sm btn-primary h-auto py-1 break-all"
+                  onClick={() => save(f)}
+                  title={f.name}
+                >
+                  <Save size={16} className="shrink-0" aria-hidden />
+                  Enregistrer{job.files.length > 1 && ` ${f.name}`}
+                  <span className="sr-only">
+                    {job.files.length > 1 ? "" : f.name} {mo(f.size)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
 
-      {retryable && <DownloadSteps steps={job.steps} />}
+      {(job.active || retryable) && <DownloadSteps steps={job.steps} />}
 
       {job.status === "done" && job.steps.length > 0 && (
         <details className="text-sm">
-          <summary className="cursor-pointer w-fit">Détail des étapes</summary>
-          <div className="pt-2">
+          <summary className="cursor-pointer w-fit font-medium text-primary">Détail des étapes</summary>
+          <div className="pt-3">
             <DownloadSteps steps={job.steps} />
           </div>
         </details>
       )}
-
-      {job.status === "done" &&
-        job.files.map((f) => (
-          <button
-            key={f.index}
-            className="btn btn-sm btn-success h-auto py-1 break-all"
-            onClick={() => save(f)}
-          >
-            <Save size={16} className="shrink-0" aria-hidden />
-            Enregistrer {f.name} {mo(f.size)}
-          </button>
-        ))}
 
       <Alert text={job.error && [job.error.message, job.error.detail].filter(Boolean).join(" ")} />
 

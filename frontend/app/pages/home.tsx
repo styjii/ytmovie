@@ -1,7 +1,7 @@
 import { Search } from "lucide-react";
 import { useState } from "react";
 import { Alert } from "../components/Alert";
-import { JobCard } from "../components/JobCard";
+import { jobFrame, JobCard } from "../components/JobCard";
 import { AnalysisSkeleton, JobSkeleton, WaitlistSkeleton } from "../components/Skeletons";
 import { OptionsForm } from "../components/OptionsForm";
 import { UrlForm } from "../components/UrlForm";
@@ -21,7 +21,10 @@ export default function Home() {
 
   return (
     <>
-      <h1 className="text-4xl">Télécharger une vidéo</h1>
+      <div>
+        <h1 className="text-4xl">Télécharger une vidéo</h1>
+        <p className="opacity-70">Collez un lien, choisissez la qualité, suivez chaque étape.</p>
+      </div>
       <UrlForm
         url={url}
         onChange={setUrl}
@@ -99,9 +102,9 @@ export default function Home() {
       {!jobs.data && !jobs.error && <JobSkeleton />}
       {jobs.data?.jobs.length === 0 && <p>Aucun téléchargement. Collez un lien ci-dessus.</p>}
       {!!jobs.data?.jobs.length && (
-        <ul className="rounded-box border border-base-300 bg-base-100 divide-y divide-base-300">
+        <ul className="grid gap-3">
           {jobs.data.jobs.map((j) => (
-            <li key={j.id} className="p-4 sm:p-5">
+            <li key={j.id} className={`${jobFrame(j.status)} p-4 sm:p-5`}>
               <JobCard job={j} reload={jobs.load} />
             </li>
           ))}
