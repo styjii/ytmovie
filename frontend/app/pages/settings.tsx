@@ -15,7 +15,7 @@ export default function Settings() {
 
   useEffect(() => {
     setTheme(localStorage.getItem("theme") ?? "");
-    run(async () => setStatus(await settingsService.status()));
+    if (user.can.download) run(async () => setStatus(await settingsService.status()));
   }, []);
 
   const choose = (value: string) => {
@@ -37,27 +37,25 @@ export default function Settings() {
         </label>
       </section>
 
-      <section className="card bg-base-100 card-body">
-        <h2 className="card-title">Serveur</h2>
-        <Alert text={error} />
+      {user.can.download && (
+        <section className="card bg-base-100 card-body">
+          <h2 className="card-title">Serveur</h2>
+          <Alert text={error} />
 
-        {status && (
-          <ul className="text-sm break-all">
-            <li>FFmpeg : {status.ffmpeg ? "disponible" : "introuvable"}</li>
-            <li>Moteur JavaScript : {status.js_runtime ?? "introuvable"}</li>
-            <li>
-              Dossier : {status.download_dir} {!status.download_dir_writable && "(non inscriptible)"}
-            </li>
-            <li>Téléchargements simultanés : {status.max_concurrent_downloads} (réglable dans .env)</li>
-          </ul>
-        )}
-      </section>
-
-      {user.cookie_admin ? (
-        <Cookies />
-      ) : (
-        <Alert kind="alert-info" text="La gestion des cookies est réservée à un administrateur autorisé." />
+          {status && (
+            <ul className="text-sm break-all">
+              <li>FFmpeg : {status.ffmpeg ? "disponible" : "introuvable"}</li>
+              <li>Moteur JavaScript : {status.js_runtime ?? "introuvable"}</li>
+              <li>
+                Dossier : {status.download_dir} {!status.download_dir_writable && "(non inscriptible)"}
+              </li>
+              <li>Téléchargements simultanés : {status.max_concurrent_downloads} (réglable dans .env)</li>
+            </ul>
+          )}
+        </section>
       )}
+
+      {user.can.cookies && <Cookies />}
     </>
   );
 }

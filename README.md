@@ -205,7 +205,7 @@ Toutes les pages et toutes les routes de l'API exigent un compte connecté (sauf
 - **Isolation.** Chaque liste d'attente, analyse, téléchargement et fichier appartient à un compte (`owner`). Un compte ne voit, ne modifie, ne supprime et ne télécharge que ses données ; celles d'un autre compte répondent `404`, exactement comme une ressource inexistante (rien ne révèle qu'elles existent). Les rangs, doublons et limites de la liste sont propres à chaque compte, et la même vidéo peut figurer dans plusieurs listes. Le lancement automatique de la liste répartit les places libres entre les comptes (le premier de chaque liste passe avant le deuxième de n'importe laquelle). Seule la capacité du serveur (`YTMOVIE_MAX_CONCURRENT_DOWNLOADS`) est partagée.
 - **Fichiers.** Chaque compte télécharge dans son propre sous-dossier de `YTMOVIE_DIR`, nommé d'après son nom d'utilisateur (avec un suffixe `-2`, `-3`… si ce nom est déjà pris ; le dossier ne change pas si le compte est renommé). Les anciens dossiers `u<id>/` restent lisibles ; `python manage.py migrate_user_folders` les déplace (simulation par défaut, `--apply` pour exécuter) : pas de conflit de noms entre comptes, et un message ne mentionne jamais le fichier de quelqu'un d'autre. La CLI écrit toujours directement dans `YTMOVIE_DIR`.
 - **Persistance.** Les listes sont en base : elles survivent à la déconnexion, à la reconnexion et au redémarrage. Supprimer un compte supprime ses données (et celles-là seulement).
-- **Page Cookies.** Les cookies sont ceux du serveur, partagés par tous les comptes : la page reste réservée aux administrateurs (`is_staff` + permission `manage_cookies`) et son lien n'apparaît qu'à eux.
+- **Page Cookies.** Les cookies sont ceux du serveur, partagés par tous les comptes : la page reste réservée aux administrateurs (permission `manage_cookies`) et son lien n'apparaît qu'à eux.
 
 **Mise à jour depuis une version sans comptes.** `python manage.py migrate` ajoute le propriétaire. S'il n'y a qu'**un seul** compte, les téléchargements et la liste d'attente existants lui sont rattachés automatiquement ; sinon ils restent sans propriétaire (donc invisibles de tous) jusqu'à `python manage.py claim_legacy_data <identifiant>`. Les anciens fichiers, à la racine de `YTMOVIE_DIR`, restent téléchargeables par leur propriétaire.
 
@@ -325,7 +325,7 @@ Certaines vidéos (âge, vérification anti-robot, comptes connectés ; pour Fac
 
 ### Accès et sécurité
 
-- La page et l'API exigent un compte de l'administration Django ([adresse configurable](#adresse-de-ladministration)) qui est « staff » et possède la permission `manage_cookies` ; un superutilisateur l'a d'office. Créer un compte : `python manage.py createsuperuser`. Le reste de l'application (téléchargements) reste ouvert comme avant.
+- La page et l'API exigent un compte de l'administration Django ([adresse configurable](#adresse-de-ladministration)) qui possède la permission `manage_cookies` (rôle Cookie Manager) ; un superutilisateur l'a d'office. Créer un compte : `python manage.py createsuperuser`. Le reste de l'application (téléchargements) reste ouvert comme avant.
 - Protection CSRF, taille limitée (512 Ko), jeton d'import limité en essais (429 au-delà de 10 échecs en 10 minutes).
 - Importer des cookies exige **HTTPS ou un accès depuis le serveur lui-même** (localhost, tunnel SSH). Sur un réseau local de confiance en HTTP, ajouter `YTMOVIE_ALLOW_INSECURE_COOKIES=True` à `.env` en connaissance de cause.
 - Aucune valeur de cookie n'est affichée, renvoyée par l'API, ni écrite dans les journaux ou les messages d'erreur.
@@ -569,3 +569,15 @@ Les pages HTML de Django ont été supprimées ; les sections ci-dessus qui déc
 `static/downloader/` ou les adresses `/accounts/…` et `/settings/cookies/` sont obsolètes.
 Toutes les routes sont sous `/api/` (comptes : `/api/auth/`), sauf l'administration Django.
 L'interface est le dossier `frontend/`, qui doit être lancé en plus de Django.
+
+## Rôles et permissions
+
+Les rôles sont des groupes Django ; un compte peut en cumuler plusieurs. Après une mise à jour : `python manage.py migrate`.
+
+| Rôle | Permissions | Accès |
+|---|---|---|
+| User (par défaut) | `downloader.use_downloader` | téléchargements, liste d'attente, état du serveur |
+| Cookie Manager | `downloader.manage_cookies` | page et API des cookies (plus besoin d'être « staff ») |
+| Admin | `auth.view_user`, `auth.change_user` | page « Utilisateurs » (`/api/users/`) |
+
+Le premier administrateur se crée avec `python manage.py createsuperuser` (un superutilisateur a tous les droits). Les jetons d'import de cookies ne sont liés à aucun compte : révoquez-les quand vous retirez le rôle Cookie Manager.

@@ -10,7 +10,22 @@ export interface ApiError {
 // Accounts
 export interface User {
   username: string;
-  cookie_admin: boolean;
+  roles: Role[];
+  /** Display only: the server checks every request. */
+  can: { download: boolean; cookies: boolean; users: boolean };
+}
+export type Role = "Admin" | "User" | "Cookie Manager";
+export interface Account {
+  id: number;
+  username: string;
+  email: string;
+  is_active: boolean;
+  is_superuser: boolean;
+  roles: Role[];
+}
+export interface AccountList {
+  roles: Role[];
+  users: Account[];
 }
 export interface Session {
   user: User | null;

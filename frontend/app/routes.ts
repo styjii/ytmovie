@@ -10,5 +10,6 @@ export default [
     index("pages/home.tsx"),
     route("waitlist", "pages/waitlist.tsx"),
     route("settings", "pages/settings.tsx"),
+    route("users", "pages/users.tsx"),
   ]),
 ] satisfies RouteConfig;

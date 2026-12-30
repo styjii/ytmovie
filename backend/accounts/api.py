@@ -8,9 +8,10 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from downloader.api.base import BaseAPIView
-from downloader.api.permissions import is_cookie_admin
+from downloader.api.permissions import capabilities
 from downloader.errors import AppError
 
+from .roles import roles_of
 from .serializers import LoginSerializer, ResetConfirmSerializer, ResetRequestSerializer, SignUpSerializer
 from .throttle import Throttle, check, client_ip, login_keys
 
@@ -29,7 +30,7 @@ class PublicView(BaseAPIView):
         request, user = self.request, self.request.user
         return Response(
             {
-                "user": {"username": user.get_username(), "cookie_admin": is_cookie_admin(user)}
+                "user": {"username": user.get_username(), "roles": roles_of(user), "can": capabilities(user)}
                 if user.is_authenticated
                 else None,
                 "signup_open": settings.YTMOVIE_ALLOW_SIGNUP,

@@ -1,4 +1,4 @@
-"""Base class of the API views: JSON only, signed-in account by default, never cached."""
+"""Base class of the API views: JSON only, account allowed to download by default, never cached."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from ..errors import AppError
 from .authentication import AppSessionAuthentication
 from .exceptions import exception_handler
 from .parsers import LimitedJSONParser
+from .permissions import CanDownload
 from .throttling import AnalysisThrottle
 
 MAX_BODY_BYTES = 64 * 1024
@@ -33,7 +34,7 @@ class JSONOnlyNegotiation(BaseContentNegotiation):
 class BaseAPIView(APIView):
     # Declared here, not only in REST_FRAMEWORK: security must not depend on a setting.
     authentication_classes = [AppSessionAuthentication]
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanDownload]
     parser_classes = [LimitedJSONParser]
     renderer_classes = [JSONRenderer]
     content_negotiation_class = JSONOnlyNegotiation

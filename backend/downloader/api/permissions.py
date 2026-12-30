@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 from django.conf import settings
-from django.contrib.auth.models import AbstractUser
 from rest_framework.permissions import BasePermission
 
 from ..errors import AppError
@@ -16,10 +15,38 @@ from .exceptions import ApiException
 COOKIES_PERMISSION = "downloader.manage_cookies"
 
 
-def is_cookie_admin(user) -> bool:
-    if not isinstance(user, AbstractUser):  # anonymous
-        return False
-    return bool(user.is_authenticated and user.is_staff and user.has_perm(COOKIES_PERMISSION))
+DOWNLOAD_PERMISSION = "downloader.use_downloader"
+USER_PERMISSIONS = ("auth.view_user", "auth.change_user")
+
+
+def capabilities(user) -> dict:
+    """What the account may do (inactive accounts have no permission)."""
+    return {
+        "download": user.has_perm(DOWNLOAD_PERMISSION),
+        "cookies": user.has_perm(COOKIES_PERMISSION),
+        "users": user.has_perms(USER_PERMISSIONS),
+    }
+
+
+def _forbidden(message: str) -> ApiException:
+    return ApiException(AppError("forbidden", message, 403))
+
+
+class CanDownload(BasePermission):
+    def has_permission(self, request, view) -> bool:
+        if not request.user.has_perm(DOWNLOAD_PERMISSION):
+            raise _forbidden("Votre rôle ne permet pas d'utiliser le téléchargement.")
+        return True
+
+
+class CanManageUsers(BasePermission):
+    """`view_user` to read, `view_user` and `change_user` to write."""
+
+    def has_permission(self, request, view) -> bool:
+        needed = USER_PERMISSIONS[:1] if request.method == "GET" else USER_PERMISSIONS
+        if not request.user.has_perms(needed):
+            raise _forbidden("La gestion des utilisateurs est réservée aux administrateurs.")
+        return True
 
 
 def transport_ok(request) -> bool:
@@ -37,18 +64,18 @@ def require_secure_transport(request) -> None:
 
 
 class IsCookieAdmin(BasePermission):
-    """Staff account with the `manage_cookies` permission."""
+    """Account with the `manage_cookies` permission."""
 
     def has_permission(self, request, view) -> bool:
         if not request.user.is_authenticated:
             raise ApiException(
                 AppError(
                     "auth_required",
-                    "Connexion requise : connectez-vous avec un compte administrateur, puis revenez ici.",
+                    "Connexion requise : connectez-vous avec un compte autorisé, puis revenez ici.",
                     401,
                 )
             )
-        if not is_cookie_admin(request.user):
+        if not request.user.has_perm(COOKIES_PERMISSION):
             raise ApiException(
                 AppError(
                     "forbidden", "Ce compte n'a pas le droit de gérer les cookies (permission « manage_cookies »).", 403

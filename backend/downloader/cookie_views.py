@@ -26,7 +26,6 @@ from .api.permissions import (
     HasAgentToken,
     IsCookieAdmin,
     SecureTransport,
-    is_cookie_admin,
     require_secure_transport,
     transport_ok,
 )
