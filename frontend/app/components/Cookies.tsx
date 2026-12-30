@@ -76,7 +76,7 @@ export function Cookies() {
           </select>
         )}
 
-        <button className="btn btn-primary" disabled={busy}>
+        <button className="btn " disabled={busy}>
           Enregistrer
         </button>
       </form>

@@ -89,8 +89,8 @@ export default function AppLayout() {
                 className={({ isActive }) =>
                   `flex items-center gap-2 rounded-field px-2 lg:px-3 py-2 text-sm whitespace-nowrap ${
                     isActive
-                      ? "bg-primary/15 text-primary font-semibold"
-                      : "font-medium opacity-70 hover:bg-base-200 hover:opacity-100"
+                      ? "bg-base-200 font-semibold shadow-[inset_0_-2px_0_var(--color-primary)] [&>svg]:text-primary"
+                      : "font-medium text-muted hover:bg-base-200 hover:text-base-content"
                   }`
                 }
               >
@@ -111,7 +111,7 @@ export default function AppLayout() {
           {/* The key closes the menu after each navigation. */}
           <details key={pathname} className="dropdown dropdown-end md:max-lg:ml-auto">
             <summary className="flex cursor-pointer list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
-              <span className="grid size-9 place-items-center rounded-full border border-base-300 bg-base-200 text-xs font-semibold text-primary">
+              <span className="grid size-9 place-items-center rounded-full border border-base-300 bg-base-200 text-xs font-semibold">
                 {initials}
               </span>
               <span className="sr-only lg:not-sr-only text-sm font-medium">{user.username}</span>
@@ -169,14 +169,14 @@ export default function AppLayout() {
               end
               className={({ isActive }) =>
                 `flex flex-1 flex-col items-center gap-1 py-2 text-xs ${
-                  isActive ? "text-primary font-semibold" : "font-medium opacity-70"
+                  isActive ? "font-semibold" : "font-medium text-muted"
                 }`
               }
             >
               {({ isActive }) => (
                 <>
                   <span
-                    className={`grid h-7 w-12 place-items-center rounded-full ${isActive ? "bg-primary/15" : ""}`}
+                    className={`grid h-7 w-12 place-items-center rounded-full ${isActive ? "bg-base-200 text-primary" : ""}`}
                   >
                     <Icon size={18} aria-hidden />
                   </span>

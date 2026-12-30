@@ -21,7 +21,7 @@ export function UrlForm({ url, onChange, onSubmit, busy, placeholder, label, chi
       }}
     >
       <div className="input input-lg w-full sm:flex-1 pr-1">
-        <Link2 size={18} className="shrink-0 opacity-60" aria-hidden />
+        <Link2 size={18} className="shrink-0 text-muted" aria-hidden />
         <input
           className="min-w-0 grow text-base"
           type="url"

@@ -1,29 +1,45 @@
 @import "tailwindcss";
+/* Every palette is defined below: no built-in daisyUI colors are used. */
 @plugin "daisyui" {
-  /* "light" and "dracula" are fully defined below: the built-in palettes would override them. */
-  themes: synthwave;
+  themes: false;
 }
 
+/*
+ * Color tokens. Components only use these names (base-*, primary, success, muted...), never raw values.
+ * Primary (amber orange) is reserved for the main action, the active state and the key highlight.
+ * "dracula" is the dark theme and "synthwave" the Nord one: the names are kept for saved choices.
+ */
 @plugin "daisyui/theme" {
   name: "light";
   default: true;
   color-scheme: light;
   --color-base-100: #ffffff;
-  --color-base-200: #eef2f3;
-  --color-base-300: #d3dde0;
+  --color-base-200: #f3f5f6;
+  --color-base-300: #d9e0e3;
   --color-base-content: #14252e;
   --color-primary: #865800;
   --color-primary-content: #ffffff;
+  --color-secondary: #33454e;
+  --color-secondary-content: #ffffff;
+  --color-accent: #865800;
+  --color-accent-content: #ffffff;
+  --color-neutral: #33454e;
+  --color-neutral-content: #ffffff;
+  --color-info: #14678f;
+  --color-info-content: #ffffff;
+  --color-success: #0f6e40;
+  --color-success-content: #ffffff;
+  --color-warning: #6b6200;
+  --color-warning-content: #ffffff;
+  --color-error: #ad2a20;
+  --color-error-content: #ffffff;
+  --ui-muted: #50646e;
+  --ui-control-border: #778a93;
   --radius-box: 0.875rem;
   --radius-field: 0.5rem;
   --radius-selector: 0.25rem;
-  --color-success: #137a4b;
-  --color-success-content: #ffffff;
-  --color-error: #b93228;
-  --color-error-content: #ffffff;
-  --color-info: #176d99;
-  --color-info-content: #ffffff;
 }
+
 @plugin "daisyui/theme" {
   name: "dracula";
   prefersdark: true;
@@ -34,20 +50,61 @@
   --color-base-content: #e8f0f1;
   --color-primary: #f2b63d;
   --color-primary-content: #1d1503;
+  --color-secondary: #c3d3d9;
+  --color-secondary-content: #0b171e;
+  --color-accent: #f2b63d;
+  --color-accent-content: #1d1503;
+  --color-neutral: #c3d3d9;
+  --color-neutral-content: #0b171e;
+  --color-info: #6cc4ee;
+  --color-info-content: #08151b;
+  --color-success: #4ccf8b;
+  --color-success-content: #08151b;
+  --color-warning: #e6dc72;
+  --color-warning-content: #08151b;
+  --color-error: #ff8a81;
+  --color-error-content: #08151b;
+  --ui-muted: #9db3bc;
+  --ui-control-border: #66838f;
   --radius-box: 0.875rem;
   --radius-field: 0.5rem;
   --radius-selector: 0.25rem;
-  --color-success: #4ccf8b;
-  --color-success-content: #06170e;
-  --color-error: #ff7a70;
-  --color-error-content: #220605;
-  --color-info: #6cc4ee;
-  --color-info-content: #051620;
+}
+
+@plugin "daisyui/theme" {
+  name: "synthwave";
+  color-scheme: dark;
+  --color-base-100: #3b4252;
+  --color-base-200: #2e3440;
+  --color-base-300: #4c566a;
+  --color-base-content: #eceff4;
+  --color-primary: #f0b866;
+  --color-primary-content: #231804;
+  --color-secondary: #d8dee9;
+  --color-secondary-content: #2e3440;
+  --color-accent: #f0b866;
+  --color-accent-content: #231804;
+  --color-neutral: #d8dee9;
+  --color-neutral-content: #2e3440;
+  --color-info: #96cddb;
+  --color-info-content: #20252e;
+  --color-success: #b1cc98;
+  --color-success-content: #20252e;
+  --color-warning: #e9e29a;
+  --color-warning-content: #20252e;
+  --color-error: #f2a7ae;
+  --color-error-content: #20252e;
+  --ui-muted: #c3cbd9;
+  --ui-control-border: #919db5;
+  --radius-box: 0.875rem;
+  --radius-field: 0.5rem;
+  --radius-selector: 0.25rem;
 }
 
 @theme {
   --font-sans: "Barlow", ui-sans-serif, system-ui, sans-serif;
   --font-display: "Barlow Condensed", "Barlow", sans-serif;
+  --color-muted: var(--ui-muted);
 }
 h1,
 h2 {
@@ -74,4 +131,16 @@ h2 {
 /* Every card is outlined, like the download cards. */
 .card {
   border: 1px solid var(--color-base-300);
+}
+
+/* Field and checkbox outlines stay visible (3:1) on every theme. */
+:where(.input, .select, .textarea, .file-input, .checkbox):not(:focus, :focus-within, :checked) {
+  --input-color: var(--ui-control-border);
+}
+input::placeholder {
+  color: var(--ui-muted);
+  opacity: 1;
+}
+.progress {
+  background-color: var(--color-base-300);
 }

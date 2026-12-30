@@ -86,7 +86,7 @@ export function StatusBar() {
             ok={!!status.js_runtime}
             label={status.js_runtime ? `JavaScript : ${status.js_runtime}` : "JavaScript"}
           />
-          <span className="hidden md:flex min-w-0 items-center gap-1 opacity-70" title={status.download_dir}>
+          <span className="hidden md:flex min-w-0 items-center gap-1 text-muted" title={status.download_dir}>
             <Folder size={14} className="shrink-0" aria-hidden />
             <span className="truncate">{shortPath(status.download_dir)}</span>
             {!status.download_dir_writable && <span className="text-error">(non inscriptible)</span>}
@@ -101,17 +101,17 @@ export function StatusBar() {
             {percent !== null && (
               <>
                 <progress
-                  className="progress progress-primary hidden sm:block w-20"
+                  className="progress hidden sm:block w-20"
                   value={percent}
                   max={100}
                   aria-label="Progression globale"
                 />
-                <span className="font-semibold text-primary">{percent} %</span>
+                <span className="font-semibold">{percent} %</span>
               </>
             )}
           </>
         ) : (
-          <span className="opacity-70">Aucun téléchargement en cours</span>
+          <span className="text-muted">Aucun téléchargement en cours</span>
         )}
       </span>
     </footer>

@@ -23,7 +23,7 @@ export default function Home() {
     <>
       <div>
         <h1 className="text-4xl">Télécharger une vidéo</h1>
-        <p className="opacity-70">Collez un lien, choisissez la qualité, suivez chaque étape.</p>
+        <p className="text-muted">Collez un lien, choisissez la qualité, suivez chaque étape.</p>
       </div>
       <UrlForm
         url={url}

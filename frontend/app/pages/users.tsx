@@ -66,7 +66,7 @@ function AccountRow({ account, roles, me, onSave }: RowProps) {
             Actif
           </label>
         </div>
-        <button className="btn btn-primary btn-sm justify-self-start">Enregistrer</button>
+        <button className="btn  btn-sm justify-self-start">Enregistrer</button>
       </fieldset>
     </form>
   );

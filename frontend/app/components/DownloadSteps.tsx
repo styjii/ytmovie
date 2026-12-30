@@ -14,9 +14,9 @@ const STEPS: Record<StepKey, string> = {
 };
 
 const STYLES: Record<StepStatus, { text: string; circle: string; label: string }> = {
-  pending: { text: "En attente", circle: "border-2 border-base-300", label: "opacity-60" },
+  pending: { text: "En attente", circle: "border-2 border-base-300", label: "text-muted" },
   active: { text: "En cours", circle: "border-[3px] border-primary", label: "font-semibold" },
-  done: { text: "Terminée", circle: "bg-success text-success-content", label: "opacity-70" },
+  done: { text: "Terminée", circle: "bg-success text-success-content", label: "text-muted" },
   failed: { text: "Échouée", circle: "bg-error text-error-content", label: "font-semibold text-error" },
 };
 
@@ -55,7 +55,7 @@ export function DownloadSteps({ steps }: { steps: JobStep[] }) {
                 {status === "done" && <Check size={14} />}
                 {status === "failed" && <X size={14} />}
                 {active && <span className="size-2 rounded-full bg-primary motion-safe:animate-pulse" />}
-                {status === "pending" && <span className="hidden @xl:block opacity-60">{i + 1}</span>}
+                {status === "pending" && <span className="hidden @xl:block text-muted">{i + 1}</span>}
               </span>
               <span className={`min-w-0 break-words ${label}`}>
                 {STEPS[key]}
@@ -65,7 +65,7 @@ export function DownloadSteps({ steps }: { steps: JobStep[] }) {
               </span>
               <span
                 className={`ml-auto shrink-0 tabular-nums @xl:sr-only ${
-                  active ? "text-primary" : status === "failed" ? "text-error" : "opacity-60"
+                  active ? "text-primary" : status === "failed" ? "text-error" : "text-muted"
                 }`}
               >
                 {active && progress !== null ? `${Math.floor(progress)} %` : text}

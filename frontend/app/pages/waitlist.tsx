@@ -52,11 +52,7 @@ export default function Waitlist() {
       </UrlForm>
 
       <div className="flex flex-wrap gap-2">
-        <button
-          className="btn btn-sm btn-primary"
-          disabled={busy}
-          onClick={() => act(waitlistService.startAll)}
-        >
+        <button className="btn btn-sm" disabled={busy} onClick={() => act(waitlistService.startAll)}>
           Tout lancer
         </button>
         <button className="btn btn-sm" disabled={busy} onClick={() => act(waitlistService.stop)}>
@@ -78,7 +74,7 @@ export default function Waitlist() {
           ) : (
             <>
               <p className="font-medium break-words">{item.video.title}</p>
-              {item.scheduled && <span className="badge badge-info">Planifié</span>}
+              {item.scheduled && <span className="badge badge-soft badge-info">Planifié</span>}
             </>
           )}
 
@@ -105,7 +101,7 @@ export default function Waitlist() {
             {!item.job && (
               <>
                 <button
-                  className="btn btn-sm btn-primary"
+                  className="btn btn-sm"
                   disabled={busy}
                   onClick={() => act(() => waitlistService.start(item.id))}
                 >

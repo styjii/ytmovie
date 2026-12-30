@@ -34,7 +34,7 @@ const BADGE: Partial<Record<JobStatus, string>> = {
   running: "badge-info",
   done: "badge-success",
   failed: "badge-error",
-  cancelled: "badge-warning",
+  cancelled: "badge-ghost",
 };
 
 const STRIPE: Record<JobStatus, string> = {
@@ -42,7 +42,7 @@ const STRIPE: Record<JobStatus, string> = {
   running: "border-l-primary",
   done: "border-l-success",
   failed: "border-l-error",
-  cancelled: "border-l-warning",
+  cancelled: "border-l-muted",
 };
 
 /** Card around a download, with a stripe telling its state at a glance. */
@@ -62,7 +62,7 @@ function Settings({ options }: { options: JobOptions }) {
     <dl aria-label="Paramètres de la relance" className="grid grid-cols-[auto_1fr] gap-x-3 text-sm">
       {rows.map(([label, value]) => (
         <div key={label} className="contents">
-          <dt className="opacity-70">{label}</dt>
+          <dt className="text-muted">{label}</dt>
           <dd className="break-words min-w-0">{value}</dd>
         </div>
       ))}
@@ -154,18 +154,16 @@ export function JobCard({ job, reload }: JobCardProps) {
               {(job.active && PHASES[job.phase]) || STATUS[job.status] || job.status}
             </span>
           </div>
-          <p className="text-sm opacity-70">{meta.join(" · ")}</p>
+          <p className="text-sm text-muted">{meta.join(" · ")}</p>
 
           {job.active && (
             <div className="mt-auto grid gap-1">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm tabular-nums">
                 {percent !== null && (
-                  <span className="font-display text-3xl leading-none text-primary">
-                    {Math.floor(percent)} %
-                  </span>
+                  <span className="font-display text-3xl leading-none">{Math.floor(percent)} %</span>
                 )}
                 {DOWNLOADING.includes(job.phase) && job.downloaded_bytes > 0 && (
-                  <span className="flex flex-wrap gap-x-3 opacity-70">
+                  <span className="flex flex-wrap gap-x-3 text-muted">
                     <span>
                       {mo(job.downloaded_bytes)}
                       {!!job.total_bytes && ` / ${job.total_estimated ? "~" : ""}${mo(job.total_bytes)}`}
@@ -194,7 +192,7 @@ export function JobCard({ job, reload }: JobCardProps) {
               {job.files.map((f) => (
                 <button
                   key={f.index}
-                  className="btn btn-sm btn-primary h-auto py-1 break-all"
+                  className="btn btn-sm h-auto py-1 break-all"
                   onClick={() => save(f)}
                   title={f.name}
                 >
@@ -214,7 +212,9 @@ export function JobCard({ job, reload }: JobCardProps) {
 
       {job.status === "done" && job.steps.length > 0 && (
         <details className="text-sm">
-          <summary className="cursor-pointer w-fit font-medium text-primary">Détail des étapes</summary>
+          <summary className="cursor-pointer w-fit font-medium text-muted hover:text-base-content">
+            Détail des étapes
+          </summary>
           <div className="pt-3">
             <DownloadSteps steps={job.steps} />
           </div>
