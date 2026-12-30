@@ -78,14 +78,34 @@ export interface JobFile {
   kind: "video" | "subtitle";
   url: string;
 }
+export type StepKey =
+  | "init"
+  | "extract"
+  | "subtitles"
+  | "video"
+  | "audio"
+  | "media"
+  | "merge"
+  | "convert"
+  | "finalize";
+export type StepStatus = "pending" | "active" | "done" | "failed";
+export interface JobStep {
+  key: StepKey;
+  status: StepStatus;
+  /** Measured percentage; null when it cannot be measured. */
+  progress: number | null;
+}
 export interface Job {
   id: string;
   status: JobStatus;
   phase: string;
   active: boolean;
-  /** Kinds of the streams being fetched ("video", "audio", "media"...); empty until known. */
-  streams: string[];
+  /** Only the steps this download needs, in running order. */
+  steps: JobStep[];
   progress: number;
+  downloaded_bytes: number;
+  total_bytes: number | null;
+  total_estimated: boolean;
   speed: number | null;
   eta: number | null;
   video: { title: string };

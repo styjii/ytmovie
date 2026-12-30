@@ -87,6 +87,7 @@ class DownloadJob(models.Model):
 
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING, db_index=True)
     phase = models.CharField(max_length=20, blank=True)
+    steps = models.JSONField(default=list, blank=True, help_text="Historique des étapes (voir services.steps).")
     progress = models.FloatField(default=0, help_text="Pourcentage, de 0 à 100.")
     downloaded_bytes = models.BigIntegerField(default=0)
     total_bytes = models.BigIntegerField(null=True, blank=True)

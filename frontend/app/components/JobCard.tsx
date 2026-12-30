@@ -29,6 +29,7 @@ const PHASES: Record<string, string> = {
   processing: "Traitement",
   cancelling: "Annulation",
 };
+const DOWNLOADING = ["video", "audio", "media"];
 const BADGE: Partial<Record<JobStatus, string>> = {
   running: "badge-info",
   done: "badge-success",
@@ -109,28 +110,38 @@ export function JobCard({ job, reload }: JobCardProps) {
 
       {job.active && (
         <>
-          <DownloadSteps phase={job.phase} streams={job.streams} />
+          <DownloadSteps steps={job.steps} />
 
-          <progress
-            className="progress progress-primary w-full h-2"
-            value={job.progress ?? 0}
-            max={100}
-            aria-label="Progression"
-          />
-
-          <p className="flex flex-wrap items-baseline gap-x-2 text-sm tabular-nums">
-            <span className="font-display text-3xl">{Math.round(job.progress ?? 0)} %</span>
-            <span>
-              {mo(job.speed) && `à ${mo(job.speed)}/s`}
-              {job.eta ? `, reste ${duration(job.eta)}` : ""}
-            </span>
-          </p>
+          {DOWNLOADING.includes(job.phase) && job.downloaded_bytes > 0 && (
+            <p className="flex flex-wrap gap-x-3 text-sm tabular-nums">
+              {!!job.total_bytes && (
+                <span className="font-semibold">Total : {Math.floor(job.progress)} %</span>
+              )}
+              <span>
+                {mo(job.downloaded_bytes)}
+                {!!job.total_bytes && ` / ${job.total_estimated ? "~" : ""}${mo(job.total_bytes)}`}
+              </span>
+              {!!job.speed && <span>{mo(job.speed)}/s</span>}
+              {!!job.eta && <span>reste {duration(job.eta)}</span>}
+            </p>
+          )}
 
           <button className="btn btn-sm w-fit" disabled={busy} onClick={() => act("cancel")}>
             <X size={16} aria-hidden />
             Annuler
           </button>
         </>
+      )}
+
+      {retryable && <DownloadSteps steps={job.steps} />}
+
+      {job.status === "done" && job.steps.length > 0 && (
+        <details className="text-sm">
+          <summary className="cursor-pointer w-fit">Détail des étapes</summary>
+          <div className="pt-2">
+            <DownloadSteps steps={job.steps} />
+          </div>
+        </details>
       )}
 
       {job.status === "done" &&

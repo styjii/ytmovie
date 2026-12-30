@@ -160,6 +160,8 @@ class TerminalProgress:
         self._width = 0
 
     def __call__(self, fields: dict[str, Any]) -> None:
+        if fields.keys() == {"steps"}:  # step history: for the web UI, nothing new to print
+            return
         self.state.update(fields)
         phase = self.state.get("phase") or "media"
         progress = float(self.state.get("progress") or 0)

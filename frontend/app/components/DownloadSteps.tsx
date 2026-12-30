@@ -1,80 +1,70 @@
-import { Check, Circle, LoaderCircle } from "lucide-react";
+import { Check, Circle, LoaderCircle, X } from "lucide-react";
+import type { JobStep, StepKey, StepStatus } from "../types/api";
 
-interface Step {
-  label: string;
-  detail: string;
-  phases: string[];
-}
+const STEPS: Record<StepKey, { label: string; detail: string }> = {
+  init: { label: "Initialisation", detail: "Vérification du dossier et préparation." },
+  extract: { label: "Extraction des informations", detail: "Lecture de la vidéo et choix des formats." },
+  subtitles: { label: "Sous-titres", detail: "Téléchargement des sous-titres demandés." },
+  video: { label: "Téléchargement vidéo", detail: "Téléchargement du flux vidéo." },
+  audio: { label: "Téléchargement audio", detail: "Téléchargement du flux audio." },
+  media: { label: "Téléchargement", detail: "Vidéo et audio dans un seul flux." },
+  merge: { label: "Fusion", detail: "Combinaison des flux audio et vidéo." },
+  convert: { label: "Conversion", detail: "Conversion vers un format lisible partout." },
+  finalize: { label: "Finalisation", detail: "Vérification du fichier final." },
+};
 
-function stepsFor(streams: string[]): Step[] {
-  const known = streams.some((kind) => kind !== "subtitle");
-  const has = (kind: string) => !known || streams.includes(kind);
-  // A "media" stream is a single file that already holds picture and sound: nothing to merge.
-  const single = streams.includes("media");
+const STYLES: Record<StepStatus, { status: string; icon: typeof Check; color: string; row: string }> = {
+  pending: { status: "En attente", icon: Circle, color: "opacity-50", row: "border-base-300" },
+  active: {
+    status: "En cours",
+    icon: LoaderCircle,
+    color: "text-primary",
+    row: "border-primary bg-base-200",
+  },
+  done: { status: "Terminée", icon: Check, color: "text-success", row: "border-success" },
+  failed: { status: "Échouée", icon: X, color: "text-error", row: "border-error bg-base-200" },
+};
 
-  return [
-    {
-      label: "Préparation",
-      detail: "Initialisation et vérification des informations.",
-      phases: ["starting", "subtitles"],
-    },
-    (single || has("video")) && {
-      label: single ? "Téléchargement" : "Téléchargement vidéo",
-      detail: single ? "Vidéo et audio dans un seul flux." : "Téléchargement du flux vidéo.",
-      phases: ["video", "media"],
-    },
-    !single &&
-      has("audio") && {
-        label: "Téléchargement audio",
-        detail: "Téléchargement du flux audio.",
-        phases: ["audio"],
-      },
-    !single &&
-      has("video") &&
-      has("audio") && {
-        label: "Fusion",
-        detail: "Combinaison des flux audio et vidéo.",
-        phases: ["merging"],
-      },
-    {
-      label: "Finalisation",
-      detail: "Vérification et préparation du fichier final.",
-      phases: ["processing", "converting", "recoding", "extracting_audio"],
-    },
-  ].filter((step): step is Step => !!step);
-}
-
-export function DownloadSteps({ phase, streams }: { phase: string; streams: string[] }) {
-  const steps = stepsFor(streams);
-  const current = steps.findIndex((step) => step.phases.includes(phase));
-  // Cancelling (or an unknown phase) has no place in the sequence.
-  if (current < 0) return null;
+export function DownloadSteps({ steps }: { steps: JobStep[] }) {
+  if (!steps.length) return null;
 
   return (
-    <ol aria-label="Étapes du téléchargement" className="grid sm:grid-flow-col sm:auto-cols-fr gap-2 text-sm">
-      {steps.map((step, i) => {
-        const done = i < current;
-        const active = i === current;
-        const Icon = done ? Check : active ? LoaderCircle : Circle;
+    <ol aria-label="Étapes du téléchargement" className="grid gap-1 text-sm">
+      {steps.map(({ key, status, progress }) => {
+        const { label, detail } = STEPS[key];
+        const { status: text, icon: Icon, color, row } = STYLES[status];
+        const active = status === "active";
 
         return (
           <li
-            key={step.label}
+            key={key}
             aria-current={active ? "step" : undefined}
-            className={`border-l-4 pl-3 sm:border-l-0 sm:border-t-4 sm:pl-0 sm:pt-2 ${
-              done ? "border-success" : active ? "border-primary" : "border-base-300"
-            }`}
+            className={`grid gap-1 rounded-field border-l-4 px-3 py-1.5 ${row}`}
           >
-            <p className={`flex items-center gap-1.5 ${active ? "font-semibold" : done ? "" : "opacity-60"}`}>
+            <p className="flex items-center gap-2">
               <Icon
-                size={15}
-                className={`shrink-0 ${active ? "text-primary motion-safe:animate-spin" : ""}`}
+                size={16}
+                className={`shrink-0 ${color} ${active ? "motion-safe:animate-spin" : ""}`}
                 aria-hidden
               />
-              {step.label}
-              <span className="sr-only">{done ? " (terminée)" : active ? " (en cours)" : " (à venir)"}</span>
+              <span className={`min-w-0 ${active ? "font-semibold" : ""}`}>{label}</span>
+              <span className={`ml-auto shrink-0 tabular-nums ${color}`}>
+                {text}
+                {active && progress !== null && ` · ${Math.floor(progress)} %`}
+              </span>
             </p>
-            {active && <p className="opacity-70">{step.detail}</p>}
+            {active && (
+              <>
+                <p className="opacity-70">{detail}</p>
+                {/* Without a value, the bar is indeterminate: no percentage is invented. */}
+                <progress
+                  className="progress progress-primary w-full h-2"
+                  value={progress ?? undefined}
+                  max={100}
+                  aria-label={label}
+                />
+              </>
+            )}
           </li>
         );
       })}

@@ -33,14 +33,13 @@ from ..errors import AppError, classify_error, classify_exception, clean_message
 from ..models import DownloadJob, VideoAnalysis
 from .files import adopt_partials, collect_files, destination_for, file_entry, resolve_download_file
 from .options import DownloadOptions
-from . import cookies, info_cache
+from . import cookies, info_cache, steps
 from .ytdlp import build_ydl_opts
 
 log = logging.getLogger("ytmovie")
 
 _lock = threading.RLock()
 _active: dict[str, threading.Event] = {}  # job id -> cancellation request
-_stream_kinds: dict[str, list[str]] = {}  # job id -> kinds of the streams yt-dlp chose
 
 MAX_WARNINGS = 20
 PROGRESS_THROTTLE_SECONDS = 0.5
@@ -52,7 +51,7 @@ Status = DownloadJob.Status
 # Progress tracking
 # --------------------------------------------------------------------------
 # A "sink" receives the progress fields (phase, progress, downloaded_bytes, total_bytes,
-# speed, eta) at each update.
+# speed, eta) at each update, and the step history (`steps`, see `services.steps`).
 Sink = Callable[[dict[str, Any]], None]
 
 
@@ -79,6 +78,10 @@ POST_PHASES = {
     "FFmpegVideoRemuxer": "recoding",
 }
 PLANNER_NAME = "FormatPlanner"
+# Stream kind -> step of the history.
+STREAM_STEPS = {"video": "video", "audio": "audio", "media": "media", "subtitle": "subtitles"}
+# Post-processing phase -> step; any other post-processor belongs to the finalisation.
+PHASE_STEPS = {"merging": "merge", "extracting_audio": "convert", "recoding": "convert"}
 SPEED_WINDOW_SECONDS = 5.0
 MIN_SPEED_SPAN_SECONDS = 0.5
 MERGE_POLL_SECONDS = 0.5
@@ -165,7 +168,9 @@ class ProgressTracker:
         cancel: threading.Event | None = None,
         sink: "Sink | None" = None,
         clock: Callable[[], float] = time.monotonic,
+        step_log: steps.StepLog | None = None,
     ) -> None:
+        self.steps = step_log or steps.StepLog()
         self.job_id = job_id
         self.cancel = cancel
         # Where progress goes: database (web UI) or terminal (CLI), chosen by the caller.
@@ -192,7 +197,9 @@ class ProgressTracker:
             exact, approx = fmt.get("filesize"), fmt.get("filesize_approx")
             stream.planned = int(exact or approx or 0) or None
             stream.planned_exact = bool(exact)
-        _stream_kinds[str(self.job_id)] = sorted({s.kind for s in self._streams.values()})
+        self.steps.done("extract")
+        merge = ["merge"] if len(info.get("requested_formats") or []) > 1 else []
+        self.steps.add(*(STREAM_STEPS[s.kind] for s in self._streams.values()), *merge)
 
     # -- yt-dlp hooks ---------------------------------------------------
     def hook(self, d: dict[str, Any]) -> None:
@@ -229,12 +236,26 @@ class ProgressTracker:
         self.phase = {"video": "video", "audio": "audio", "subtitle": "subtitles"}.get(stream.kind, "media")
         self._update_progress()
         self._update_rates()
+        self._update_step(stream, status)
         self.flush()
+
+    def _update_step(self, stream: _Stream, status: Any) -> None:
+        if status not in ("downloading", "finished"):
+            return
+        step = STREAM_STEPS[stream.kind]
+        self.steps.done("extract")
+        self.steps.start(step)
+        if stream.kind != "subtitle":  # one percentage per subtitle file would jump back and forth
+            measure = stream.measure()
+            self.steps.progress(step, None if measure is None else measure[0] * 100)
+        if status == "finished":
+            self.steps.done(step)
 
     def postprocessor_hook(self, d: dict[str, Any]) -> None:
         name = str(d.get("postprocessor") or "")
         if POST_PHASES.get(name) == "merging" and d.get("status") == "finished":
             self.close()
+            self.steps.done("merge")
         if d.get("status") != "started" or name == PLANNER_NAME:
             return
         # Some post-processors run BEFORE the download (e.g. subtitle conversion):
@@ -243,6 +264,7 @@ class ProgressTracker:
             return
         self.phase = POST_PHASES.get(name, "processing")
         self.speed, self.eta = None, None
+        self.steps.start(PHASE_STEPS.get(self.phase, "finalize"))
         self.flush(force=True)
         if self.phase == "merging":
             self._watch_merge(d.get("info_dict") or {})
@@ -279,6 +301,7 @@ class ProgressTracker:
                     value = min(99.0, written / expected * 100)
                     if value > self._progress:
                         self._progress = value
+                        self.steps.progress("merge", value)
                         self.flush(force=True)
             finally:
                 connections.close_all()
@@ -380,6 +403,7 @@ class ProgressTracker:
                 "total_estimated": estimated or self._estimated_step,
                 "speed": self.speed,
                 "eta": self.eta,
+                "steps": self.steps.snapshot(),
             }
         )
 
@@ -405,6 +429,11 @@ def _finish(job_id: Any, **fields: Any) -> None:
     DownloadJob.objects.filter(pk=job_id).update(finished_at=timezone.now(), **fields)
 
 
+def _interrupted_steps(job_id: Any) -> list[dict[str, Any]]:
+    saved = DownloadJob.objects.filter(pk=job_id).values_list("steps", flat=True).first()
+    return steps.interrupted(saved or [])
+
+
 def _fail(job_id: Any, error: AppError) -> None:
     _finish(
         job_id,
@@ -416,6 +445,7 @@ def _fail(job_id: Any, error: AppError) -> None:
         error_message=error.message,
         error_detail=error.detail,
         retryable=error.retryable,
+        steps=_interrupted_steps(job_id),
     )
 
 
@@ -460,7 +490,7 @@ def conversion_threads() -> int:
 
 
 def _ensure_mp4(
-    sink: Sink, files: list[dict[str, Any]], cancel: threading.Event | None
+    sink: Sink, files: list[dict[str, Any]], cancel: threading.Event | None, step_log: steps.StepLog | None = None
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Check each downloaded video and convert it to MP4 (H.264 + AAC) if needed.
 
@@ -469,11 +499,16 @@ def _ensure_mp4(
     """
     import yt_dlp.utils
 
+    step_log = step_log or steps.StepLog()
+    converting = False
     notes: list[str] = []
     result: list[dict[str, Any]] = []
     last_flush = 0.0
 
     def start(_problems: list[str]) -> None:
+        nonlocal converting
+        converting = True
+        step_log.start("convert")
         sink({"phase": "converting", "progress": 0, "total_estimated": False, "speed": None, "eta": None})
 
     def progress(percent: float) -> None:
@@ -481,7 +516,8 @@ def _ensure_mp4(
         now = time.monotonic()
         if now - last_flush >= PROGRESS_THROTTLE_SECONDS:
             last_flush = now
-            sink({"phase": "converting", "progress": round(percent, 1)})
+            step_log.progress("convert", percent)
+            sink({"phase": "converting", "progress": round(percent, 1), "steps": step_log.snapshot()})
 
     for entry in files:
         path = resolve_download_file(entry["name"]) if entry["kind"] == "video" else None
@@ -506,6 +542,9 @@ def _ensure_mp4(
                 retryable=True,
                 detail=exc.detail,
             ) from exc
+        if converting:  # back to the final check
+            converting = False
+            step_log.start("finalize")
         notes.extend(outcome.notes)
         result.append(file_entry(outcome.path) or entry)
     return result, notes
@@ -552,6 +591,11 @@ def execute_download(
     started = time.time()
     notes = cookie_notes if cookie_notes is not None else []
     options, platform = spec.options, spec.platform
+    step_log = steps.StepLog(lambda history: sink({"steps": history}))
+    subtitles = ["subtitles"] if options.manual_subtitles or options.auto_subtitles else []
+    step_log.add("init", "extract", *subtitles, "finalize")
+    step_log.start("init")
+    attempts = 0
     download_dir = spec.directory if spec.directory is not None else settings.YTMOVIE_DIR
     destination = DestinationDirectory(download_dir)
     destination.check_writable()
@@ -573,8 +617,13 @@ def execute_download(
 
     def download(source, analysis):
         """One yt-dlp pass. `analysis`: extraction already done (None: query the site)."""
+        nonlocal attempts
         opts, logger = build_ydl_opts(args, source)
-        tracker = ProgressTracker(None, cancel, sink)
+        if attempts:
+            step_log.restart()
+        attempts += 1
+        step_log.start("extract")
+        tracker = ProgressTracker(None, cancel, sink, step_log=step_log)
         opts["progress_hooks"] = [tracker.hook]
         opts["postprocessor_hooks"] = [tracker.postprocessor_hook]
         try:
@@ -607,6 +656,9 @@ def execute_download(
         return download(source, None)
 
     info, logger = cookies.run_with_cookies(run, notes, platform)
+    step_log.done("extract")
+    step_log.start("finalize")
+    step_log.drop_pending(*steps.FORMAT_STEPS)
     files = collect_files(
         cast("dict[str, Any]", info or {}), spec.video_id, started, filename, directory=Path(download_dir)
     )
@@ -622,8 +674,11 @@ def execute_download(
         )
     conversion_notes: list[str] = []
     if platforms.get(platform).ensure_mp4 and options.profile == "mp4":
-        files, conversion_notes = _ensure_mp4(sink, files, cancel)
+        files, conversion_notes = _ensure_mp4(sink, files, cancel, step_log)
     warnings = [*notes, *conversion_notes, *result_warnings(logger, options, files)][:MAX_WARNINGS]
+    if missing_subtitles(options, files):
+        step_log.fail("subtitles")
+    step_log.complete()
     return Execution(files, warnings)
 
 
@@ -663,6 +718,7 @@ def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
             error_detail="",
             warnings=[],
             retryable=False,
+            steps=[],
         )
         directory = None
         if job.owner_id is not None:
@@ -685,7 +741,15 @@ def run_job(job_id: Any, cancel: threading.Event | None = None) -> DownloadJob:
             warnings=result.warnings,
         )
     except yt_dlp.utils.DownloadCancelled:
-        _finish(job_id, status=Status.CANCELLED, phase="", speed=None, eta=None, retryable=True)
+        _finish(
+            job_id,
+            status=Status.CANCELLED,
+            phase="",
+            speed=None,
+            eta=None,
+            retryable=True,
+            steps=_interrupted_steps(job_id),
+        )
     except (Exception, SystemExit) as exc:
         _fail(job_id, failure_from(exc, platform, cookie_notes))
     return DownloadJob.objects.get(pk=job_id)
@@ -705,7 +769,6 @@ def _worker(job_id: Any, cancel: threading.Event) -> None:
     finally:
         with _lock:
             _active.pop(str(job_id), None)
-            _stream_kinds.pop(str(job_id), None)
         connections.close_all()  # each thread closes its own connections
 
 
@@ -720,11 +783,6 @@ def _launch(job: DownloadJob) -> None:
 # --------------------------------------------------------------------------
 def is_alive(job_id: Any) -> bool:
     return str(job_id) in _active
-
-
-def stream_kinds(job_id: Any) -> list[str]:
-    """Return the stream kinds of a live job; empty while yt-dlp has not chosen the formats."""
-    return _stream_kinds.get(str(job_id), [])
 
 
 def reconcile_stale(jobs: list[DownloadJob]) -> None:
@@ -855,6 +913,7 @@ def retry_job(job: DownloadJob, filename: str | None = None) -> DownloadJob:
             warnings=[],
             retryable=False,
             files=[],
+            steps=[],
             attempts=job.attempts + 1,
             finished_at=None,
         )
