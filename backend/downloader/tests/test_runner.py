@@ -157,7 +157,7 @@ class FullJourneyTests(RunnerTestCase):
         # Sign in through the real page (form + CSRF protection), like a browser.
         get_user_model().objects.create_user("alice", "alice@example.org", "un-mot-de-passe-solide")
         token = client.get("/api/auth/session/").json()["csrf"]
-        login = client.post("/api/auth/login/", {"username": "alice", "password": "un-mot-de-passe-solide"}, content_type="application/json", headers={"X-CSRFToken": token})
+        login = client.post("/api/auth/login/", {"username": "alice", "password": "<REDACTED>"}, content_type="application/json", headers={"X-CSRFToken": token})
         self.assertEqual(login.status_code, 200)
         token = client.get("/api/auth/session/").json()["csrf"]  # the token changes at login
         headers = {"X-CSRFToken": token}

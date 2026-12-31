@@ -8,14 +8,38 @@ const out = (text, kind = "") => {
   $("out").className = kind;
 };
 
+const applyTheme = (theme) => {
+  if (theme) document.documentElement.dataset.theme = theme;
+};
+
+$("theme").addEventListener("click", () => {
+  const current = document.documentElement.dataset.theme;
+  const dark = current
+    ? current === "dark"
+    : matchMedia("(prefers-color-scheme: dark)").matches;
+  const theme = dark ? "light" : "dark";
+  applyTheme(theme);
+  api.storage.local.set({ theme });
+});
+
+$("reveal").addEventListener("click", () => {
+  const show = $("token").type === "password";
+  $("token").type = show ? "text" : "password";
+  $("reveal").setAttribute("aria-pressed", String(show));
+});
+
 (async () => {
-  const saved = await api.storage.local.get(["server", "token", "insecure"]);
+  const saved = await api.storage.local.get(["server", "token", "insecure", "theme"]);
+  applyTheme(saved.theme);
   $("server").value = saved.server || "";
   $("token").value = saved.token || "";
   $("insecure").checked = Boolean(saved.insecure);
 })();
 
-$("send").addEventListener("click", async () => {
+$("form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if ($("send").disabled) return;
+  $("send").disabled = true;
   out("Envoi en cours…");
   try {
     const origin = checkServerUrl(
@@ -71,5 +95,7 @@ $("send").addEventListener("click", async () => {
     );
   } catch (error) {
     out(error.message || String(error), "err");
+  } finally {
+    $("send").disabled = false;
   }
 });

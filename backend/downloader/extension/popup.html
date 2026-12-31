@@ -2,78 +2,44 @@
 <html lang="fr">
   <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>ytmovie</title>
-    <style>
-      body {
-        font:
-          14px system-ui,
-          sans-serif;
-        width: 22rem;
-        margin: 0;
-        padding: 1rem;
-        display: grid;
-        gap: 0.6rem;
-      }
-      input[type="text"],
-      input[type="password"] {
-        width: 100%;
-        box-sizing: border-box;
-        padding: 0.45rem;
-      }
-      button {
-        padding: 0.55rem;
-        cursor: pointer;
-      }
-      label {
-        display: grid;
-        gap: 0.2rem;
-      }
-      #out {
-        white-space: pre-wrap;
-        overflow-wrap: anywhere;
-      }
-      .err {
-        color: #c0392b;
-      }
-      .ok {
-        color: #1e8449;
-      }
-      small {
-        color: #666;
-      }
-    </style>
+    <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
-    <img src="icons/icon-128.png" alt="ytmovie" width="64" height="64" />
-    <strong>Envoyer mes cookies YouTube et Facebook</strong>
-    <label
-      >Adresse du serveur ytmovie<input
-        type="text"
-        id="server"
-        placeholder="https://mon-serveur:8000"
-        autocomplete="off"
-    /></label>
-    <label
-      >Jeton d'import (créé dans ytmovie &gt; Cookies)<input
-        type="password"
-        id="token"
-        autocomplete="off"
-    /></label>
-    <label
-      ><span
-        ><input type="checkbox" id="insecure" /> J'accepte l'envoi non chiffré
-        (réseau de confiance)</span
-      ></label
-    >
-    <button id="send">
-      Envoyer les cookies youtube.com / google.com / facebook.com
-    </button>
-    <small
-      >Seuls les cookies YouTube, Google et Facebook de ce navigateur sont lus,
-      et seulement quand vous cliquez. Ils ne sont envoyés qu'à l'adresse
-      ci-dessus.</small
-    >
-    <div id="out" role="status"></div>
+    <header>
+      <img src="icons/icon-128.png" alt="" width="32" height="32" />
+      <h1>ytmovie</h1>
+      <button type="button" id="theme" class="icon" aria-label="Changer de thème (clair ou sombre)" title="Changer de thème">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" /></svg>
+      </button>
+    </header>
+    <main>
+      <h2>Envoyer mes cookies YouTube et Facebook</h2>
+      <form id="form" novalidate>
+        <div class="field">
+          <label for="server">Adresse du serveur ytmovie</label>
+          <input type="url" id="server" placeholder="https://mon-serveur:8000" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="field">
+          <label for="token">Jeton d'import</label>
+          <div class="secret">
+            <input type="password" id="token" autocomplete="off" aria-describedby="token-hint" />
+            <button type="button" id="reveal" class="icon" aria-label="Afficher le jeton" aria-pressed="false" title="Afficher le jeton">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" /><circle cx="12" cy="12" r="3" /></svg>
+            </button>
+          </div>
+          <span class="hint" id="token-hint">À créer dans ytmovie, page Cookies.</span>
+        </div>
+        <label class="check">
+          <input type="checkbox" id="insecure" />
+          J'accepte l'envoi non chiffré (réseau de confiance)
+        </label>
+        <button type="submit" id="send">Envoyer mes cookies</button>
+      </form>
+      <div id="out" role="status"></div>
+      <small>Seuls les cookies youtube.com, google.com et facebook.com de ce navigateur sont lus, et seulement quand vous cliquez. Ils ne sont envoyés qu'à l'adresse ci-dessus.</small>
+    </main>
     <script type="module" src="popup.js"></script>
   </body>
 </html>

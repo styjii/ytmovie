@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ytmovie : envoyer mes cookies YouTube et Facebook",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Envoie, sur demande et vers VOTRE serveur ytmovie uniquement, les cookies YouTube et Facebook de ce navigateur.",
   "permissions": [
     "cookies",

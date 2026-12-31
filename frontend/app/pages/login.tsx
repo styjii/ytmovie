@@ -42,7 +42,7 @@ export default function Login({ loaderData }: Route.ComponentProps) {
       }}>
         {field("username", "Identifiant")}
         {signup && field("email", "Adresse e-mail", "email")}
-        {field(signup ? "password1" : "password", "Mot de passe", "password", signup ? "new-password" : "current-password")}
+        {field(signup ? "password1" : "password", "Mot de passe", "password", signup ? "new-password" : "<REDACTED>")}
         {signup && field("password2", "Confirmation", "password", "new-password")}
         
         {!signup && <label className="flex gap-2">

@@ -283,7 +283,7 @@ class PersistenceTests(TwoUsersCase):
         job = self.start_download(self.client, "ccccccccccc")
         self.assertEqual(self.client.post("/api/auth/logout/").status_code, 200)
         self.assertEqual(self.client.get("/api/waitlist/").status_code, 401)
-        response = self.client.post("/api/auth/login/", {"username": self.user.username, "password": "un-mot-de-passe-solide-42"}, content_type="application/json")
+        response = self.client.post("/api/auth/login/", {"username": self.user.username, "password": "<REDACTED>"}, content_type="application/json")
         self.assertEqual(response.status_code, 200)
         self.assertEqual([i["id"] for i in self.listing_of(self.client)["items"]], [a])
         self.assertEqual([j["id"] for j in self.client.get("/api/downloads/").json()["jobs"]], [job["id"]])

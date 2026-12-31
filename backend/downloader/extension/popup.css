@@ -1,0 +1,61 @@
+@font-face { font-family: Barlow; font-weight: 400; src: url(fonts/barlow-400.woff2) format("woff2"); }
+@font-face { font-family: Barlow; font-weight: 500; src: url(fonts/barlow-500.woff2) format("woff2"); }
+@font-face { font-family: Barlow; font-weight: 600; src: url(fonts/barlow-600.woff2) format("woff2"); }
+@font-face { font-family: "Barlow Condensed"; font-weight: 600; src: url(fonts/barlow-condensed-600.woff2) format("woff2"); }
+
+/* Mêmes couleurs que les thèmes clair et sombre de l'application (frontend/app/app.css). */
+:root {
+  color-scheme: light dark;
+  --surface: light-dark(#ffffff, #13242e);
+  --soft: light-dark(#f3f5f6, #0b171e);
+  --line: light-dark(#d9e0e3, #294350);
+  --control: light-dark(#778a93, #66838f);
+  --text: light-dark(#14252e, #e8f0f1);
+  --muted: light-dark(#50646e, #9db3bc);
+  --primary: light-dark(#865800, #f2b63d);
+  --on-primary: light-dark(#ffffff, #1d1503);
+  --ok: light-dark(#0f6e40, #4ccf8b);
+  --error: light-dark(#ad2a20, #ff8a81);
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+* { box-sizing: border-box; margin: 0; }
+body { width: 23rem; font: 400 14px/1.4 Barlow, system-ui, sans-serif; background: var(--soft); color: var(--text); }
+@media (pointer: coarse) { body { width: 100%; font-size: 16px; } }
+
+header { display: flex; align-items: center; gap: 0.5rem; padding: 0.625rem 1rem; background: var(--surface); border-bottom: 1px solid var(--line); }
+h1 { flex: 1; font: 600 1.5rem/1 "Barlow Condensed", Barlow, sans-serif; }
+
+main, form { display: grid; gap: 0.875rem; }
+main { padding: 1rem; }
+h2 { font: 600 1.25rem/1.15 "Barlow Condensed", Barlow, sans-serif; }
+.field { display: grid; gap: 0.3rem; }
+label { font-weight: 500; }
+.hint, small { color: var(--muted); font-size: 0.875em; }
+
+input[type="url"], input[type="password"], input[type="text"], button {
+  font: inherit; color: inherit; border-radius: 0.5rem; min-height: 2.5rem;
+}
+input[type="url"], input[type="password"], input[type="text"] {
+  width: 100%; min-width: 0; padding: 0 0.75rem; background: var(--surface); border: 1px solid var(--control);
+}
+input::placeholder { color: var(--muted); opacity: 1; }
+button { cursor: pointer; border: 1px solid var(--line); background: var(--surface); padding: 0 0.75rem; font-weight: 500; }
+button:hover { border-color: var(--control); }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+.secret { display: flex; gap: 0.5rem; }
+.icon { width: 2.5rem; padding: 0; display: grid; place-items: center; }
+svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.check { display: flex; gap: 0.5rem; align-items: flex-start; font-weight: 400; cursor: pointer; }
+.check input { width: 1rem; height: 1rem; flex: none; margin-top: 0.15rem; accent-color: var(--primary); }
+
+#send { background: var(--primary); border-color: var(--primary); color: var(--on-primary); font-weight: 600; }
+#send:hover { filter: brightness(1.08); }
+#send:disabled { opacity: 0.65; cursor: progress; }
+
+#out { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0.625rem 0.75rem; border: 1px solid var(--line); border-left: 3px solid currentColor; border-radius: 0.5rem; background: var(--surface); }
+#out:empty { position: absolute; opacity: 0; pointer-events: none; }
+#out.ok { color: var(--ok); }
+#out.err { color: var(--error); }
