@@ -550,6 +550,8 @@ class AgentTokenTests(IsolatedMixin, TestCase):
         manifest = json.loads(zipfile.ZipFile(io.BytesIO(response.content)).read("ytmovie-cookies/manifest.json"))
         self.assertEqual(manifest["manifest_version"], 3)
         self.assertIn("cookies", manifest["permissions"])
+        for icon in manifest["icons"].values():
+            self.assertIn(f"ytmovie-cookies/{icon}", names)
 
 
 @skipUnless(shutil.which("node"), "Node.js absent")

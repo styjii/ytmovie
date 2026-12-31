@@ -272,6 +272,7 @@ ytmovie_multiplatform/
 | `POST /api/downloads/` `{"analysis_id", "profile", "resolution", "audio_language", "subtitles": {"manual": [], "automatic": []}, "filename"}` | Après confirmation : valide les options contre l'analyse puis lance le téléchargement (201) ; si la vidéo est déjà en cours, renvoie la tâche existante (200) |
 | `GET /api/downloads/` | Téléchargements récents |
 | `GET /api/downloads/<id>/` | État, progression, erreur, fichiers |
+| `DELETE /api/downloads/<id>/` | Supprime une tâche échouée ou annulée et les fichiers qu'elle a laissés (`409 not_deletable` sinon) ; la retire aussi de la liste d'attente |
 | `POST /api/downloads/<id>/cancel/` | Annule |
 | `POST /api/downloads/<id>/retry/` `{"filename"?}` | Relance une tâche échouée ou annulée, éventuellement sous un autre nom |
 | `GET /api/downloads/<id>/files/<n>/check/` | Vérifie qu'un fichier terminé est lisible avant le transfert (erreur explicite sinon) |

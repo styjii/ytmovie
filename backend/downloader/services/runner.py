@@ -19,19 +19,26 @@ from pathlib import Path
 from typing import Any, Callable, cast
 
 from django.conf import settings
-from django.db import connections
+from django.db import connections, transaction
 from django.utils import timezone
 
 from core import hardware, mediacheck
 from core import platforms
 from core.command import DownloadCommand
 from core.errors import YTMovieError
-from core.filenames import DestinationDirectory, suggest_stem
+from core.filenames import CASE_INSENSITIVE_FS, DestinationDirectory, suggest_stem
 from core.formats import build_subtitle_args
 
 from ..errors import AppError, classify_error, classify_exception, clean_message, describe_exception
-from ..models import DownloadJob, VideoAnalysis
-from .files import adopt_partials, collect_files, destination_for, file_entry, resolve_download_file
+from ..models import DownloadJob, VideoAnalysis, WaitingItem
+from .files import (
+    adopt_partials,
+    collect_files,
+    delete_leftovers,
+    destination_for,
+    file_entry,
+    resolve_download_file,
+)
 from .options import DownloadOptions
 from . import cookies, info_cache, steps
 from .ytdlp import build_ydl_opts
@@ -886,7 +893,7 @@ def retry_job(job: DownloadJob, filename: str | None = None) -> DownloadJob:
     `filename`: new validated name when the failure came from the file name.
     """
     with _lock:
-        job.refresh_from_db()
+        _reload(job)
         if job.status not in (Status.FAILED, Status.CANCELLED):
             raise AppError("not_retryable", "Ce téléchargement ne peut pas être relancé.", 409)
         running = active_jobs()
@@ -925,7 +932,7 @@ def retry_job(job: DownloadJob, filename: str | None = None) -> DownloadJob:
 def update_job_options(job: DownloadJob, options: DownloadOptions) -> DownloadJob:
     """Save new choices for a failed or cancelled job without restarting it."""
     with _lock:
-        job.refresh_from_db()
+        _reload(job)
         ensure_job_editable(job)
         old, new = job.options or {}, options.to_json()
         # A partial file must not be resumed with another format.
@@ -934,6 +941,14 @@ def update_job_options(job: DownloadJob, options: DownloadOptions) -> DownloadJo
         job.options = new
         job.save(update_fields=["options"])
     return job
+
+
+def _reload(job: DownloadJob) -> None:
+    """Read the job again; it may have been deleted since the request looked it up."""
+    try:
+        job.refresh_from_db()
+    except DownloadJob.DoesNotExist:
+        raise AppError("job_deleted", "Ce téléchargement a été supprimé.", 404) from None
 
 
 def ensure_job_editable(job: DownloadJob) -> None:
@@ -951,6 +966,61 @@ def _discard_partials(owner_id: int | None, stem: str) -> None:
         name = path.name
         if name.startswith(f"{stem}.") and (name.endswith((".part", ".ytdl")) or ".part-Frag" in name):
             path.unlink(missing_ok=True)
+
+
+def _delete_job_files(job: DownloadJob) -> None:
+    """Delete the files of a failed or cancelled job, never those of another download.
+
+    Downloads of the same account can share a name (the first one failed before writing anything). The
+    files then belong to the one that ran last, or to an active one: they are left to it.
+    """
+
+    def fold(name: str) -> str:
+        return name.casefold() if CASE_INSENSITIVE_FS else name
+
+    stem = str((job.options or {}).get("filename") or "")
+    others = list(DownloadJob.objects.filter(owner_id=job.owner_id).exclude(pk=job.pk))
+    for other in others:
+        same_files = (
+            fold(str((other.options or {}).get("filename") or "")) == fold(stem)
+            if stem
+            else (other.platform, other.video_id) == (job.platform, job.video_id)
+        )
+        ran_later = (other.started_at or other.created_at) > (job.started_at or job.created_at)
+        if same_files and (other.is_active or (other.status != Status.DONE and ran_later)):
+            return
+    keep = {f["name"] for other in others for f in other.files or []}
+    other_stems = {str(name) for other in others if (name := (other.options or {}).get("filename"))}
+    try:
+        delete_leftovers(job.owner_id, stem, job.video_id, keep, other_stems)
+    except OSError as exc:
+        raise AppError(
+            "delete_failed",
+            "Certains fichiers n'ont pas pu être supprimés : le téléchargement reste dans l'historique. "
+            "Vérifiez les droits du dossier de destination, puis réessayez.",
+            500,
+            True,
+            describe_exception(exc),
+        ) from exc
+
+
+def delete_job(job: DownloadJob) -> None:
+    """Permanently remove a failed or cancelled job: its files, its history entry and the waiting list
+    items that started it (they would otherwise come back as "not started").
+
+    Files go first: if one cannot be deleted, the job stays and the deletion can be tried again.
+    """
+    with _lock:  # no retry can start while the files are being removed
+        current = DownloadJob.objects.filter(pk=job.pk).first()
+        if current is None:  # already deleted (two requests at once)
+            return
+        reconcile_stale([current])  # a "running" job without a thread is interrupted, not active
+        if current.status not in (Status.FAILED, Status.CANCELLED):
+            raise AppError("not_deletable", "Seul un téléchargement annulé ou en échec peut être supprimé.", 409)
+        _delete_job_files(current)
+        with transaction.atomic():
+            WaitingItem.objects.filter(job=current).delete()
+            current.delete()
 
 
 def cancel_job(job: DownloadJob) -> DownloadJob:

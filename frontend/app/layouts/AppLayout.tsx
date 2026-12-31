@@ -1,12 +1,4 @@
-import {
-  Clapperboard,
-  Download,
-  ListVideo,
-  LogOut,
-  Moon,
-  Settings as SettingsIcon,
-  Users,
-} from "lucide-react";
+import { Download, ListVideo, LogOut, Moon, Settings as SettingsIcon, Users } from "lucide-react";
 import { useState } from "react";
 import {
   NavLink,
@@ -19,6 +11,7 @@ import {
 } from "react-router";
 import { Alert } from "../components/Alert";
 import { StatusBar } from "../components/StatusBar";
+import logo from "../assets/logo-mark.svg";
 import * as authService from "../services/auth";
 import { errorMessage } from "../utils/errors";
 import { toggleTheme } from "../utils/theme";
@@ -74,10 +67,8 @@ export default function AppLayout() {
       <header className="sticky top-0 z-20 bg-base-100 border-b border-base-300">
         <div className="flex h-16 items-center gap-2 px-4 lg:gap-4 lg:px-6">
           <strong className="flex items-center gap-2 font-display text-2xl lg:mr-8">
-            <span className="grid size-9 place-items-center rounded-field bg-primary text-primary-content">
-              <Clapperboard size={22} aria-hidden />
-            </span>
-            YTMovie
+            <img src={logo} alt="" width={128} height={128} className="size-10 shrink-0" />
+            ytmovie
           </strong>
 
           <nav className="hidden md:flex gap-1" aria-label="Navigation principale">

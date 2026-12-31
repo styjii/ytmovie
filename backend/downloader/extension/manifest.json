@@ -1,23 +1,41 @@
 {
   "manifest_version": 3,
-  "name": "YTMovie : envoyer mes cookies YouTube et Facebook",
-  "version": "1.1.0",
-  "description": "Envoie, sur demande et vers VOTRE serveur YTMovie uniquement, les cookies YouTube et Facebook de ce navigateur.",
-  "permissions": ["cookies", "storage"],
+  "name": "ytmovie : envoyer mes cookies YouTube et Facebook",
+  "version": "1.2.0",
+  "description": "Envoie, sur demande et vers VOTRE serveur ytmovie uniquement, les cookies YouTube et Facebook de ce navigateur.",
+  "permissions": [
+    "cookies",
+    "storage"
+  ],
   "host_permissions": [
     "https://*.youtube.com/*",
     "https://*.google.com/*",
     "https://*.facebook.com/*"
   ],
-  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
   "action": {
     "default_popup": "popup.html",
-    "default_title": "YTMovie : cookies"
+    "default_title": "ytmovie : cookies",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
   },
   "browser_specific_settings": {
     "gecko": {
       "id": "ytmovie-cookies@example.local",
       "strict_min_version": "128.0"
     }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
   }
 }

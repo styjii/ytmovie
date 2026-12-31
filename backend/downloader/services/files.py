@@ -12,7 +12,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 
-from core.filenames import is_own_file
+from core.filenames import CASE_INSENSITIVE_FS, is_own_file
 
 log = logging.getLogger("ytmovie")
 
@@ -113,6 +113,47 @@ def adopt_partials(owner_id: int, stem: str) -> None:
                 path.rename(new / path.name)
     except OSError as exc:  # at worst the download starts from scratch
         log.warning("Fichiers partiels non repris (%s) : %s", old, exc)
+
+
+def _belongs_to(filename: str, stem: str) -> bool:
+    """Like `is_own_file`, plus the temporary file of an MP4 conversion ("Name.mp4.convert.part")."""
+    return is_own_file(filename.removesuffix(".convert.part"), stem)
+
+
+def delete_leftovers(owner_id: int | None, stem: str, video_id: str, keep: set[str], other_stems: set[str]) -> None:
+    """Permanently delete what an unfinished download left in the account's folders.
+
+    `keep`: files recorded by other downloads (names relative to the root). `other_stems`: names used by
+    other downloads, so that deleting "Name" spares the files of "Name.fr". Without a `stem` (old
+    downloads), only partial files carrying the video identifier are removed.
+
+    Every file is tried; the first OSError is then raised.
+    """
+    root = download_root()
+    folders = [destination_for(owner_id)]
+    if owner_id is not None:
+        folders.append(root / legacy_dir_name(owner_id))
+    fold = str.casefold if CASE_INSENSITIVE_FS else str
+    longer = [s for s in other_stems if stem and fold(s).startswith(fold(stem) + ".")]
+    failure: OSError | None = None
+    for folder in folders:
+        if folder.is_symlink() or not folder.is_dir():
+            continue
+        for path in list(folder.iterdir()):
+            name = path.name
+            if stem:
+                mine = _belongs_to(name, stem) and not any(_belongs_to(name, s) for s in longer)
+            else:
+                mine = f"[{video_id}]" in name and is_partial(name)
+            if not mine or path.is_dir() or path.relative_to(root).as_posix() in keep:
+                continue
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as exc:
+                log.warning("Fichier non supprimé (%s) : %s", path, exc)
+                failure = failure or exc
+    if failure:
+        raise failure
 
 
 def _kind(path: Path) -> str:

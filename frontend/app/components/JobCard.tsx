@@ -1,4 +1,4 @@
-import { Pencil, Play, RotateCcw, Save, X } from "lucide-react";
+import { Pencil, Play, RotateCcw, Save, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAction } from "../hooks/useAction";
 import * as downloads from "../services/downloads";
@@ -81,6 +81,7 @@ export function JobCard({ job, reload }: JobCardProps) {
   const [edit, setEdit] = useState<JobEditData>();
   const [saved, setSaved] = useState(false);
   const [loading, setLoading] = useState(false); // distinct from `busy`: the skeleton only concerns "Modifier"
+  const [confirming, setConfirming] = useState(false); // deletion is permanent: asked twice
 
   const retryable = job.status === "failed" || job.status === "cancelled";
   const step = job.steps.find((s) => s.status === "active");
@@ -97,6 +98,7 @@ export function JobCard({ job, reload }: JobCardProps) {
   ].filter(Boolean);
 
   useEffect(() => setName(job.filename.stem ?? ""), [job.filename.stem]);
+  useEffect(() => setConfirming(false), [job.status]);
 
   const toggleEdit = () => {
     setSaved(false);
@@ -116,6 +118,11 @@ export function JobCard({ job, reload }: JobCardProps) {
     run(async () => {
       await downloads.act(job.id, ...request);
       reload();
+    });
+  const remove = () =>
+    run(async () => {
+      await downloads.remove(job.id);
+      await reload();
     });
   const save = (file: JobFile) =>
     run(async () => {
@@ -228,10 +235,38 @@ export function JobCard({ job, reload }: JobCardProps) {
       ))}
 
       {retryable && (
-        <button className="btn btn-sm w-fit" disabled={busy} aria-expanded={!!edit} onClick={toggleEdit}>
-          <Pencil size={16} aria-hidden />
-          {edit ? "Fermer" : "Modifier"}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button className="btn btn-sm" disabled={busy} aria-expanded={!!edit} onClick={toggleEdit}>
+            <Pencil size={16} aria-hidden />
+            {edit ? "Fermer" : "Modifier"}
+          </button>
+          <button
+            className="btn btn-sm btn-error btn-outline"
+            disabled={busy}
+            aria-expanded={confirming}
+            onClick={() => setConfirming(!confirming)}
+          >
+            <Trash2 size={16} aria-hidden />
+            Supprimer
+          </button>
+        </div>
+      )}
+
+      {retryable && confirming && (
+        <div role="group" aria-label="Confirmer la suppression" className="grid gap-2 text-sm appear">
+          <p className="break-words">
+            Supprimer ce téléchargement de l’historique et effacer définitivement les fichiers qu’il a laissés
+            sur le serveur ?
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button className="btn btn-sm btn-error" disabled={busy} onClick={remove}>
+              Supprimer définitivement
+            </button>
+            <button className="btn btn-sm" disabled={busy} onClick={() => setConfirming(false)}>
+              Conserver
+            </button>
+          </div>
+        </div>
       )}
 
       {retryable && loading && <AnalysisSkeleton />}

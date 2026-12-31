@@ -1,6 +1,6 @@
-Extension YTMovie : envoi des cookies YouTube et Facebook vers votre serveur
+Extension ytmovie : envoi des cookies YouTube et Facebook vers votre serveur
 ===========================================================================
-1. Dans YTMovie : Cookies > Extension ou agent local > créer un jeton (il n'est affiché qu'une fois).
+1. Dans ytmovie : Cookies > Extension ou agent local > créer un jeton (il n'est affiché qu'une fois).
 2. Installer l'extension :
    - Chrome / Edge / Brave / Opera / Vivaldi : chrome://extensions (ou edge://extensions...), activer le
      « mode développeur », « Charger l'extension non empaquetée », choisir ce dossier.
@@ -11,4 +11,4 @@ Extension YTMovie : envoi des cookies YouTube et Facebook vers votre serveur
 Sécurité : l'extension ne lit que les cookies youtube.com, google.com et facebook.com, uniquement quand vous cliquez ;
 HTTPS est exigé (sauf localhost ou accord explicite). Les cookies envoyés remplacent l'import précédent : envoyez-les une fois connecté aux deux sites si vous
 utilisez les deux. Mise à jour depuis la version 1.0 : rechargez l'extension et acceptez la nouvelle permission
-(facebook.com). Révoquez le jeton dans YTMovie pour couper l'accès.
+(facebook.com). Révoquez le jeton dans ytmovie pour couper l'accès.

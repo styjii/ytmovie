@@ -331,7 +331,7 @@ SECURE_CSP = {
 
 # Password reset: without YTMOVIE_EMAIL_HOST, the message (with its link) is printed in the server
 # console; with it, it is sent over SMTP (see .env.example).
-DEFAULT_FROM_EMAIL = env.str("YTMOVIE_EMAIL_FROM", default="YTMovie <webmaster@localhost>")
+DEFAULT_FROM_EMAIL = env.str("YTMOVIE_EMAIL_FROM", default="ytmovie <webmaster@localhost>")
 _email_host = env.str("YTMOVIE_EMAIL_HOST", default="").strip()
 if _email_host and not TESTING:
     _email_user = env.str("YTMOVIE_EMAIL_USER", default="").strip()

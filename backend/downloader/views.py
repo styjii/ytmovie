@@ -130,6 +130,11 @@ class DownloadDetailView(JobAPIView):
         runner.reconcile_stale([job])
         return self.job_response(job)
 
+    def delete(self, request, job_id):
+        """Remove a failed or cancelled download and its partial files."""
+        runner.delete_job(self.get_job())
+        return Response({"deleted": str(job_id)})
+
 
 class DownloadEditView(JobAPIView):
     """GET: fresh analysis and current choices; PATCH: save new choices without restarting."""

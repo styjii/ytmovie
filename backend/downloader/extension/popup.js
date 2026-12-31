@@ -66,7 +66,7 @@ $("send").addEventListener("click", async () => {
       );
     const warnings = (data.summary.warnings || []).join("\n");
     out(
-      `${data.summary.cookies} cookie(s) envoyés. Ils sont maintenant utilisés par YTMovie.${warnings ? "\n" + warnings : ""}`,
+      `${data.summary.cookies} cookie(s) envoyés. Ils sont maintenant utilisés par ytmovie.${warnings ? "\n" + warnings : ""}`,
       "ok",
     );
   } catch (error) {

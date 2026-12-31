@@ -32,7 +32,7 @@ export default function Login({ loaderData }: Route.ComponentProps) {
   
   return (
     <>
-      <h1 className="text-3xl font-bold mb-4">YTMovie</h1>
+      <h1 className="sr-only">{signup ? "Créer un compte ytmovie" : "Connexion à ytmovie"}</h1>
       <Alert text={loaderData.error} />
       
       <form key={String(signup)} className="card bg-base-100 card-body" onSubmit={(e) => {
