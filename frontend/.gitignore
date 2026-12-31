@@ -1,18 +1,27 @@
 # Dépendances
 node_modules/
 
-# Fichiers générés
-build/
-dist/
+# React Router 7 (types générés et build)
 .react-router/
-.vite/
-*.tsbuildinfo
-coverage/
+/build/
 
-# Secrets
+# Vite et TypeScript
+/dist/
+.vite/
+vite.config.*.timestamp-*
+*.tsbuildinfo
+
+# Secrets et réglages locaux
 .env
 .env.*
 !.env.example
+*.local
+*.pem
+
+# Tests et caches
+/coverage/
+.eslintcache
+.cache/
 
 # Journaux
 *.log
@@ -20,3 +29,14 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
+
+# Éditeurs et système
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+Desktop.ini
